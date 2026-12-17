@@ -1,8 +1,11 @@
-const CACHE_NAME = "skyra-offline-v4";
+const CACHE_NAME = "skyra-offline-v5";
 const CORE_SHELL_ASSETS = [
   "./",
   "./manifest.webmanifest",
   "./icons/skyra-icon.svg",
+  "./icons/icon-192.png",
+  "./icons/icon-512.png",
+  "./icons/apple-touch-icon.png",
   "./data/stars_base.bin",
   "./data/stars_names.json",
   "./data/stars_meta.json",

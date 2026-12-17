@@ -1,0 +1,25 @@
+# Skyra — 3D Interactive Planetarium & Astrophotography Planner
+
+> Free open-source browser and Android 3D WebGL planetarium rendering 119,600+ real stars, deep-sky HiPS surveys, Solar System ephemerides, live LEO satellites, and GOTO telescope framing offline-first.
+
+## Official Links
+
+- **Live Web App:** https://skyra.pages.dev/
+- **GitHub Repository:** https://github.com/FTS18/skyra
+- **Android APK Releases:** https://github.com/FTS18/skyra/releases/latest
+- **GitHub Pages Mirror:** https://fts18.github.io/skyra/
+- **License:** MIT
+
+## Core Astronomical Data & Precision
+
+- **Star Catalog:** 119,600+ stars compiled from the Astronexus HYG v4.1 database across an offline base catalog (`stars_base.bin`) plus 648 HEALPix LOD tiles, including stellar proper motion, B-V spectral color indices, atmospheric scintillation, and Bennett atmospheric refraction.
+- **Deep-Sky Objects & Multi-Band Imagery:** OpenNGC deep-sky catalog (Messier, NGC, IC, Collinder, VdB nebulae, galaxies, and clusters) with progressive all-sky HiPS streaming from CDS Alasky (`DSS2 Optical`, `Finkbeiner H-alpha`, `2MASS Near-IR`, `Mellinger Optical`).
+- **Solar System & 3D Heliocentric Orrery:** Real-time ephemerides via `astronomy-engine` for the Sun, Moon (live phase illumination, libration, Earth umbra/penumbra eclipse shader, selenographic lunar features), Mercury through Neptune, Saturn's Cassini ring, Galilean moons (`Io`, `Europa`, `Ganymede`, `Callisto`), active MPC comets, meteor shower radiants, and a switchable outer-space 3D Orrery mode.
+- **Live Satellite & ISS Tracker:** Web Worker SGP4 propagation (`satellite.js`) using live CelesTrak TLE feeds with sunlit vs. Earth-shadow orbital path coloring and 72-hour bright overhead pass predictions.
+
+## Astrophotography, Sky Cultures & Mount Control
+
+- **Framing & Mosaic Planner:** Camera sensor & lens framing reticle, multi-panel (`2x1`, `2x2`, `3x2`) mosaic planner with configurable overlap and N.I.N.A JSON sequence export, circular ocular + Barlow eyepiece simulator, `0.5 / 2 / 4 deg` Telrad finder rings, and live `Polaris` / `Sigma Octantis` hour-angle polar scope alignment dial.
+- **Observing Planner:** Local Open-Meteo cloud/seeing forecasts, altitude & airmass curves, meridian transit/flip countdowns, Moon angular separation checks, local solar eclipse contacts (`C1 / Max / C4`), planet-Moon conjunction alerts, and IndexedDB Observation Log with `CSV` and `N.I.N.A JSON` exports.
+- **Cultural Constellations & Grids:** Switch between `Western IAU` (88 constellations + boundary lines), `Indian Nakshatras` (27 lunar mansions), `Chinese 28 Xiu`, and `Classical Greek` asterisms with toggleable `Alt/Az`, `RA/Dec Equatorial`, and `Meridian` grids.
+- **Hardware & Mobile:** Connects directly to ASCOM Alpaca REST and WebSerial LX200 GOTO telescope mounts for live viewport pointer sync, `Slew`, `Sync`, `Park`, and `Abort`. Supports offline PWA installation, Android APK, device gyroscope sky pointing, and rear-camera AR overlay.

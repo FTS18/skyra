@@ -1,11 +1,13 @@
 {
+  "id": "app.skyra.planetarium",
   "name": "Skyra — 3D Interactive Planetarium",
   "short_name": "Skyra",
-  "description": "High-precision 3D WebGL planetarium with real star catalogs, DSS2 photography, live satellites, and AR sky pointing.",
+  "description": "Free 3D WebGL interactive planetarium, deep-sky astrophotography planner, 119,600+ star catalog, CDS Alasky HiPS nebula viewer, live satellite tracker, and Android companion.",
   "start_url": ".",
+  "scope": ".",
   "display": "standalone",
   "orientation": "any",
-  "categories": ["education", "utilities"],
+  "categories": ["education", "navigation", "science", "utilities"],
   "background_color": "#050811",
   "theme_color": "#050811",
   "icons": [
@@ -13,7 +15,25 @@
       "src": "./icons/skyra-icon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }

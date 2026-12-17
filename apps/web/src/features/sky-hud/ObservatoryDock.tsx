@@ -60,6 +60,7 @@ function formatClock(ms: number, compact = false): string {
     day: "2-digit",
     hour: "2-digit",
     minute: "2-digit",
+    hour12: false,
     ...(compact ? {} : { second: "2-digit" })
   });
 }
@@ -376,8 +377,8 @@ export function ObservatoryDock({
           className="order-2 mx-1 hidden h-4 w-px shrink-0 bg-(--skyra-border-strong) md:inline-block"
         />
 
-        <div className="order-1 flex w-full shrink-0 items-center justify-between gap-1 border-b border-(--skyra-border) pb-1.5 md:order-3 md:w-auto md:justify-start md:gap-1 md:border-b-0 md:pb-0">
-          <div className="flex min-w-0 items-center gap-1">
+        <div className="order-1 flex w-full shrink-0 items-center justify-between gap-1.5 border-b border-(--skyra-border) pb-1.5 md:order-3 md:w-auto md:justify-start md:gap-1 md:border-b-0 md:pb-0">
+          <div className="flex min-w-0 flex-1 items-center gap-1 md:flex-none">
             <HudButton
               variant="dock"
               shape={dockShape}
@@ -408,7 +409,7 @@ export function ObservatoryDock({
               aria-expanded={timePopoverOpen}
               aria-label="Open date and time picker"
               title="Set date & time"
-              className="inline-flex h-9 shrink-0 items-center gap-1 whitespace-nowrap rounded-(--skyra-radius-control) border border-(--skyra-border) bg-(--skyra-surface-hover)/45 px-2 py-1 text-[11px] font-medium tabular-nums text-(--skyra-text-primary) transition-all hover:bg-(--skyra-surface-hover) active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-(--skyra-focus-ring) md:h-auto md:min-h-0 md:gap-1.5 md:border-transparent md:bg-transparent md:px-1.5 md:py-0.5"
+              className="inline-flex h-9 min-w-0 flex-1 items-center justify-center gap-1 overflow-hidden whitespace-nowrap rounded-(--skyra-radius-control) border border-(--skyra-border) bg-(--skyra-surface-hover)/45 px-2 py-1 text-[11px] font-medium tabular-nums text-(--skyra-text-primary) transition-all hover:bg-(--skyra-surface-hover) active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-(--skyra-focus-ring) md:h-auto md:min-h-0 md:flex-none md:shrink-0 md:justify-start md:gap-1.5 md:border-transparent md:bg-transparent md:px-1.5 md:py-0.5"
             >
               <span
                 aria-hidden="true"
@@ -416,7 +417,7 @@ export function ObservatoryDock({
                   paused ? "bg-amber-400/80" : "bg-emerald-400/90"
                 }`}
               />
-              <span className="md:hidden">{formatClock(simulationTimeMs, true)}</span>
+              <span className="truncate md:hidden">{formatClock(simulationTimeMs, true)}</span>
               <Calendar
                 size={11}
                 strokeWidth={1.5}
