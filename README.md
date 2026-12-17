@@ -2,7 +2,8 @@
 
 Interactive 3D WebGL planetarium, offline deep-sky planner, solar system orrery, and mobile Android companion built with Three.js, TypeScript, React, `astronomy-engine`, `satellite.js`, and Capacitor.
 
-- **Live Web App:** [https://fts18.github.io/skyra/](https://fts18.github.io/skyra/)
+- **Live Web App:** [https://skyra.pages.dev/](https://skyra.pages.dev/)
+- **GitHub Pages Mirror:** [https://fts18.github.io/skyra/](https://fts18.github.io/skyra/)
 - **Latest Android APK:** [GitHub Releases](https://github.com/FTS18/skyra/releases/latest)
 - **CI Status:** [![Skyra CI & Android Release](https://github.com/FTS18/skyra/actions/workflows/ci-release.yml/badge.svg)](https://github.com/FTS18/skyra/actions/workflows/ci-release.yml)
 
