@@ -1,6 +1,17 @@
 import { HudButton, HudPanel } from "@skyra/ui";
-import { Bookmark, Clock, Crosshair, ExternalLink, Lock, Unlock, X } from "lucide-react";
+import {
+  Bookmark,
+  ChevronDown,
+  ChevronUp,
+  Clock,
+  Crosshair,
+  ExternalLink,
+  Lock,
+  Unlock,
+  X
+} from "lucide-react";
 import { useState } from "react";
+import { useIsMobile } from "../../hooks/useIsMobile.ts";
 import type { EnrichedSelection } from "../../hooks/useSkyraEngine.ts";
 import { useWikiSummary } from "../../hooks/useWikiSummary.ts";
 
@@ -55,6 +66,9 @@ export function ObjectInfoCard({
   const { target, summary, colorHex, schedule } = selection;
   const wiki = useWikiSummary(selection);
   const [failedThumbUrl, setFailedThumbUrl] = useState<string | null>(null);
+  const [expandedTargetId, setExpandedTargetId] = useState<string | null>(null);
+  const isMobile = useIsMobile();
+  const showFullDetails = !isMobile || expandedTargetId === target.id;
 
   const aboveHorizon = target.horizontal.altitudeDeg >= 0;
   const hasSatellitePassAction =
@@ -75,9 +89,11 @@ export function ObjectInfoCard({
     <HudPanel
       role="region"
       aria-label={`${target.name} telemetry`}
-      className="pointer-events-auto flex max-h-[min(52vh,460px)] w-[calc(100vw-2rem)] select-text flex-col overflow-hidden sm:max-h-[min(70vh,520px)] sm:w-96"
+      className={`pointer-events-auto flex w-full select-text flex-col overflow-hidden transition-[max-height] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] sm:max-h-[min(70vh,520px)] sm:w-96 ${
+        showFullDetails ? "max-h-[64dvh]" : "max-h-[44dvh]"
+      }`}
     >
-      <div className="flex items-start justify-between gap-2 px-4 pt-4 pb-2">
+      <div className="flex items-start justify-between gap-2 px-4 pt-3.5 pb-2 sm:pt-4">
         <div className="flex items-center gap-2.5">
           <span
             aria-hidden="true"
@@ -105,17 +121,78 @@ export function ObjectInfoCard({
           </div>
         </div>
 
-        <HudButton
-          variant="ghost"
-          onClick={onClose}
-          aria-label="Close object telemetry"
-          className="min-h-7 min-w-7 rounded-(--skyra-radius-item) px-1.5 py-1"
-        >
-          <X size={14} strokeWidth={1.5} aria-hidden="true" />
-        </HudButton>
+        <div className="flex shrink-0 items-center gap-1">
+          {isMobile && (
+            <HudButton
+              variant="ghost"
+              onClick={() => {
+                setExpandedTargetId((prev) => (prev === target.id ? null : target.id));
+              }}
+              aria-expanded={showFullDetails}
+              aria-label={showFullDetails ? "Collapse telemetry details" : "Expand telemetry details"}
+              className="min-h-9 min-w-9 rounded-full p-0"
+            >
+              {showFullDetails ? (
+                <ChevronDown size={15} strokeWidth={1.5} aria-hidden="true" />
+              ) : (
+                <ChevronUp size={15} strokeWidth={1.5} aria-hidden="true" />
+              )}
+            </HudButton>
+          )}
+          <HudButton
+            variant="ghost"
+            onClick={onClose}
+            aria-label="Close object telemetry"
+            className="min-h-9 min-w-9 rounded-full p-0 sm:min-h-7 sm:min-w-7 sm:rounded-(--skyra-radius-item) sm:px-1.5 sm:py-1"
+          >
+            <X size={15} strokeWidth={1.5} aria-hidden="true" />
+          </HudButton>
+        </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-3">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-3.5">
+        {isMobile && (
+          <div
+            className={`grid transition-[grid-template-rows,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+              !showFullDetails
+                ? "grid-rows-[1fr] opacity-100"
+                : "pointer-events-none grid-rows-[0fr] opacity-0"
+            }`}
+          >
+            <div className="min-h-0 overflow-hidden">
+              <div className="space-y-2.5 pt-1 text-[11px]">
+                <div className="flex flex-wrap items-center gap-2 tabular-nums text-(--skyra-text-primary)">
+                  {target.kind !== "constellation" && target.kind !== "meteor" && (
+                    <span className="rounded-md bg-(--skyra-surface-hover) px-2 py-0.5 text-[10px] font-medium">
+                      Mag {target.magnitude.toFixed(2)}
+                    </span>
+                  )}
+                  <span className="rounded-md bg-(--skyra-surface-hover) px-2 py-0.5 text-[10px] font-medium">
+                    Alt {target.horizontal.altitudeDeg.toFixed(1)}° · Az{" "}
+                    {target.horizontal.azimuthDeg.toFixed(1)}°
+                  </span>
+                  {selection.distanceLy !== undefined && (
+                    <span className="rounded-md bg-(--skyra-surface-hover) px-2 py-0.5 text-[10px] font-medium">
+                      {selection.distanceLy.toLocaleString()} ly
+                    </span>
+                  )}
+                </div>
+                <p className="line-clamp-2 text-[11px] leading-relaxed text-(--skyra-text-secondary)">
+                  {narrativeText}
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
+
+        <div
+          className={`grid transition-[grid-template-rows,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+            showFullDetails
+              ? "grid-rows-[1fr] opacity-100"
+              : "pointer-events-none grid-rows-[0fr] opacity-0"
+          }`}
+        >
+          <div className="min-h-0 overflow-hidden">
         <dl className="mt-1 grid grid-cols-2 gap-x-4 gap-y-1 text-[11px] tabular-nums">
           {target.kind !== "constellation" && target.kind !== "meteor" && (
             <>
@@ -317,47 +394,49 @@ export function ObjectInfoCard({
           </div>
         )}
 
-        <div className="mt-3 border-t border-(--skyra-border) pt-2.5">
-          {wiki.loading ? (
-            <div className="space-y-1.5" aria-label="Loading encyclopedia details">
-              <div className="h-2.5 w-5/6 animate-pulse rounded bg-(--skyra-surface-hover)" />
-              <div className="h-2.5 w-full animate-pulse rounded bg-(--skyra-surface-hover)" />
-              <div className="h-2.5 w-2/3 animate-pulse rounded bg-(--skyra-surface-hover)" />
-            </div>
-          ) : (
-            <div className="flow-root text-[11px] leading-relaxed text-(--skyra-text-secondary)">
-              {thumbnailUrl && (
-                <img
-                  src={thumbnailUrl}
-                  alt={wiki.summary?.title ?? target.name}
-                  loading="lazy"
-                  onError={() => {
-                    setFailedThumbUrl(thumbnailUrl);
-                  }}
-                  className="float-right mb-1.5 ml-3 h-24 w-24 rounded-(--skyra-radius-item) border border-(--skyra-border) bg-slate-950/60 object-cover"
-                />
-              )}
-              <p>{narrativeText}</p>
-              {wiki.summary?.pageUrl && (
-                <a
-                  href={wiki.summary.pageUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-medium text-sky-300 hover:text-sky-200 focus-visible:outline-2 focus-visible:outline-(--skyra-focus-ring)"
-                >
-                  <span>More on Wikipedia</span>
-                  <ExternalLink size={10} strokeWidth={1.5} aria-hidden="true" />
-                </a>
-              )}
-            </div>
-          )}
+          <div className="mt-3 border-t border-(--skyra-border) pt-2.5">
+            {wiki.loading ? (
+              <div className="space-y-1.5" aria-label="Loading encyclopedia details">
+                <div className="h-2.5 w-5/6 animate-pulse rounded bg-(--skyra-surface-hover)" />
+                <div className="h-2.5 w-full animate-pulse rounded bg-(--skyra-surface-hover)" />
+                <div className="h-2.5 w-2/3 animate-pulse rounded bg-(--skyra-surface-hover)" />
+              </div>
+            ) : (
+              <div className="flow-root text-[11px] leading-relaxed text-(--skyra-text-secondary)">
+                {thumbnailUrl && (
+                  <img
+                    src={thumbnailUrl}
+                    alt={wiki.summary?.title ?? target.name}
+                    loading="lazy"
+                    onError={() => {
+                      setFailedThumbUrl(thumbnailUrl);
+                    }}
+                    className="float-right mb-1.5 ml-3 h-24 w-24 rounded-(--skyra-radius-item) border border-(--skyra-border) bg-slate-950/60 object-cover"
+                  />
+                )}
+                <p>{narrativeText}</p>
+                {wiki.summary?.pageUrl && (
+                  <a
+                    href={wiki.summary.pageUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-medium text-sky-300 hover:text-sky-200 focus-visible:outline-2 focus-visible:outline-(--skyra-focus-ring)"
+                  >
+                    <span>More on Wikipedia</span>
+                    <ExternalLink size={10} strokeWidth={1.5} aria-hidden="true" />
+                  </a>
+                )}
+              </div>
+            )}
+          </div>
+          </div>
         </div>
 
-        <div className="mt-3 flex items-center justify-between gap-1">
-          <span className="text-[10px] font-medium tracking-wider uppercase text-(--skyra-text-muted)">
+        <div className="mt-2.5 flex items-center justify-between gap-2 sm:mt-3">
+          <span className="shrink-0 text-[10px] font-medium tracking-wider uppercase text-(--skyra-text-muted)">
             FOV
           </span>
-          <div className="flex items-center gap-1">
+          <div className="skyra-no-scrollbar flex items-center gap-1 overflow-x-auto">
             {FOV_PRESETS.map((fov) => (
               <HudButton
                 key={fov}
@@ -366,7 +445,7 @@ export function ObjectInfoCard({
                 onClick={() => {
                   onSelectFov(fov);
                 }}
-                className="min-h-6 px-2 py-0.5 text-[10px] tabular-nums"
+                className="min-h-8 px-2.5 py-0.5 text-[11px] tabular-nums sm:min-h-6 sm:px-2 sm:text-[10px]"
               >
                 {fov}°
               </HudButton>
@@ -383,7 +462,7 @@ export function ObjectInfoCard({
         <HudButton
           variant="ghost"
           onClick={onZoomIn}
-          className="rounded-none border-r border-(--skyra-border) py-2 text-(--skyra-text-secondary)"
+          className="min-h-11 rounded-none border-r border-(--skyra-border) py-2.5 text-(--skyra-text-secondary) sm:min-h-9 sm:py-2"
         >
           <Crosshair size={13} strokeWidth={1.5} aria-hidden="true" />
           <span>Center</span>
@@ -394,7 +473,7 @@ export function ObjectInfoCard({
           active={isTracking}
           onClick={onToggleTrack}
           aria-pressed={isTracking}
-          className={`rounded-none border-r border-(--skyra-border) py-2 ${
+          className={`min-h-11 rounded-none border-r border-(--skyra-border) py-2.5 sm:min-h-9 sm:py-2 ${
             isTracking ? "text-(--skyra-text-primary)" : "text-(--skyra-text-secondary)"
           }`}
         >
@@ -410,7 +489,7 @@ export function ObjectInfoCard({
           variant="ghost"
           active={isSavedInLog}
           onClick={onSaveToLog}
-          className={`rounded-none py-2 ${
+          className={`min-h-11 rounded-none py-2.5 sm:min-h-9 sm:py-2 ${
             isSavedInLog ? "text-sky-300" : "text-(--skyra-text-secondary)"
           } ${hasSatellitePassAction ? "border-r border-(--skyra-border)" : ""}`}
         >
@@ -426,7 +505,7 @@ export function ObjectInfoCard({
                 onJumpToNextPass(selection.noradId);
               }
             }}
-            className="rounded-none py-2 text-(--skyra-text-secondary)"
+            className="min-h-11 rounded-none py-2.5 text-(--skyra-text-secondary) sm:min-h-9 sm:py-2"
           >
             <Clock size={13} strokeWidth={1.5} aria-hidden="true" />
             <span>Next Pass</span>

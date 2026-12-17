@@ -129,7 +129,8 @@ const INITIAL_TELEMETRY: EngineTelemetry = {
   azimuthDeg: 0,
   fovDeg: 70,
   simulationTimeMs: Date.now(),
-  lstHours: 0
+  lstHours: 0,
+  isDaylight: false
 };
 
 async function fetchJsonSafe<T>(url: string, signal: AbortSignal, fallback: T): Promise<T> {

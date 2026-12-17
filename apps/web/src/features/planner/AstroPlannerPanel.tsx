@@ -64,6 +64,17 @@ export interface AstroPlannerPanelProps {
   readonly onClose: () => void;
 }
 
+type PlannerTab = "all" | "weather" | "optics" | "sky" | "targets" | "mount";
+
+const PLANNER_TABS: ReadonlyArray<{ readonly id: PlannerTab; readonly label: string }> = [
+  { id: "all", label: "All" },
+  { id: "weather", label: "Weather" },
+  { id: "optics", label: "Optics" },
+  { id: "sky", label: "Sky" },
+  { id: "targets", label: "Targets" },
+  { id: "mount", label: "Mount" }
+];
+
 function formatTimeHm(ms: number): string {
   return new Date(ms).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 }
@@ -106,13 +117,21 @@ export function AstroPlannerPanel({
   onClose
 }: AstroPlannerPanelProps) {
   const [alertBusy, setAlertBusy] = useState(false);
+  const [activeTab, setActiveTab] = useState<PlannerTab>("all");
+
+  const showSection = (tab: Exclude<PlannerTab, "all">) => activeTab === "all" || activeTab === tab;
+
   return (
     <HudPanel
       role="dialog"
       aria-label="Astrophotography and night sky planner"
-      className="pointer-events-auto flex max-h-[min(70vh,560px)] w-[calc(100vw-2rem)] select-text flex-col overflow-hidden sm:w-96"
+      className="pointer-events-auto relative z-10 flex max-h-[84dvh] w-full select-text flex-col overflow-hidden rounded-t-2xl rounded-b-none pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:max-h-[min(70vh,560px)] sm:w-96 sm:rounded-(--skyra-radius-panel) sm:pb-0"
     >
-      <div className="flex items-center justify-between border-b border-(--skyra-border) px-4 py-3">
+      <div
+        aria-hidden="true"
+        className="mx-auto mt-2.5 h-1 w-10 shrink-0 rounded-full bg-(--skyra-border-strong) sm:hidden"
+      />
+      <div className="flex shrink-0 items-center justify-between border-b border-(--skyra-border) px-4 py-2.5 sm:py-3">
         <div className="flex items-center gap-2">
           <Aperture size={15} strokeWidth={1.5} className="text-(--skyra-accent)" aria-hidden="true" />
           <h2 className="text-xs font-semibold tracking-wider uppercase text-(--skyra-text-primary)">
@@ -123,75 +142,109 @@ export function AstroPlannerPanel({
           variant="ghost"
           onClick={onClose}
           aria-label="Close Astro Planner"
-          className="min-h-7 min-w-7 rounded-(--skyra-radius-item) px-1.5 py-1"
+          className="min-h-9 min-w-9 rounded-full p-0 sm:min-h-7 sm:min-w-7 sm:rounded-(--skyra-radius-item) sm:px-1.5 sm:py-1"
         >
-          <X size={14} strokeWidth={1.5} aria-hidden="true" />
+          <X size={15} strokeWidth={1.5} aria-hidden="true" />
         </HudButton>
       </div>
 
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4 text-[11px]">
-        <SeeingConditionsSection
-          weatherLoading={weatherLoading}
-          weatherHours={weatherHours}
-          weatherUnavailable={weatherUnavailable}
-          moonPhaseFraction={moonPhaseFraction}
-          moonAltitudeDeg={moonAltitudeDeg}
-        />
+      <div
+        role="tablist"
+        aria-label="Planner sections"
+        className="skyra-no-scrollbar flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-(--skyra-border) px-3.5 py-2"
+      >
+        {PLANNER_TABS.map((tab) => (
+          <HudButton
+            key={tab.id}
+            role="tab"
+            aria-selected={activeTab === tab.id}
+            variant="dock"
+            active={activeTab === tab.id}
+            onClick={() => {
+              setActiveTab(tab.id);
+            }}
+            className="min-h-8 px-2.5 py-1 text-[11px] sm:min-h-6 sm:px-2 sm:py-0.5 sm:text-[10px]"
+          >
+            {tab.label}
+          </HudButton>
+        ))}
+      </div>
 
-        <FramingReticleSection
-          framing={framing}
-          polarAlignment={polarAlignment}
-          onChangeFraming={onChangeFraming}
-          onFitFramingFov={onFitFramingFov}
-          onAimAtPole={onAimAtPole}
-        />
+      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-4 text-[11px]">
+        {showSection("weather") && (
+          <SeeingConditionsSection
+            weatherLoading={weatherLoading}
+            weatherHours={weatherHours}
+            weatherUnavailable={weatherUnavailable}
+            moonPhaseFraction={moonPhaseFraction}
+            moonAltitudeDeg={moonAltitudeDeg}
+          />
+        )}
 
-        <SkyOptionsSection
-          skyCulture={skyCulture}
-          horizonProfile={horizonProfile}
-          gridMode={gridMode}
-          viewMode={viewMode}
-          hipsBand={hipsBand}
-          onChangeSkyCulture={onChangeSkyCulture}
-          onChangeHorizonProfile={onChangeHorizonProfile}
-          onChangeGridMode={onChangeGridMode}
-          onChangeViewMode={onChangeViewMode}
-          onChangeHipsBand={onChangeHipsBand}
-        />
+        {showSection("optics") && (
+          <FramingReticleSection
+            framing={framing}
+            polarAlignment={polarAlignment}
+            onChangeFraming={onChangeFraming}
+            onFitFramingFov={onFitFramingFov}
+            onAimAtPole={onAimAtPole}
+          />
+        )}
 
-        <ObservationLogSection
-          entries={observationEntries}
-          framing={framing}
-          onUpdateNote={onUpdateObservationNote}
-          onDeleteEntry={onDeleteObservation}
-          onCenterEntry={(entry) => {
-            onCenterObservation(entry);
-            onClose();
-          }}
-        />
+        {showSection("sky") && (
+          <SkyOptionsSection
+            skyCulture={skyCulture}
+            horizonProfile={horizonProfile}
+            gridMode={gridMode}
+            viewMode={viewMode}
+            hipsBand={hipsBand}
+            onChangeSkyCulture={onChangeSkyCulture}
+            onChangeHorizonProfile={onChangeHorizonProfile}
+            onChangeGridMode={onChangeGridMode}
+            onChangeViewMode={onChangeViewMode}
+            onChangeHipsBand={onChangeHipsBand}
+          />
+        )}
 
-        <MountControlSection
-          selection={selection}
-          onMountPointerChange={onMountPointerChange}
-        />
+        {showSection("targets") && (
+          <ObservationLogSection
+            entries={observationEntries}
+            framing={framing}
+            onUpdateNote={onUpdateObservationNote}
+            onDeleteEntry={onDeleteObservation}
+            onCenterEntry={(entry) => {
+              onCenterObservation(entry);
+              onClose();
+            }}
+          />
+        )}
 
-        <TonightHighlightsSection
-          highlights={highlights}
-          onSelectTarget={(target) => {
-            onSelectHighlight(target);
-            onClose();
-          }}
-        />
+        {showSection("mount") && (
+          <MountControlSection
+            selection={selection}
+            onMountPointerChange={onMountPointerChange}
+          />
+        )}
 
-        <UpcomingEventsSection
-          events={upcomingEvents}
-          onJumpToEvent={(event) => {
-            onJumpToEvent(event);
-            onClose();
-          }}
-        />
+        {showSection("targets") && (
+          <>
+            <TonightHighlightsSection
+              highlights={highlights}
+              onSelectTarget={(target) => {
+                onSelectHighlight(target);
+                onClose();
+              }}
+            />
 
-        <section aria-label="Upcoming station passes" className="border-t border-(--skyra-border) pt-3">
+            <UpcomingEventsSection
+              events={upcomingEvents}
+              onJumpToEvent={(event) => {
+                onJumpToEvent(event);
+                onClose();
+              }}
+            />
+
+            <section aria-label="Upcoming station passes" className="border-t border-(--skyra-border) pt-3">
           <div className="flex items-center justify-between">
             <span className="flex items-center gap-1.5 text-[10px] font-medium tracking-wider uppercase text-(--skyra-text-muted)">
               <Satellite size={12} strokeWidth={1.5} aria-hidden="true" />
@@ -247,6 +300,8 @@ export function AstroPlannerPanel({
             <p className="mt-1.5 text-(--skyra-text-muted)">No passes above 10° in next 72 hours.</p>
           )}
         </section>
+          </>
+        )}
       </div>
     </HudPanel>
   );

@@ -53,6 +53,7 @@ export interface EngineTelemetry {
   readonly fovDeg: number;
   readonly simulationTimeMs: number;
   readonly lstHours: number;
+  readonly isDaylight: boolean;
 }
 
 export interface SkyraEngineOptions {
@@ -103,6 +104,7 @@ export class SkyraEngine {
   private readonly onTrackingChange: ((tracking: boolean) => void) | undefined;
   private readonly onCompassCalibrateDelta: ((deltaAzDeg: number) => void) | undefined;
   private readonly scratchSunWorld = new Vector3(0, -0.5, -0.86);
+  private readonly scratchNightSunWorld = new Vector3(0, -0.5, -0.86).normalize();
   private readonly scratchLookWorld = new Vector3();
   private readonly scratchZenithEq = new Vector3(0, 1, 0);
   private readonly scratchInvSkyQuat = new Quaternion();
@@ -198,9 +200,9 @@ export class SkyraEngine {
         }
         this.skyCamera.applyZoomDelta(deltaY);
       },
-      onPick: (ndcX, ndcY) => {
+      onPick: (ndcX, ndcY, isTouch) => {
         if (this.viewMode === "orrery") return;
-        void this.handlePick(ndcX, ndcY);
+        void this.handlePick(ndcX, ndcY, isTouch);
       }
     });
 
@@ -257,13 +259,13 @@ export class SkyraEngine {
         this.cachedOrreryLabels = this.orreryLayer.update(
           this.simTimeMs,
           this.cometSeeds,
-          this.nightMode
+          false
         );
         this.renderer.render(this.scene, this.orreryLayer.camera);
         this.labelRenderer?.renderOrreryLabels(
           this.orreryLayer.camera,
           this.cachedOrreryLabels,
-          this.nightMode
+          false
         );
       } else {
         this.skyCamera.update(dtSeconds, frameNow);
@@ -336,6 +338,7 @@ export class SkyraEngine {
     if (config.simulationTimeMs !== undefined) this.simTimeMs = config.simulationTimeMs;
     if (config.timeScale !== undefined) this.timeScale = config.timeScale;
     if (config.paused !== undefined) this.paused = config.paused;
+    this.lastTelemetryTime = 0;
     this.syncSkyState(true, performance.now() / 1000);
   }
 
@@ -353,7 +356,7 @@ export class SkyraEngine {
     this.gridMode = mode;
     this.horizonOverlay.setState(
       this.gridMode,
-      this.nightMode,
+      false,
       this.skyCamera.threeCamera.fov,
       this.skyGroup.quaternion
     );
@@ -539,9 +542,40 @@ export class SkyraEngine {
     this.renderer.dispose();
   }
 
-  private async handlePick(ndcX: number, ndcY: number): Promise<void> {
+  private async handlePick(ndcX: number, ndcY: number, isTouch = false): Promise<void> {
     const labelConstellationName = this.labelRenderer?.pickConstellationAtNdc(ndcX, ndcY) ?? null;
-    if (labelConstellationName) {
+
+    const daylightFade = this.computeEffectiveDaylightFade();
+    const maxMag = computeStarLimitingMagnitude(
+      this.skyCamera.threeCamera.fov,
+      this.bortleFactor,
+      daylightFade
+    );
+    const refractionActive = this.atmosphereVisible && !this.arMode;
+    const pickResult = await pickSkyObjectAtNdc(
+      ndcX,
+      ndcY,
+      this.skyCamera.threeCamera,
+      this.skyGroup.quaternion,
+      this.cachedTargets,
+      this.cachedDsos,
+      this.satelliteController.getVisibleSatellites(),
+      this.namesById,
+      this.workerClient,
+      maxMag,
+      this.cachedComets,
+      METEOR_SHOWERS,
+      {
+        isTouch,
+        viewportHeightPx: this.renderer.domElement.clientHeight,
+        refractionActive
+      }
+    );
+    if (this.disposed) return;
+
+    const hit = pickResult.object;
+    const isDirectSkyHit = hit !== null && pickResult.angularDistanceDeg <= pickResult.coneDeg * 0.45;
+    if (labelConstellationName && !isDirectSkyHit) {
       const matched = this.cachedConstellations.find(
         (c) => c.name.toLowerCase() === labelConstellationName.toLowerCase()
       );
@@ -567,27 +601,6 @@ export class SkyraEngine {
       }
     }
 
-    const daylightFade = smoothstep(-0.18, 0.08, this.scratchSunWorld.y);
-    const maxMag = computeStarLimitingMagnitude(
-      this.skyCamera.threeCamera.fov,
-      this.bortleFactor,
-      daylightFade
-    );
-    const hit = await pickSkyObjectAtNdc(
-      ndcX,
-      ndcY,
-      this.skyCamera.threeCamera,
-      this.skyGroup.quaternion,
-      this.cachedTargets,
-      this.cachedDsos,
-      this.satelliteController.getVisibleSatellites(),
-      this.namesById,
-      this.workerClient,
-      maxMag,
-      this.cachedComets,
-      METEOR_SHOWERS
-    );
-    if (this.disposed) return;
     this.selectConstellation(null);
 
     if (hit?.kind === "satellite" && hit.noradId !== undefined) {
@@ -631,7 +644,7 @@ export class SkyraEngine {
       this.workerClient,
       this.tileBaseUrl
     );
-    const daylightFade = this.atmosphereVisible ? smoothstep(-0.18, 0.08, this.scratchSunWorld.y) : 0;
+    const daylightFade = this.computeEffectiveDaylightFade();
     const effectiveBortle = this.atmosphereVisible ? this.bortleFactor : 0.05;
     this.hipsSurveyLayer.update(
       this.skyCamera.threeCamera.fov,
@@ -639,7 +652,7 @@ export class SkyraEngine {
       lookEq,
       daylightFade,
       effectiveBortle,
-      this.nightMode
+      false
     );
   }
 
@@ -654,7 +667,7 @@ export class SkyraEngine {
         this.labelRenderer.setSelectedTarget(planet.unitPosition, planet.name, false);
       }
     }
-    const daylightFade = this.atmosphereVisible ? smoothstep(-0.18, 0.08, this.scratchSunWorld.y) : 0;
+    const daylightFade = this.computeEffectiveDaylightFade();
     const simDate = new Date(this.simTimeMs);
     const lst = localSiderealTimeHours(simDate, this.observer.longitudeDeg);
     this.labelRenderer.setPolarAlignment(
@@ -671,7 +684,7 @@ export class SkyraEngine {
       this.bortleFactor,
       this.constellationsVisible,
       this.gridMode !== "off",
-      this.nightMode,
+      false,
       !this.atmosphereVisible || this.arMode,
       this.cachedComets,
       METEOR_SHOWERS,
@@ -707,7 +720,7 @@ export class SkyraEngine {
     this.solarSystemLayer.updateTargets(
       this.cachedTargets,
       this.scratchSunWorld,
-      this.nightMode,
+      false,
       this.skyCamera.threeCamera.fov,
       this.cachedGalileanMoons,
       refractionActive ? this.scratchZenithEq : undefined,
@@ -723,34 +736,41 @@ export class SkyraEngine {
     this.syncEnvironmentVisuals(elapsedSeconds, forceSolarUpdate);
   }
 
+  private computeEffectiveDaylightFade(): number {
+    if (this.arMode || !this.atmosphereVisible || this.nightMode) {
+      return 0;
+    }
+    return smoothstep(-0.18, 0.08, this.scratchSunWorld.y);
+  }
+
   private syncEnvironmentVisuals(elapsedSeconds: number, forceSatTick = false): void {
-    const daylightFade =
-      this.arMode || !this.atmosphereVisible
-        ? 0
-        : smoothstep(-0.18, 0.08, this.scratchSunWorld.y);
+    const daylightFade = this.computeEffectiveDaylightFade();
     const effectiveBortle = this.atmosphereVisible && !this.arMode ? this.bortleFactor : 0.05;
     const milkyWayZoomFade = smoothstep(8.0, 26.0, this.skyCamera.threeCamera.fov);
     const milkyWayVisibility = this.arMode
       ? 0.2 * milkyWayZoomFade
       : (1 - daylightFade) * (1 - effectiveBortle * 0.85) * milkyWayZoomFade;
     const skyHorizonClip = false;
+    const isDaylightNow = this.scratchSunWorld.y > -0.18;
+    const skySunDir =
+      this.nightMode && isDaylightNow ? this.scratchNightSunWorld : this.scratchSunWorld;
     this.atmosphereDome.update(
-      this.scratchSunWorld,
+      skySunDir,
       this.bortleFactor,
       this.atmosphereVisible && !this.arMode,
-      this.nightMode,
+      false,
       this.horizonProfile
     );
-    this.milkyWayLayer.update(milkyWayVisibility, this.nightMode, skyHorizonClip);
+    this.milkyWayLayer.update(milkyWayVisibility, false, skyHorizonClip);
     this.constellationLayer.update(
       this.constellationsVisible,
       daylightFade,
-      this.nightMode,
+      false,
       skyHorizonClip
     );
     this.horizonOverlay.setState(
       this.gridMode,
-      this.nightMode,
+      false,
       this.skyCamera.threeCamera.fov,
       this.skyGroup.quaternion
     );
@@ -759,7 +779,7 @@ export class SkyraEngine {
       this.skyCamera.threeCamera.fov,
       daylightFade,
       effectiveBortle,
-      this.nightMode,
+      false,
       skyHorizonClip
     );
     const epochYears = (this.simTimeMs - J2000_UTC_MS) / JULIAN_YEAR_MS;
@@ -768,7 +788,7 @@ export class SkyraEngine {
       daylightFade,
       effectiveBortle,
       elapsedSeconds,
-      this.nightMode,
+      false,
       skyHorizonClip,
       this.atmosphereVisible && !this.arMode,
       epochYears
@@ -776,7 +796,7 @@ export class SkyraEngine {
     this.transientEffectsLayer.tick(
       daylightFade,
       effectiveBortle,
-      this.nightMode
+      false
     );
     this.satelliteController.tick(
       forceSatTick,
@@ -784,7 +804,7 @@ export class SkyraEngine {
       this.observer,
       this.skyCamera.threeCamera.fov,
       daylightFade,
-      this.nightMode
+      false
     );
   }
 
@@ -804,7 +824,8 @@ export class SkyraEngine {
       azimuthDeg: view.azimuthDeg,
       fovDeg: view.fovDeg,
       simulationTimeMs: this.simTimeMs,
-      lstHours: localSiderealTimeHours(new Date(this.simTimeMs), this.observer.longitudeDeg)
+      lstHours: localSiderealTimeHours(new Date(this.simTimeMs), this.observer.longitudeDeg),
+      isDaylight: this.scratchSunWorld.y > -0.18
     });
   }
 }

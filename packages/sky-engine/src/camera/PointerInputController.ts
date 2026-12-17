@@ -1,7 +1,7 @@
 export interface PointerInputHandlers {
   readonly onDrag: (dx: number, dy: number, viewportHeight: number) => void;
   readonly onZoom: (wheelDeltaY: number) => void;
-  readonly onPick: (ndcX: number, ndcY: number) => void;
+  readonly onPick: (ndcX: number, ndcY: number, isTouch: boolean) => void;
 }
 
 interface TrackedPointer {
@@ -9,8 +9,10 @@ interface TrackedPointer {
   y: number;
 }
 
-const PICK_DISTANCE_THRESHOLD_PX = 6;
-const PINCH_ZOOM_SENSITIVITY = 2.6;
+const MOUSE_PICK_THRESHOLD_PX = 6;
+const TOUCH_PICK_THRESHOLD_PX = 14;
+const TOUCH_DRAG_SENSITIVITY = 1.48;
+const PINCH_ZOOM_SENSITIVITY = 3.6;
 
 export class PointerInputController {
   private readonly canvas: HTMLCanvasElement;
@@ -77,7 +79,8 @@ export class PointerInputController {
       const dx = e.clientX - prevX;
       const dy = e.clientY - prevY;
       this.totalMovePx += Math.hypot(dx, dy);
-      this.handlers.onDrag(dx, dy, this.canvas.clientHeight);
+      const gain = e.pointerType === "touch" ? TOUCH_DRAG_SENSITIVITY : 1;
+      this.handlers.onDrag(dx * gain, dy * gain, this.canvas.clientHeight);
     }
   };
 
@@ -90,16 +93,19 @@ export class PointerInputController {
     }
 
     if (this.activePointers.size === 0) {
-      const shouldPick =
-        this.maxPointerCount === 1 && this.totalMovePx <= PICK_DISTANCE_THRESHOLD_PX;
+      const isTouch = e.pointerType === "touch";
+      const threshold = isTouch ? TOUCH_PICK_THRESHOLD_PX : MOUSE_PICK_THRESHOLD_PX;
+      const shouldPick = this.maxPointerCount === 1 && this.totalMovePx <= threshold;
       this.maxPointerCount = 0;
       if (!shouldPick) return;
 
       const rect = this.canvas.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
-      const ndcX = ((this.downX - rect.left) / rect.width) * 2 - 1;
-      const ndcY = -((this.downY - rect.top) / rect.height) * 2 + 1;
-      this.handlers.onPick(ndcX, ndcY);
+      const pickX = isTouch ? (this.downX + e.clientX) * 0.5 : e.clientX;
+      const pickY = isTouch ? (this.downY + e.clientY) * 0.5 : e.clientY;
+      const ndcX = ((pickX - rect.left) / rect.width) * 2 - 1;
+      const ndcY = -((pickY - rect.top) / rect.height) * 2 + 1;
+      this.handlers.onPick(ndcX, ndcY, isTouch);
     }
   };
 

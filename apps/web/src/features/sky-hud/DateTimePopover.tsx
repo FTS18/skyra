@@ -1,6 +1,8 @@
 import { HudButton, HudPanel } from "@skyra/ui";
 import { Calendar, Clock, RotateCcw } from "lucide-react";
 import { useEffect, useRef, type RefObject } from "react";
+import { useIsMobile } from "../../hooks/useIsMobile.ts";
+import { MobileSheet } from "./MobileSheet.tsx";
 
 export interface DateTimePopoverProps {
   readonly open: boolean;
@@ -41,9 +43,10 @@ export function DateTimePopover({
   onClose
 }: DateTimePopoverProps) {
   const panelRef = useRef<HTMLDivElement | null>(null);
+  const isMobile = useIsMobile();
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || isMobile) return;
     const onPointerDown = (e: PointerEvent) => {
       const target = e.target as Node;
       if (panelRef.current?.contains(target) || triggerRef.current?.contains(target)) {
@@ -60,9 +63,9 @@ export function DateTimePopover({
       window.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [onClose, open, triggerRef]);
+  }, [isMobile, onClose, open, triggerRef]);
 
-  if (!open) return null;
+  if (!isMobile && !open) return null;
 
   const setLocalHour = (hour: number, addDays = 0) => {
     const d = new Date(simulationTimeMs);
@@ -70,6 +73,144 @@ export function DateTimePopover({
     d.setHours(hour, 0, 0, 0);
     onUpdateTime({ simulationTimeMs: d.getTime() });
   };
+
+  const quickSteps = [
+    {
+      label: "-1 Hour",
+      onClick: () => {
+        onUpdateTime({ simulationTimeMs: simulationTimeMs - 3_600_000 });
+      }
+    },
+    {
+      label: "+1 Hour",
+      onClick: () => {
+        onUpdateTime({ simulationTimeMs: simulationTimeMs + 3_600_000 });
+      }
+    },
+    {
+      label: "9 PM",
+      onClick: () => {
+        setLocalHour(21);
+      }
+    },
+    {
+      label: "Dawn",
+      onClick: () => {
+        setLocalHour(5, 1);
+      }
+    },
+    {
+      label: "+1 Week",
+      onClick: () => {
+        onUpdateTime({ simulationTimeMs: simulationTimeMs + 7 * 86_400_000 });
+      }
+    },
+    {
+      label: "+1 Month",
+      onClick: () => {
+        onUpdateTime({ simulationTimeMs: simulationTimeMs + 30 * 86_400_000 });
+      }
+    }
+  ] as const;
+
+  const nowButton = (
+    <HudButton
+      variant="dock"
+      onClick={() => {
+        onSelectScaleIndex(0);
+        onUpdateTime({ simulationTimeMs: Date.now(), timeScale: 1, paused: false });
+      }}
+      className={isMobile ? "min-h-9 px-3 py-1 text-xs" : "min-h-6 px-2 py-0.5 text-[10px]"}
+    >
+      <RotateCcw size={isMobile ? 13 : 11} strokeWidth={1.5} aria-hidden="true" />
+      <span>Now</span>
+    </HudButton>
+  );
+
+  const controls = (
+    <div className="space-y-3.5 text-xs">
+      <label className="block">
+        <span className="sr-only">Simulation date and time</span>
+        <input
+          type="datetime-local"
+          value={toLocalDateTimeInputValue(simulationTimeMs)}
+          onChange={(e) => {
+            if (!e.target.value) return;
+            const parsed = new Date(e.target.value).getTime();
+            if (Number.isFinite(parsed)) {
+              onUpdateTime({ simulationTimeMs: parsed });
+            }
+          }}
+          className="min-h-11 w-full rounded-(--skyra-radius-item) border border-(--skyra-border) bg-(--skyra-surface-solid) px-3 py-2 text-base tabular-nums text-(--skyra-text-primary) focus-visible:outline-2 focus-visible:outline-(--skyra-focus-ring) sm:min-h-0 sm:px-2.5 sm:py-1.5 sm:text-xs"
+        />
+      </label>
+
+      <div className="grid grid-cols-3 gap-1.5 sm:gap-1">
+        {quickSteps.map((step) => (
+          <HudButton
+            key={step.label}
+            variant="surface"
+            shape="control"
+            onClick={step.onClick}
+            className="min-h-10 px-2 py-1.5 text-xs sm:min-h-7 sm:py-1 sm:text-[10px]"
+          >
+            {step.label}
+          </HudButton>
+        ))}
+      </div>
+
+      <div className="border-t border-(--skyra-border) pt-2.5 sm:pt-2">
+        <div className="mb-2 flex items-center gap-1.5 text-[10px] font-medium tracking-wider uppercase text-(--skyra-text-muted) sm:mb-1.5">
+          <Clock size={11} strokeWidth={1.5} aria-hidden="true" />
+          <span>Simulation Rate</span>
+        </div>
+        <div className="grid grid-cols-5 gap-1.5 sm:gap-1">
+          <HudButton
+            variant="surface"
+            shape="control"
+            active={paused}
+            onClick={() => {
+              onUpdateTime({ paused: !paused });
+            }}
+            className="min-h-10 px-1.5 py-1 text-xs sm:min-h-7 sm:py-0.5 sm:text-[10px]"
+          >
+            Pause
+          </HudButton>
+          {SPEED_OPTIONS.map((opt) => (
+            <HudButton
+              key={opt.label}
+              variant="surface"
+              shape="control"
+              active={!paused && currentScale === opt.scale}
+              onClick={() => {
+                onSelectScaleIndex(opt.index);
+                onUpdateTime({ timeScale: opt.scale, paused: false });
+              }}
+              className="min-h-10 px-1.5 py-1 text-xs tabular-nums sm:min-h-7 sm:py-0.5 sm:text-[10px]"
+            >
+              {opt.label}
+            </HudButton>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+
+  if (isMobile) {
+    return (
+      <MobileSheet
+        open={open}
+        title="Date & Time"
+        ariaLabel="Observation date and time"
+        icon={<Calendar size={15} strokeWidth={1.5} className="text-(--skyra-accent)" aria-hidden="true" />}
+        headerRight={nowButton}
+        panelRef={panelRef}
+        onClose={onClose}
+      >
+        {controls}
+      </MobileSheet>
+    );
+  }
 
   return (
     <div
@@ -82,124 +223,9 @@ export function DateTimePopover({
             <Calendar size={12} strokeWidth={1.5} aria-hidden="true" />
             <span>Date &amp; Time</span>
           </span>
-          <HudButton
-            variant="dock"
-            onClick={() => {
-              onSelectScaleIndex(0);
-              onUpdateTime({ simulationTimeMs: Date.now(), timeScale: 1, paused: false });
-            }}
-            className="min-h-6 px-2 py-0.5 text-[10px]"
-          >
-            <RotateCcw size={11} strokeWidth={1.5} aria-hidden="true" />
-            <span>Now</span>
-          </HudButton>
+          {nowButton}
         </div>
-
-        <label className="block">
-          <span className="sr-only">Simulation date and time</span>
-          <input
-            type="datetime-local"
-            value={toLocalDateTimeInputValue(simulationTimeMs)}
-            onChange={(e) => {
-              if (!e.target.value) return;
-              const parsed = new Date(e.target.value).getTime();
-              if (Number.isFinite(parsed)) {
-                onUpdateTime({ simulationTimeMs: parsed });
-              }
-            }}
-            className="w-full rounded-(--skyra-radius-item) border border-(--skyra-border) bg-(--skyra-surface-solid) px-2.5 py-1.5 text-xs tabular-nums text-(--skyra-text-primary) focus-visible:outline-2 focus-visible:outline-(--skyra-focus-ring)"
-          />
-        </label>
-
-        <div className="grid grid-cols-3 gap-1">
-          <HudButton
-            variant="dock"
-            onClick={() => {
-              onUpdateTime({ simulationTimeMs: simulationTimeMs + 3_600_000 });
-            }}
-            className="min-h-7 px-2 py-1 text-[10px]"
-          >
-            +1 Hour
-          </HudButton>
-          <HudButton
-            variant="dock"
-            onClick={() => {
-              setLocalHour(21);
-            }}
-            className="min-h-7 px-2 py-1 text-[10px]"
-          >
-            9 PM
-          </HudButton>
-          <HudButton
-            variant="dock"
-            onClick={() => {
-              setLocalHour(5, 1);
-            }}
-            className="min-h-7 px-2 py-1 text-[10px]"
-          >
-            Dawn
-          </HudButton>
-          <HudButton
-            variant="dock"
-            onClick={() => {
-              onUpdateTime({ simulationTimeMs: simulationTimeMs + 7 * 86_400_000 });
-            }}
-            className="min-h-7 px-2 py-1 text-[10px]"
-          >
-            +1 Week
-          </HudButton>
-          <HudButton
-            variant="dock"
-            onClick={() => {
-              onUpdateTime({ simulationTimeMs: simulationTimeMs + 30 * 86_400_000 });
-            }}
-            className="min-h-7 px-2 py-1 text-[10px]"
-          >
-            +1 Month
-          </HudButton>
-          <HudButton
-            variant="dock"
-            onClick={() => {
-              onUpdateTime({ simulationTimeMs: simulationTimeMs + 365 * 86_400_000 });
-            }}
-            className="min-h-7 px-2 py-1 text-[10px]"
-          >
-            +1 Year
-          </HudButton>
-        </div>
-
-        <div className="border-t border-(--skyra-border) pt-2">
-          <div className="mb-1.5 flex items-center gap-1.5 text-[10px] font-medium tracking-wider uppercase text-(--skyra-text-muted)">
-            <Clock size={11} strokeWidth={1.5} aria-hidden="true" />
-            <span>Simulation Rate</span>
-          </div>
-          <div className="grid grid-cols-5 gap-1">
-            <HudButton
-              variant="dock"
-              active={paused}
-              onClick={() => {
-                onUpdateTime({ paused: !paused });
-              }}
-              className="min-h-7 px-1.5 py-0.5 text-[10px]"
-            >
-              Pause
-            </HudButton>
-            {SPEED_OPTIONS.map((opt) => (
-              <HudButton
-                key={opt.label}
-                variant="dock"
-                active={!paused && currentScale === opt.scale}
-                onClick={() => {
-                  onSelectScaleIndex(opt.index);
-                  onUpdateTime({ timeScale: opt.scale, paused: false });
-                }}
-                className="min-h-7 px-1.5 py-0.5 text-[10px] tabular-nums"
-              >
-                {opt.label}
-              </HudButton>
-            ))}
-          </div>
-        </div>
+        {controls}
       </HudPanel>
     </div>
   );

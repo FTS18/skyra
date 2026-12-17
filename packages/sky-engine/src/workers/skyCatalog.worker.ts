@@ -124,7 +124,7 @@ function handlePickCone(
       if (dot < cosThreshold) continue;
 
       const angleDeg = Math.acos(Math.min(1, dot)) * (180 / Math.PI);
-      const score = angleDeg + Math.max(0, star.magnitude + 1.5) * (coneDeg * 0.24);
+      const score = angleDeg + Math.max(0, star.magnitude + 1.5) * (coneDeg * 0.11);
       if (score < bestScore) {
         bestScore = score;
         bestStar = star;

@@ -1,5 +1,6 @@
 import { Quaternion, Vector3, type PerspectiveCamera } from "three";
 import {
+  applyAtmosphericRefractionDeg,
   unitCartesianToHorizontal,
   unitCartesianToRaDec,
   type CartesianVec3,
@@ -39,7 +40,36 @@ export interface SelectedSkyObject {
   readonly satelliteCategory?: SatelliteCategory;
 }
 
+export interface PickSkyOptions {
+  readonly isTouch?: boolean;
+  readonly viewportHeightPx?: number;
+  readonly refractionActive?: boolean;
+}
+
+export interface PickSkyResult {
+  readonly object: SelectedSkyObject | null;
+  readonly angularDistanceDeg: number;
+  readonly coneDeg: number;
+}
+
+const DEG_TO_RAD = Math.PI / 180;
 const RAD_TO_DEG = 180 / Math.PI;
+
+function unrefractRayWorld(rayWorld: Vector3): Vector3 {
+  const sinAlt = Math.max(-1, Math.min(1, rayWorld.y));
+  const apparentAltDeg = Math.asin(sinAlt) * RAD_TO_DEG;
+  if (apparentAltDeg <= -2 || apparentAltDeg >= 55) return rayWorld;
+
+  const liftDeg = applyAtmosphericRefractionDeg(apparentAltDeg) - apparentAltDeg;
+  if (liftDeg <= 0.005) return rayWorld;
+
+  const trueAltRad = Math.max(-Math.PI * 0.499, (apparentAltDeg - liftDeg) * DEG_TO_RAD);
+  const horizLen = Math.hypot(rayWorld.x, rayWorld.z);
+  if (horizLen < 1e-6) return rayWorld;
+
+  const nextHoriz = Math.cos(trueAltRad) / horizLen;
+  return new Vector3(rayWorld.x * nextHoriz, Math.sin(trueAltRad), rayWorld.z * nextHoriz);
+}
 
 export function buildSelectedSatellite(
   sat: SatelliteVisibleEntry,
@@ -87,18 +117,33 @@ export async function pickSkyObjectAtNdc(
   worker: CatalogWorkerClient,
   maxStarMagnitude: number,
   comets: readonly CometTarget[] = [],
-  meteorShowers: readonly MeteorShowerTarget[] = []
-): Promise<SelectedSkyObject | null> {
+  meteorShowers: readonly MeteorShowerTarget[] = [],
+  options: PickSkyOptions = {}
+): Promise<PickSkyResult> {
   camera.updateMatrixWorld();
-  const rayWorld = new Vector3(ndcX, ndcY, 0.5).unproject(camera).normalize();
+  const rawRayWorld = new Vector3(ndcX, ndcY, 0.5).unproject(camera).normalize();
+  const rayWorld = options.refractionActive ? unrefractRayWorld(rawRayWorld) : rawRayWorld;
   const invSky = new Quaternion().copy(skyQuat).invert();
   const rayEqVec = rayWorld.clone().applyQuaternion(invSky).normalize();
   const rayEq: CartesianVec3 = { x: rayEqVec.x, y: rayEqVec.y, z: rayEqVec.z };
 
-  const coneDeg = Math.max(0.35, Math.min(3.5, camera.fov * 0.045));
+  const viewportH = Math.max(200, options.viewportHeightPx ?? 720);
+  const hitRadiusPx = options.isTouch ? 24 : 14;
+  const degPerPx = ((2 * Math.tan((camera.fov * DEG_TO_RAD) / 2)) / viewportH) * RAD_TO_DEG;
+  const coneDeg = Math.max(0.08, Math.min(2.6, hitRadiusPx * degPerPx));
 
-  let bestPlanet: SolarSystemTarget | null = null;
-  let bestPlanetAngle = coneDeg * 1.4;
+  interface Candidate {
+    readonly score: number;
+    readonly angleDeg: number;
+    readonly build: () => SelectedSkyObject;
+  }
+
+  let best: Candidate | null = null;
+  const consider = (candidate: Candidate) => {
+    if (!best || candidate.score < best.score) {
+      best = candidate;
+    }
+  };
 
   for (const planet of planets) {
     const dot =
@@ -106,175 +151,186 @@ export async function pickSkyObjectAtNdc(
       planet.unitPosition.y * rayEq.y +
       planet.unitPosition.z * rayEq.z;
     const angleDeg = Math.acos(Math.max(-1, Math.min(1, dot))) * RAD_TO_DEG;
-    if (angleDeg < bestPlanetAngle) {
-      bestPlanetAngle = angleDeg;
-      bestPlanet = planet;
+    if (angleDeg <= coneDeg * 1.25) {
+      consider({
+        score: angleDeg * 0.85,
+        angleDeg,
+        build: () => {
+          const worldVec = new Vector3(
+            planet.unitPosition.x,
+            planet.unitPosition.y,
+            planet.unitPosition.z
+          ).applyQuaternion(skyQuat);
+          return {
+            id: planet.id,
+            name: planet.name,
+            kind: "planet",
+            magnitude: planet.magnitude,
+            raHours: planet.raHours,
+            decDeg: planet.decDeg,
+            horizontal: unitCartesianToHorizontal({ x: worldVec.x, y: worldVec.y, z: worldVec.z }),
+            unitPosition: planet.unitPosition,
+            phaseFraction: planet.phaseFraction
+          };
+        }
+      });
     }
   }
-
-  if (bestPlanet) {
-    const worldVec = new Vector3(
-      bestPlanet.unitPosition.x,
-      bestPlanet.unitPosition.y,
-      bestPlanet.unitPosition.z
-    ).applyQuaternion(skyQuat);
-    return {
-      id: bestPlanet.id,
-      name: bestPlanet.name,
-      kind: "planet",
-      magnitude: bestPlanet.magnitude,
-      raHours: bestPlanet.raHours,
-      decDeg: bestPlanet.decDeg,
-      horizontal: unitCartesianToHorizontal({ x: worldVec.x, y: worldVec.y, z: worldVec.z }),
-      unitPosition: bestPlanet.unitPosition,
-      phaseFraction: bestPlanet.phaseFraction
-    };
-  }
-
-  let bestSat: SatelliteVisibleEntry | null = null;
-  let bestSatAngle = coneDeg * 1.25;
 
   for (const sat of satellites) {
     const dot =
-      sat.unitHorizontal.x * rayWorld.x +
-      sat.unitHorizontal.y * rayWorld.y +
-      sat.unitHorizontal.z * rayWorld.z;
+      sat.unitHorizontal.x * rawRayWorld.x +
+      sat.unitHorizontal.y * rawRayWorld.y +
+      sat.unitHorizontal.z * rawRayWorld.z;
     const angleDeg = Math.acos(Math.max(-1, Math.min(1, dot))) * RAD_TO_DEG;
-    if (angleDeg < bestSatAngle) {
-      bestSatAngle = angleDeg;
-      bestSat = sat;
+    if (angleDeg <= coneDeg * 1.15) {
+      consider({
+        score: angleDeg * 0.9,
+        angleDeg,
+        build: () => buildSelectedSatellite(sat, skyQuat)
+      });
     }
   }
 
-  if (bestSat) {
-    return buildSelectedSatellite(bestSat, skyQuat);
-  }
-
-  let bestComet: CometTarget | null = null;
-  let bestCometAngle = coneDeg * 1.25;
   for (const comet of comets) {
     const dot =
       comet.unitPosition.x * rayEq.x +
       comet.unitPosition.y * rayEq.y +
       comet.unitPosition.z * rayEq.z;
     const angleDeg = Math.acos(Math.max(-1, Math.min(1, dot))) * RAD_TO_DEG;
-    if (angleDeg < bestCometAngle) {
-      bestCometAngle = angleDeg;
-      bestComet = comet;
+    if (angleDeg <= coneDeg * 1.1) {
+      consider({
+        score: angleDeg,
+        angleDeg,
+        build: () => {
+          const worldVec = new Vector3(
+            comet.unitPosition.x,
+            comet.unitPosition.y,
+            comet.unitPosition.z
+          ).applyQuaternion(skyQuat);
+          return {
+            id: comet.id,
+            name: comet.name,
+            kind: "comet",
+            magnitude: comet.magnitude,
+            raHours: comet.raHours,
+            decDeg: comet.decDeg,
+            horizontal: unitCartesianToHorizontal({ x: worldVec.x, y: worldVec.y, z: worldVec.z }),
+            unitPosition: comet.unitPosition,
+            cometDistanceAu: comet.distanceAu,
+            cometPeriodYears: comet.orbitPeriodYears
+          };
+        }
+      });
     }
   }
-  if (bestComet) {
-    const worldVec = new Vector3(
-      bestComet.unitPosition.x,
-      bestComet.unitPosition.y,
-      bestComet.unitPosition.z
-    ).applyQuaternion(skyQuat);
-    return {
-      id: bestComet.id,
-      name: bestComet.name,
-      kind: "comet",
-      magnitude: bestComet.magnitude,
-      raHours: bestComet.raHours,
-      decDeg: bestComet.decDeg,
-      horizontal: unitCartesianToHorizontal({ x: worldVec.x, y: worldVec.y, z: worldVec.z }),
-      unitPosition: bestComet.unitPosition,
-      cometDistanceAu: bestComet.distanceAu,
-      cometPeriodYears: bestComet.orbitPeriodYears
-    };
-  }
 
-  let bestShower: MeteorShowerTarget | null = null;
-  let bestShowerAngle = coneDeg * 1.25;
   for (const shower of meteorShowers) {
     const dot =
       shower.unitPosition.x * rayEq.x +
       shower.unitPosition.y * rayEq.y +
       shower.unitPosition.z * rayEq.z;
     const angleDeg = Math.acos(Math.max(-1, Math.min(1, dot))) * RAD_TO_DEG;
-    if (angleDeg < bestShowerAngle) {
-      bestShowerAngle = angleDeg;
-      bestShower = shower;
+    if (angleDeg <= coneDeg * 1.1) {
+      consider({
+        score: angleDeg,
+        angleDeg,
+        build: () => {
+          const worldVec = new Vector3(
+            shower.unitPosition.x,
+            shower.unitPosition.y,
+            shower.unitPosition.z
+          ).applyQuaternion(skyQuat);
+          return {
+            id: shower.id,
+            name: shower.name,
+            kind: "meteor",
+            magnitude: 2.0,
+            raHours: shower.raHours,
+            decDeg: shower.decDeg,
+            horizontal: unitCartesianToHorizontal({ x: worldVec.x, y: worldVec.y, z: worldVec.z }),
+            unitPosition: shower.unitPosition,
+            meteorZhr: shower.zhr,
+            meteorPeak: shower.peakLabel,
+            meteorVelocityKmS: shower.velocityKmS
+          };
+        }
+      });
     }
-  }
-  if (bestShower) {
-    const worldVec = new Vector3(
-      bestShower.unitPosition.x,
-      bestShower.unitPosition.y,
-      bestShower.unitPosition.z
-    ).applyQuaternion(skyQuat);
-    return {
-      id: bestShower.id,
-      name: bestShower.name,
-      kind: "meteor",
-      magnitude: 2.0,
-      raHours: bestShower.raHours,
-      decDeg: bestShower.decDeg,
-      horizontal: unitCartesianToHorizontal({ x: worldVec.x, y: worldVec.y, z: worldVec.z }),
-      unitPosition: bestShower.unitPosition,
-      meteorZhr: bestShower.zhr,
-      meteorPeak: bestShower.peakLabel,
-      meteorVelocityKmS: bestShower.velocityKmS
-    };
   }
 
   const maxDsoMag = 5.5 + Math.max(0, 75 - camera.fov) * 0.09;
-  let bestDso: DsoCatalogItem | null = null;
-  let bestDsoAngle = coneDeg * 1.1;
-
   for (const dso of dsos) {
-    if (dso.magnitude > maxDsoMag) break;
+    if (dso.magnitude > maxDsoMag) continue;
     const dot =
       dso.unitPosition.x * rayEq.x +
       dso.unitPosition.y * rayEq.y +
       dso.unitPosition.z * rayEq.z;
     const angleDeg = Math.acos(Math.max(-1, Math.min(1, dot))) * RAD_TO_DEG;
-    if (angleDeg < bestDsoAngle) {
-      bestDsoAngle = angleDeg;
-      bestDso = dso;
+    if (angleDeg <= coneDeg) {
+      consider({
+        score: angleDeg + Math.max(0, dso.magnitude - 2) * (coneDeg * 0.06),
+        angleDeg,
+        build: () => {
+          const worldVec = new Vector3(
+            dso.unitPosition.x,
+            dso.unitPosition.y,
+            dso.unitPosition.z
+          ).applyQuaternion(skyQuat);
+          return {
+            id: `dso-${dso.id}`,
+            name: dso.name,
+            kind: "dso",
+            magnitude: dso.magnitude,
+            raHours: dso.raHours,
+            decDeg: dso.decDeg,
+            horizontal: unitCartesianToHorizontal({ x: worldVec.x, y: worldVec.y, z: worldVec.z }),
+            unitPosition: dso.unitPosition,
+            dsoType: dso.dsoType,
+            ...(dso.dim ? { dim: dso.dim } : {})
+          };
+        }
+      });
     }
-  }
-
-  if (bestDso) {
-    const worldVec = new Vector3(
-      bestDso.unitPosition.x,
-      bestDso.unitPosition.y,
-      bestDso.unitPosition.z
-    ).applyQuaternion(skyQuat);
-    return {
-      id: `dso-${bestDso.id}`,
-      name: bestDso.name,
-      kind: "dso",
-      magnitude: bestDso.magnitude,
-      raHours: bestDso.raHours,
-      decDeg: bestDso.decDeg,
-      horizontal: unitCartesianToHorizontal({ x: worldVec.x, y: worldVec.y, z: worldVec.z }),
-      unitPosition: bestDso.unitPosition,
-      dsoType: bestDso.dsoType,
-      ...(bestDso.dim ? { dim: bestDso.dim } : {})
-    };
   }
 
   const effectiveStarMag = camera.fov > 50 ? Math.min(maxStarMagnitude, 5.8) : maxStarMagnitude;
   const star = await worker.pickCone(rayEq, coneDeg, effectiveStarMag);
-  if (!star) return null;
+  if (star) {
+    const dot =
+      star.unitPosition.x * rayEq.x +
+      star.unitPosition.y * rayEq.y +
+      star.unitPosition.z * rayEq.z;
+    const angleDeg = Math.acos(Math.max(-1, Math.min(1, dot))) * RAD_TO_DEG;
+    consider({
+      score: angleDeg + Math.max(0, star.magnitude + 1) * (coneDeg * 0.08),
+      angleDeg,
+      build: () => {
+        const worldVec = new Vector3(
+          star.unitPosition.x,
+          star.unitPosition.y,
+          star.unitPosition.z
+        ).applyQuaternion(skyQuat);
+        const { raHours, decDeg } = unitCartesianToRaDec(star.unitPosition);
+        const label = namesById.get(star.id) ?? `HIP ${String(star.id)}`;
+        return {
+          id: `star-${String(star.id)}`,
+          rawNumericId: star.id,
+          name: label,
+          kind: "star",
+          magnitude: star.magnitude,
+          raHours,
+          decDeg,
+          horizontal: unitCartesianToHorizontal({ x: worldVec.x, y: worldVec.y, z: worldVec.z }),
+          unitPosition: star.unitPosition
+        };
+      }
+    });
+  }
 
-  const worldVec = new Vector3(
-    star.unitPosition.x,
-    star.unitPosition.y,
-    star.unitPosition.z
-  ).applyQuaternion(skyQuat);
-  const { raHours, decDeg } = unitCartesianToRaDec(star.unitPosition);
-  const label = namesById.get(star.id) ?? `HIP ${String(star.id)}`;
-
-  return {
-    id: `star-${String(star.id)}`,
-    rawNumericId: star.id,
-    name: label,
-    kind: "star",
-    magnitude: star.magnitude,
-    raHours,
-    decDeg,
-    horizontal: unitCartesianToHorizontal({ x: worldVec.x, y: worldVec.y, z: worldVec.z }),
-    unitPosition: star.unitPosition
-  };
+  const picked = best as Candidate | null;
+  if (!picked) {
+    return { object: null, angularDistanceDeg: Number.POSITIVE_INFINITY, coneDeg };
+  }
+  return { object: picked.build(), angularDistanceDeg: picked.angleDeg, coneDeg };
 }

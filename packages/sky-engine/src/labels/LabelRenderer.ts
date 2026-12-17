@@ -463,7 +463,7 @@ export class LabelRenderer {
           star.name,
           starColor,
           placedCount,
-          star.magnitude < 1.35 || star.name === this.selectedLabel
+          star.name === this.selectedLabel
         )
       ) {
         placedCount += 1;
@@ -507,7 +507,7 @@ export class LabelRenderer {
               label,
               isSelectedConstellation ? selColor : baseColor,
               placedCount,
-              true
+              isSelectedConstellation
             )
           ) {
             const placed = this.placedBoxes[placedCount];

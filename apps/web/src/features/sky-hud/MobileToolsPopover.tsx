@@ -1,6 +1,7 @@
-import { HudButton, HudPanel } from "@skyra/ui";
-import { Aperture, Camera, CloudSun, Compass, Satellite } from "lucide-react";
-import { useEffect, useRef, type RefObject } from "react";
+import { HudButton } from "@skyra/ui";
+import { Aperture, Camera, CloudSun, Compass, Layers, Satellite } from "lucide-react";
+import type { RefObject } from "react";
+import { MobileSheet } from "./MobileSheet.tsx";
 
 export interface MobileToolsPopoverProps {
   readonly open: boolean;
@@ -20,7 +21,6 @@ export interface MobileToolsPopoverProps {
 
 export function MobileToolsPopover({
   open,
-  triggerRef,
   gridEnabled,
   atmosphereEnabled,
   satellitesEnabled,
@@ -33,39 +33,41 @@ export function MobileToolsPopover({
   onTogglePlanner,
   onClose
 }: MobileToolsPopoverProps) {
-  const panelRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (e: PointerEvent) => {
-      const target = e.target as Node;
-      if (panelRef.current?.contains(target) || triggerRef.current?.contains(target)) {
-        return;
-      }
-      onClose();
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("pointerdown", onPointerDown);
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.removeEventListener("pointerdown", onPointerDown);
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [onClose, open, triggerRef]);
-
-  if (!open) return null;
-
   const items = [
-    { label: "Horizon Grid", active: gridEnabled, icon: Compass, onClick: onToggleGrid },
-    { label: "Atmosphere", active: atmosphereEnabled, icon: CloudSun, onClick: onToggleAtmosphere },
-    { label: "Satellites", active: satellitesEnabled, icon: Satellite, onClick: onToggleSatellites },
-    { label: "Camera AR", active: arEnabled, icon: Camera, onClick: onToggleAr },
+    {
+      label: "Horizon Grid",
+      hint: "Alt/Az & RA circles",
+      active: gridEnabled,
+      icon: Compass,
+      onClick: onToggleGrid
+    },
+    {
+      label: "Atmosphere",
+      hint: "Twilight & airglow",
+      active: atmosphereEnabled,
+      icon: CloudSun,
+      onClick: onToggleAtmosphere
+    },
+    {
+      label: "Satellites",
+      hint: "ISS & LEO passes",
+      active: satellitesEnabled,
+      icon: Satellite,
+      onClick: onToggleSatellites
+    },
+    {
+      label: "Camera AR",
+      hint: "Live sky overlay",
+      active: arEnabled,
+      icon: Camera,
+      onClick: onToggleAr
+    },
     {
       label: "Astro Planner",
+      hint: "Seeing, reticle, targets & mount",
       active: plannerOpen,
       icon: Aperture,
+      spanTwo: true,
       onClick: () => {
         onTogglePlanner();
         onClose();
@@ -74,35 +76,58 @@ export function MobileToolsPopover({
   ] as const;
 
   return (
-    <div ref={panelRef} className="absolute right-0 bottom-full z-30 mb-2 w-52 md:hidden">
-      <HudPanel role="menu" aria-label="Additional sky layers and tools" className="p-1.5">
-        <div className="flex flex-col gap-0.5">
+    <div className="md:hidden">
+      <MobileSheet
+        open={open}
+        title="Sky Layers & Tools"
+        ariaLabel="Additional sky layers and tools"
+        icon={<Layers size={15} strokeWidth={1.5} className="text-(--skyra-accent)" aria-hidden="true" />}
+        onClose={onClose}
+      >
+        <div className="grid grid-cols-2 gap-2">
           {items.map((item) => {
             const Icon = item.icon;
+            const spanClass = "spanTwo" in item ? "col-span-2" : "";
             return (
               <HudButton
                 key={item.label}
-                variant="ghost"
+                variant="surface"
+                shape="control"
                 active={item.active}
                 onClick={item.onClick}
                 aria-pressed={item.active}
-                className="min-h-10 w-full justify-between rounded-(--skyra-radius-item) px-3 py-2 text-xs"
+                className={`${spanClass} min-h-16 w-full flex-col items-start justify-between gap-1.5 px-3.5 py-2.5 text-left transition-transform active:scale-[0.98]`}
               >
-                <span className="flex items-center gap-2.5">
-                  <Icon size={15} strokeWidth={1.5} aria-hidden="true" />
-                  <span>{item.label}</span>
-                </span>
-                <span
-                  aria-hidden="true"
-                  className={`h-1.5 w-1.5 rounded-full ${
-                    item.active ? "bg-sky-400" : "bg-(--skyra-border-strong)"
-                  }`}
-                />
+                <div className="flex w-full items-center justify-between gap-2">
+                  <Icon
+                    size={17}
+                    strokeWidth={1.5}
+                    className={item.active ? "text-(--skyra-accent)" : "text-(--skyra-text-secondary)"}
+                    aria-hidden="true"
+                  />
+                  <span
+                    className={`rounded-full px-1.5 py-0.5 text-[9px] font-semibold tracking-wider uppercase ${
+                      item.active
+                        ? "bg-sky-400/20 text-sky-300"
+                        : "bg-(--skyra-surface-hover) text-(--skyra-text-muted)"
+                    }`}
+                  >
+                    {item.active ? "On" : "Off"}
+                  </span>
+                </div>
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-semibold text-(--skyra-text-primary)">
+                    {item.label}
+                  </p>
+                  <p className="truncate text-[10px] font-normal text-(--skyra-text-muted)">
+                    {item.hint}
+                  </p>
+                </div>
               </HudButton>
             );
           })}
         </div>
-      </HudPanel>
+      </MobileSheet>
     </div>
   );
 }

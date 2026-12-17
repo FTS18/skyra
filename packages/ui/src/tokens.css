@@ -26,22 +26,6 @@
   --skyra-radius-pill: 9999px;
 }
 
-[data-night-mode="true"] {
-  --skyra-surface: rgba(22, 6, 8, 0.82);
-  --skyra-surface-elevated: rgba(34, 9, 12, 0.94);
-  --skyra-surface-solid: #160608;
-  --skyra-surface-hover: rgba(248, 113, 113, 0.12);
-  --skyra-surface-active: rgba(248, 113, 113, 0.24);
-  --skyra-border: rgba(248, 113, 113, 0.18);
-  --skyra-border-strong: rgba(248, 113, 113, 0.34);
-
-  --skyra-text-primary: #fecaca;
-  --skyra-text-secondary: #fca5a5;
-  --skyra-text-muted: #dc2626;
-  --skyra-accent: #ef4444;
-  --skyra-focus-ring: #fca5a5;
-}
-
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

@@ -216,54 +216,59 @@ export function MountControlSection({
 
       <div className="flex flex-wrap items-center gap-1.5">
         <HudButton
-          variant="dock"
+          variant="surface"
+          shape="control"
           active={connectedLabel !== null}
           disabled={busy}
           onClick={() => {
             void handleConnect();
           }}
-          className="min-h-6 px-2.5 py-1 text-[10px]"
+          className="min-h-8 px-2.5 py-1 text-[11px] sm:min-h-7 sm:text-[10px]"
         >
           {connectedLabel ? "Reconnect" : "Connect Mount"}
         </HudButton>
         <HudButton
-          variant="dock"
+          variant="surface"
+          shape="control"
           disabled={busy || !connectedLabel || !selection}
           onClick={() => {
             void handleSlew();
           }}
-          className="min-h-6 px-2.5 py-1 text-[10px]"
+          className="min-h-8 px-2.5 py-1 text-[11px] sm:min-h-7 sm:text-[10px]"
         >
           {selection ? `Slew ${selection.target.name}` : "Select Target"}
         </HudButton>
         <HudButton
-          variant="dock"
+          variant="surface"
+          shape="control"
           disabled={busy || !connectedLabel || !selection}
           onClick={() => {
             void handleSync();
           }}
-          className="min-h-6 px-2 py-1 text-[10px]"
+          className="min-h-8 px-2.5 py-1 text-[11px] sm:min-h-7 sm:text-[10px]"
         >
           <Compass size={11} strokeWidth={1.5} aria-hidden="true" />
           <span>Sync</span>
         </HudButton>
         <HudButton
-          variant="dock"
+          variant="surface"
+          shape="control"
           disabled={busy || !connectedLabel}
           onClick={() => {
             void handleParkToggle();
           }}
-          className="min-h-6 px-2 py-1 text-[10px]"
+          className="min-h-8 px-2.5 py-1 text-[11px] sm:min-h-7 sm:text-[10px]"
         >
           {liveTelemetry?.atPark ? "Unpark" : "Park"}
         </HudButton>
         <HudButton
-          variant="ghost"
+          variant="surface"
+          shape="control"
           disabled={busy || !connectedLabel}
           onClick={() => {
             void handleAbort();
           }}
-          className="min-h-6 px-2 py-1 text-[10px] text-(--skyra-danger-text)"
+          className="min-h-8 border-(--skyra-danger-border) px-2.5 py-1 text-[11px] text-(--skyra-danger-text) sm:min-h-7 sm:text-[10px]"
         >
           <StopCircle size={11} strokeWidth={1.5} aria-hidden="true" />
           <span>Abort</span>

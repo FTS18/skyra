@@ -112,14 +112,18 @@ function createCompassSprite(spec: CompassSpec): Sprite {
   canvas.height = 128;
   const ctx = canvas.getContext("2d");
   if (ctx) {
-    ctx.fillStyle = spec.isPrimaryNorth ? "#e27d75" : isCardinal ? "#d26c66" : "rgba(210, 108, 102, 0.68)";
+    ctx.fillStyle = spec.isPrimaryNorth
+      ? "rgba(226, 125, 117, 0.88)"
+      : isCardinal
+        ? "rgba(210, 108, 102, 0.78)"
+        : "rgba(210, 108, 102, 0.56)";
     ctx.beginPath();
-    ctx.arc(64, 28, isCardinal ? 5.2 : 3.6, 0, Math.PI * 2);
+    ctx.arc(64, 30, isCardinal ? 4.4 : 3.2, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.font = isCardinal
-      ? "700 62px ui-sans-serif, system-ui, sans-serif"
-      : "500 40px ui-sans-serif, system-ui, sans-serif";
+      ? "600 56px ui-sans-serif, system-ui, sans-serif"
+      : "500 38px ui-sans-serif, system-ui, sans-serif";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.shadowColor = "rgba(4, 7, 15, 0.9)";
@@ -131,9 +135,9 @@ function createCompassSprite(spec: CompassSpec): Sprite {
   const material = new SpriteMaterial({ map: texture, transparent: true, depthTest: false });
   const sprite = new Sprite(material);
   sprite.renderOrder = 12;
-  const pos = horizontalToUnitCartesian(isCardinal ? -1.4 : -0.8, spec.azimuthDeg);
+  const pos = horizontalToUnitCartesian(isCardinal ? -1.35 : -0.8, spec.azimuthDeg);
   sprite.position.set(pos.x * GRID_RADIUS, pos.y * GRID_RADIUS, pos.z * GRID_RADIUS);
-  const scale = isCardinal ? 11.2 : 6.8;
+  const scale = isCardinal ? 9.4 : 6.0;
   sprite.scale.set(scale, scale, 1);
   return sprite;
 }

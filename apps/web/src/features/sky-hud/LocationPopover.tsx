@@ -2,6 +2,8 @@ import type { ObserverLocation } from "@skyra/astro-core";
 import { HudButton, HudPanel } from "@skyra/ui";
 import { Crosshair, MapPin } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { useIsMobile } from "../../hooks/useIsMobile.ts";
+import { MobileSheet } from "./MobileSheet.tsx";
 
 interface CityPreset {
   readonly label: string;
@@ -71,8 +73,10 @@ export function LocationPopover({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
 
+  const isMobile = useIsMobile();
+
   useEffect(() => {
-    if (!open) return;
+    if (!open || isMobile) return;
     const onPointerDown = (e: PointerEvent) => {
       if (!containerRef.current?.contains(e.target as Node)) {
         setOpen(false);
@@ -90,7 +94,7 @@ export function LocationPopover({
       window.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [open]);
+  }, [isMobile, open]);
 
   const handleUseGps = () => {
     if (!("geolocation" in navigator)) {
@@ -122,6 +126,81 @@ export function LocationPopover({
     );
   };
 
+  const locationContent = (
+    <>
+      <div className="flex items-center justify-between gap-2">
+        <div>
+          <span className="text-[11px] font-medium tracking-wider uppercase text-(--skyra-text-muted)">
+            Observer Site
+          </span>
+          <p className="text-xs tabular-nums text-(--skyra-text-secondary) sm:text-[10px]">
+            {Math.abs(activeCoords.latitudeDeg).toFixed(2)}°
+            {activeCoords.latitudeDeg >= 0 ? "N" : "S"},{" "}
+            {Math.abs(activeCoords.longitudeDeg).toFixed(2)}°
+            {activeCoords.longitudeDeg >= 0 ? "E" : "W"}
+          </p>
+        </div>
+        <HudButton
+          variant="surface"
+          shape="control"
+          onClick={handleUseGps}
+          disabled={gpsStatus === "locating"}
+          className="min-h-10 px-3 text-xs sm:min-h-8 sm:px-3 sm:text-xs"
+        >
+          <Crosshair size={14} strokeWidth={1.5} aria-hidden="true" />
+          <span>
+            {gpsStatus === "locating"
+              ? "Locating..."
+              : gpsStatus === "error"
+                ? "GPS Blocked"
+                : "Use GPS"}
+          </span>
+        </HudButton>
+      </div>
+
+      <div className="mt-3 grid grid-cols-3 gap-2 sm:mt-2.5 sm:gap-1.5">
+        {CITY_PRESETS.map((city) => (
+          <HudButton
+            key={city.label}
+            variant="surface"
+            shape="control"
+            active={activeLabel === city.label}
+            onClick={() => {
+              setActiveLabel(city.label);
+              setActiveCoords(city.location);
+              onChangeLocation(city.location, city.label);
+            }}
+            className="min-h-11 py-2 text-xs transition-transform active:scale-[0.98] sm:min-h-8 sm:py-1.5"
+          >
+            {city.label}
+          </HudButton>
+        ))}
+      </div>
+
+      <div className="mt-4 sm:mt-3.5">
+        <span className="text-[11px] font-medium tracking-wider uppercase text-(--skyra-text-muted)">
+          Light Pollution
+        </span>
+        <div className="mt-2 grid grid-cols-3 gap-2 sm:mt-1.5 sm:gap-1.5">
+          {BORTLE_OPTIONS.map((opt) => (
+            <HudButton
+              key={opt.value}
+              variant="surface"
+              shape="control"
+              active={bortleClass === opt.value}
+              onClick={() => {
+                onChangeBortle(opt.value);
+              }}
+              className="min-h-11 py-2 text-xs transition-transform active:scale-[0.98] sm:min-h-8 sm:py-1.5"
+            >
+              {opt.label}
+            </HudButton>
+          ))}
+        </div>
+      </div>
+    </>
+  );
+
   return (
     <div ref={containerRef} className="relative">
       <HudButton
@@ -133,88 +212,37 @@ export function LocationPopover({
         onClick={() => {
           setOpen((prev) => !prev);
         }}
-        className="gap-2 px-3.5 py-2"
+        className="h-9 min-h-0 shrink-0 gap-1 whitespace-nowrap px-2 py-1 text-[11px] sm:h-auto sm:min-h-8 sm:gap-2 sm:px-3.5 sm:py-2 sm:text-xs"
       >
-        <MapPin size={14} strokeWidth={1.5} aria-hidden="true" />
-        <span>{activeLabel}</span>
+        <MapPin size={13} strokeWidth={1.5} className="shrink-0 sm:h-3.5 sm:w-3.5" aria-hidden="true" />
+        <span className="max-w-16 truncate sm:max-w-none">{activeLabel}</span>
         <span className="rounded bg-(--skyra-surface-hover) px-1.5 py-0.5 text-[10px] tabular-nums text-(--skyra-text-muted)">
           B{bortleClass}
         </span>
       </HudButton>
 
-      {open && (
-        <HudPanel
-          role="dialog"
-          aria-label="Location and sky darkness settings"
-          className="absolute top-full right-0 z-30 mt-2 w-76 p-3.5"
+      {isMobile ? (
+        <MobileSheet
+          open={open}
+          title="Location & Sky Quality"
+          ariaLabel="Location and sky darkness settings"
+          icon={<MapPin size={15} strokeWidth={1.5} className="text-(--skyra-accent)" aria-hidden="true" />}
+          onClose={() => {
+            setOpen(false);
+          }}
         >
-          <div className="flex items-center justify-between">
-            <div>
-              <span className="text-[11px] font-medium tracking-wider uppercase text-(--skyra-text-muted)">
-                Observer Site
-              </span>
-              <p className="text-[10px] tabular-nums text-(--skyra-text-secondary)">
-                {Math.abs(activeCoords.latitudeDeg).toFixed(2)}°
-                {activeCoords.latitudeDeg >= 0 ? "N" : "S"},{" "}
-                {Math.abs(activeCoords.longitudeDeg).toFixed(2)}°
-                {activeCoords.longitudeDeg >= 0 ? "E" : "W"}
-              </p>
-            </div>
-            <HudButton
-              variant="dock"
-              onClick={handleUseGps}
-              disabled={gpsStatus === "locating"}
-            >
-              <Crosshair size={13} strokeWidth={1.5} aria-hidden="true" />
-              <span>
-                {gpsStatus === "locating"
-                  ? "Locating..."
-                  : gpsStatus === "error"
-                    ? "GPS Blocked"
-                    : "Use GPS"}
-              </span>
-            </HudButton>
-          </div>
-
-          <div className="mt-2.5 grid grid-cols-3 gap-1.5">
-            {CITY_PRESETS.map((city) => (
-              <HudButton
-                key={city.label}
-                variant="dock"
-                active={activeLabel === city.label}
-                onClick={() => {
-                  setActiveLabel(city.label);
-                  setActiveCoords(city.location);
-                  onChangeLocation(city.location, city.label);
-                }}
-                className="rounded-(--skyra-radius-item) py-1.5"
-              >
-                {city.label}
-              </HudButton>
-            ))}
-          </div>
-
-          <div className="mt-3.5">
-            <span className="text-[11px] font-medium tracking-wider uppercase text-(--skyra-text-muted)">
-              Light Pollution
-            </span>
-            <div className="mt-1.5 grid grid-cols-3 gap-1.5">
-              {BORTLE_OPTIONS.map((opt) => (
-                <HudButton
-                  key={opt.value}
-                  variant="dock"
-                  active={bortleClass === opt.value}
-                  onClick={() => {
-                    onChangeBortle(opt.value);
-                  }}
-                  className="rounded-(--skyra-radius-item) py-1.5"
-                >
-                  {opt.label}
-                </HudButton>
-              ))}
-            </div>
-          </div>
-        </HudPanel>
+          {locationContent}
+        </MobileSheet>
+      ) : (
+        open && (
+          <HudPanel
+            role="dialog"
+            aria-label="Location and sky darkness settings"
+            className="absolute top-full right-0 z-30 mt-2 w-76 p-3.5"
+          >
+            {locationContent}
+          </HudPanel>
+        )
       )}
     </div>
   );

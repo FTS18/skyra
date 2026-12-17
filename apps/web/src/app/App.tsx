@@ -6,8 +6,8 @@ import {
 } from "@skyra/astro-core";
 import type { GridMode, HipsSurveyBand, HorizonProfile, SkyViewMode } from "@skyra/sky-engine";
 import { HudButton, HudPanel } from "@skyra/ui";
-import { Check, RotateCcw, Share2, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Check, RotateCcw, Share2, X, ZoomIn } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AstroPlannerPanel } from "../features/planner/AstroPlannerPanel.tsx";
 import type { TonightHighlightItem } from "../features/planner/TonightHighlightsSection.tsx";
 import { selectTonightHighlights } from "../features/planner/tonightHighlights.ts";
@@ -15,6 +15,7 @@ import { LocationPopover } from "../features/sky-hud/LocationPopover.tsx";
 import { ObjectInfoCard } from "../features/sky-hud/ObjectInfoCard.tsx";
 import { ObservatoryDock } from "../features/sky-hud/ObservatoryDock.tsx";
 import { SearchPanel } from "../features/sky-hud/SearchPanel.tsx";
+import { useAnimatedPresence } from "../hooks/useAnimatedPresence.ts";
 import { useAstroWeather } from "../hooks/useAstroWeather.ts";
 import { useDeviceSensors } from "../hooks/useDeviceSensors.ts";
 import { useSkyraEngine } from "../hooks/useSkyraEngine.ts";
@@ -31,8 +32,14 @@ import {
   saveViewPreferences
 } from "../lib/urlState.ts";
 
+const QUICK_FOV_STOPS = [110, 70, 40, 15, 4] as const;
+
 function formatSignedDeg(value: number): string {
   return (Math.abs(value) < 0.05 ? 0 : value).toFixed(1);
+}
+
+function formatWholeDeg(value: number): string {
+  return String(Math.round(Math.abs(value) < 0.5 ? 0 : value));
 }
 
 export function App() {
@@ -103,7 +110,7 @@ export function App() {
     onArModeChange: setArMode
   });
 
-  const [nightMode, setNightMode] = useState(initialPrefs.nightMode);
+  const [nightMode, setNightMode] = useState(false);
   const [gridMode, setGridModeState] = useState<GridMode>("off");
   const [lastActiveGridMode, setLastActiveGridMode] = useState<Exclude<GridMode, "off">>("altaz");
   const [viewMode, setViewModeState] = useState<SkyViewMode>("sky");
@@ -116,7 +123,39 @@ export function App() {
   const [observerState, setObserverState] = useState<ObserverLocation>(initialPrefs.observer);
   const [locationLabel, setLocationLabel] = useState(initialPrefs.locationLabel);
   const [plannerOpen, setPlannerOpen] = useState(false);
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+  const [gyroHintVisible, setGyroHintVisible] = useState(false);
+  const [actionToast, setActionToast] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const plannerPresence = useAnimatedPresence(plannerOpen, 380);
+  const [displaySelection, setDisplaySelection] = useState(enrichedSelection);
+  const selectionPresence = useAnimatedPresence(enrichedSelection !== null, 340);
   const [passAlertsActive, setPassAlertsActive] = useState(false);
+
+  useEffect(() => {
+    if (enrichedSelection) {
+      setDisplaySelection(enrichedSelection);
+    }
+  }, [enrichedSelection]);
+
+  const showToast = useCallback((message: string) => {
+    setActionToast(message);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setActionToast(null);
+      toastTimerRef.current = null;
+    }, 1800);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
   const [framing, setFraming] = useState<FramingConfig>(() => {
     const first = CAMERA_SENSOR_PRESETS[0];
     return {
@@ -170,9 +209,8 @@ export function App() {
   }, [framing, setFramingConfig]);
 
   useEffect(() => {
-    document.documentElement.dataset["nightMode"] = String(nightMode);
-    setEngineNightMode(nightMode);
-  }, [nightMode, setEngineNightMode]);
+    setEngineNightMode(telemetry.isDaylight && nightMode);
+  }, [nightMode, setEngineNightMode, telemetry.isDaylight]);
 
   useEffect(() => {
     setGridMode(gridMode);
@@ -248,6 +286,20 @@ export function App() {
   }, [flyToTarget, getAllTargets, hasSatellitesLoaded, initialPrefs.targetName, loadState.status]);
 
   useEffect(() => {
+    if (!gyroEnabled) {
+      setGyroHintVisible(false);
+      return;
+    }
+    setGyroHintVisible(true);
+    const timer = window.setTimeout(() => {
+      setGyroHintVisible(false);
+    }, 4000);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [gyroEnabled]);
+
+  useEffect(() => {
     if (selectedObject) {
       document.title = `${selectedObject.name} — Skyra`;
       setAnnouncement(
@@ -269,7 +321,7 @@ export function App() {
       }
       if (e.shiftKey && (e.key === "D" || e.key === "d")) {
         setShowPerfOverlay((prev) => !prev);
-      } else if (e.key === "n" || e.key === "N") {
+      } else if ((e.key === "n" || e.key === "N") && telemetry.isDaylight) {
         setNightMode((prev) => !prev);
       } else if (e.key === "g" || e.key === "G") {
         setGridModeState((prev) => (prev === "off" ? lastActiveGridMode : "off"));
@@ -293,7 +345,7 @@ export function App() {
     return () => {
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [clearSelection, selectedObject, toggleAr, toggleGyro]);
+  }, [clearSelection, selectedObject, telemetry.isDaylight, toggleAr, toggleGyro]);
 
   return (
     <main className="relative h-dvh w-screen overflow-hidden bg-(--skyra-bg-canvas)">
@@ -322,12 +374,40 @@ export function App() {
         {announcement}
       </div>
 
-      <header className="pointer-events-none absolute inset-x-0 top-0 flex items-center justify-between gap-2 p-3 sm:gap-3 sm:p-5">
-        <div className="pointer-events-auto flex min-w-0 flex-1 items-center gap-2 sm:flex-none sm:gap-4">
+      <header className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center justify-between gap-2 pt-[max(0.75rem,env(safe-area-inset-top))] pr-[max(0.75rem,env(safe-area-inset-right))] pb-2 pl-[max(0.75rem,env(safe-area-inset-left))] sm:gap-3 sm:p-5">
+        <div className="pointer-events-auto flex min-w-0 flex-1 items-center gap-1.5 sm:flex-none sm:gap-4">
+          <div className="flex min-w-0 items-center gap-1 sm:hidden">
+            <p
+              aria-label="Camera orientation telemetry"
+              className="inline-flex h-9 shrink-0 items-center whitespace-nowrap rounded-(--skyra-radius-pill) border border-(--skyra-border) bg-(--skyra-surface) px-2.5 text-[10px] font-medium tabular-nums tracking-wide text-(--skyra-text-secondary) backdrop-blur-xl"
+            >
+              {formatWholeDeg(telemetry.altitudeDeg)}° · {formatWholeDeg(telemetry.azimuthDeg)}°
+            </p>
+            <HudButton
+              variant="surface"
+              shape="pill"
+              onClick={() => {
+                const next =
+                  QUICK_FOV_STOPS.find((stop) => stop < telemetry.fovDeg - 2) ?? QUICK_FOV_STOPS[0];
+                setFovDeg(next);
+              }}
+              aria-label={`Field of view ${telemetry.fovDeg.toFixed(1)} degrees, tap to zoom`}
+              title="Tap to cycle FOV"
+              className="h-9 min-h-0 shrink-0 gap-1 whitespace-nowrap px-2.5 text-[10px] tabular-nums transition-transform active:scale-95"
+            >
+              <ZoomIn size={11} strokeWidth={1.5} className="shrink-0 text-(--skyra-accent)" aria-hidden="true" />
+              <span>{telemetry.fovDeg < 1 ? telemetry.fovDeg.toFixed(2) : telemetry.fovDeg.toFixed(0)}°</span>
+            </HudButton>
+          </div>
           <span className="hidden text-xs font-semibold tracking-[0.22em] uppercase text-(--skyra-text-primary) drop-shadow sm:inline">
             Skyra
           </span>
-          <SearchPanel getTargets={getAllTargets} onSelectTarget={flyToTarget} />
+          <SearchPanel
+            getTargets={getAllTargets}
+            onSelectTarget={flyToTarget}
+            mobileOpen={mobileSearchOpen}
+            onMobileOpenChange={setMobileSearchOpen}
+          />
           {showPerfOverlay && (
             <span className="hidden text-[11px] tabular-nums text-(--skyra-text-muted) md:inline">
               {telemetry.fps} FPS · {telemetry.starCount.toLocaleString()} stars
@@ -351,6 +431,7 @@ export function App() {
           <HudButton
             variant="surface"
             shape="pill"
+            className="h-9 min-h-0 w-9 shrink-0 px-0 sm:h-auto sm:min-h-8 sm:w-auto sm:px-3"
             onClick={() => {
               const url = buildShareUrl({
                 observer: observerState,
@@ -367,6 +448,7 @@ export function App() {
               }
               setShareCopied(true);
               setAnnouncement("Shareable sky link copied to clipboard");
+              showToast("Share link copied");
               window.setTimeout(() => {
                 setShareCopied(false);
               }, 2000);
@@ -386,67 +468,71 @@ export function App() {
 
       <p
         aria-label="Camera orientation telemetry"
-        className={`${plannerOpen ? "hidden" : "block"} pointer-events-none absolute top-14 left-3.5 text-[10px] font-medium tabular-nums tracking-wide text-(--skyra-text-muted) drop-shadow lg:hidden`}
+        className={`${plannerOpen ? "hidden" : "hidden sm:block lg:hidden"} pointer-events-none absolute top-16 left-5 rounded-(--skyra-radius-pill) border border-(--skyra-border) bg-(--skyra-surface) px-3 py-1 text-[10px] font-medium tabular-nums tracking-wide text-(--skyra-text-secondary) backdrop-blur-xl`}
       >
         Alt {formatSignedDeg(telemetry.altitudeDeg)}° · Az {formatSignedDeg(telemetry.azimuthDeg)}° · FOV{" "}
         {telemetry.fovDeg < 1 ? telemetry.fovDeg.toFixed(2) : telemetry.fovDeg.toFixed(1)}°
       </p>
 
-      {(viewMode === "orrery") && (
-        <div className="pointer-events-none absolute inset-x-0 top-16 z-10 flex justify-center px-4 sm:top-18">
-          <HudPanel variant="pill" className="pointer-events-auto flex items-center gap-2 px-3 py-1 text-[11px] text-(--skyra-text-secondary)">
-            <span>3D Heliocentric Orrery · Drag to orbit · Scroll to zoom</span>
-            <HudButton
-              variant="dock"
-              onClick={() => {
-                setViewModeState("sky");
-              }}
-              className="min-h-6 px-2 py-0.5 text-[10px]"
-            >
-              Exit to Sky
-            </HudButton>
-          </HudPanel>
-        </div>
-      )}
-
-      {(gyroEnabled || sensorNotice) && (
-        <div className="pointer-events-none absolute inset-x-0 top-16 flex justify-center px-4 sm:top-18">
-          <HudPanel
-            variant="pill"
-            role="status"
-            aria-live="polite"
-            className="pointer-events-auto flex items-center gap-2 px-3 py-1 text-[11px] text-(--skyra-text-secondary)"
-          >
-            {sensorNotice ? (
-              <span>{sensorNotice}</span>
-            ) : (
-              <span className="tabular-nums">
-                Gyro active · Az offset {azimuthOffsetDeg >= 0 ? "+" : ""}
-                {azimuthOffsetDeg.toFixed(1)}° (swipe horizontally to align)
-              </span>
-            )}
-            {gyroEnabled && Math.abs(azimuthOffsetDeg) > 0.1 && (
+      {(viewMode === "orrery" || gyroEnabled || sensorNotice) && (
+        <div className="pointer-events-none absolute inset-x-0 top-[calc(4.1rem+env(safe-area-inset-top))] z-10 flex flex-col items-center gap-1.5 px-3 sm:top-18 sm:px-5">
+          {viewMode === "orrery" && (
+            <HudPanel variant="pill" className="pointer-events-auto flex items-center gap-2 px-3 py-1 text-[11px] text-(--skyra-text-secondary)">
+              <span>3D Orrery · Drag to orbit · Pinch/scroll to zoom</span>
               <HudButton
                 variant="dock"
-                onClick={resetAzimuthOffset}
-                aria-label="Reset compass azimuth offset"
-                className="min-h-6 px-2 py-0.5 text-[10px]"
+                onClick={() => {
+                  setViewModeState("sky");
+                }}
+                className="min-h-7 px-2.5 py-0.5 text-[10px] sm:min-h-6 sm:px-2"
               >
-                <RotateCcw size={11} strokeWidth={1.5} aria-hidden="true" />
-                <span>Reset</span>
+                Exit to Sky
               </HudButton>
-            )}
-            {sensorNotice && (
-              <HudButton
-                variant="ghost"
-                onClick={clearNotice}
-                aria-label="Dismiss sensor notice"
-                className="min-h-6 min-w-6 px-1 py-0.5"
-              >
-                <X size={12} strokeWidth={1.5} aria-hidden="true" />
-              </HudButton>
-            )}
-          </HudPanel>
+            </HudPanel>
+          )}
+
+          {(gyroEnabled || sensorNotice) && (
+            <HudPanel
+              variant={sensorNotice ? "control" : "pill"}
+              role="status"
+              aria-live="polite"
+              className={
+                sensorNotice
+                  ? "skyra-sheet-enter pointer-events-auto flex w-full items-center justify-between gap-2.5 px-3.5 py-2.5 text-xs leading-snug text-(--skyra-text-secondary) sm:w-auto sm:justify-center sm:rounded-(--skyra-radius-pill) sm:px-3 sm:py-1 sm:text-[11px]"
+                  : "skyra-sheet-enter pointer-events-auto flex w-auto items-center gap-2 px-3 py-1 text-[11px] text-(--skyra-text-secondary) transition-all duration-300"
+              }
+            >
+              {sensorNotice ? (
+                <span className="min-w-0 flex-1 sm:flex-initial">{sensorNotice}</span>
+              ) : (
+                <span className="tabular-nums">
+                  Gyro {azimuthOffsetDeg >= 0 ? "+" : ""}
+                  {azimuthOffsetDeg.toFixed(1)}°{gyroHintVisible ? " · Swipe to align" : ""}
+                </span>
+              )}
+              {gyroEnabled && Math.abs(azimuthOffsetDeg) > 0.1 && (
+                <HudButton
+                  variant="dock"
+                  onClick={resetAzimuthOffset}
+                  aria-label="Reset compass azimuth offset"
+                  className="min-h-7 px-2.5 py-0.5 text-[10px] sm:min-h-6 sm:px-2"
+                >
+                  <RotateCcw size={11} strokeWidth={1.5} aria-hidden="true" />
+                  <span>Reset</span>
+                </HudButton>
+              )}
+              {sensorNotice && (
+                <HudButton
+                  variant="ghost"
+                  onClick={clearNotice}
+                  aria-label="Dismiss sensor notice"
+                  className="min-h-8 min-w-8 shrink-0 rounded-full p-0 sm:min-h-6 sm:min-w-6 sm:px-1 sm:py-0.5"
+                >
+                  <X size={13} strokeWidth={1.5} aria-hidden="true" />
+                </HudButton>
+              )}
+            </HudPanel>
+          )}
         </div>
       )}
 
@@ -458,9 +544,33 @@ export function App() {
         </div>
       )}
 
-      {plannerOpen && (
-        <div className="pointer-events-none absolute inset-x-4 top-16 z-20 flex justify-end sm:inset-x-auto sm:top-18 sm:right-5">
-          <AstroPlannerPanel
+      {plannerPresence.mounted && (
+        <div className="fixed inset-0 z-40 flex items-end justify-center sm:pointer-events-none sm:absolute sm:inset-auto sm:top-18 sm:right-5 sm:z-20 sm:block">
+          <div
+            aria-hidden="true"
+            onClick={() => {
+              setPlannerOpen(false);
+            }}
+            style={{
+              transition: "opacity 340ms ease-out",
+              opacity: plannerPresence.visible ? 1 : 0
+            }}
+            className="absolute inset-0 bg-slate-950/70 sm:hidden"
+          />
+          <div
+            style={{
+              transform: plannerPresence.visible
+                ? "translate3d(0, 0, 0)"
+                : "translate3d(0, 100%, 0)",
+              transition: "transform 380ms cubic-bezier(0.32, 0.72, 0, 1)"
+            }}
+            className={`w-full will-change-transform sm:w-auto sm:transition-opacity sm:duration-200 ${
+              plannerPresence.visible
+                ? "sm:opacity-100"
+                : "pointer-events-none sm:opacity-0"
+            }`}
+          >
+            <AstroPlannerPanel
             framing={framing}
             polarAlignment={polarAlignment}
             selection={enrichedSelection}
@@ -552,42 +662,55 @@ export function App() {
               setPlannerOpen(false);
             }}
           />
+          </div>
         </div>
       )}
 
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 flex flex-col gap-3 px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5 sm:pb-5">
-        {enrichedSelection && (
-          <div className={plannerOpen ? "hidden lg:block" : "block"}>
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 flex flex-col gap-2.5 px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:gap-3 sm:px-5 sm:pb-5">
+        {selectionPresence.mounted && displaySelection && (
+          <div
+            style={{
+              transform: selectionPresence.visible
+                ? "translate3d(0, 0, 0)"
+                : "translate3d(0, 28px, 0)",
+              opacity: selectionPresence.visible ? 1 : 0,
+              transition:
+                "transform 340ms cubic-bezier(0.32, 0.72, 0, 1), opacity 240ms ease-out"
+            }}
+            className={`${plannerOpen ? "hidden lg:block" : "block"} will-change-transform ${
+              selectionPresence.visible ? "" : "pointer-events-none"
+            }`}
+          >
             <ObjectInfoCard
-              selection={enrichedSelection}
+              selection={displaySelection}
               isTracking={isTracking}
-              isSavedInLog={observationEntries.some((e) => e.id === enrichedSelection.target.id)}
+              isSavedInLog={observationEntries.some((e) => e.id === displaySelection.target.id)}
               currentFovDeg={telemetry.fovDeg}
               onZoomIn={zoomToSelected}
               onToggleTrack={toggleTrackSelected}
               onSaveToLog={() => {
                 const entry: ObservationEntry = {
-                  id: enrichedSelection.target.id,
-                  name: enrichedSelection.target.name,
-                  kind: enrichedSelection.target.kind,
-                  raHours: enrichedSelection.target.raHours,
-                  decDeg: enrichedSelection.target.decDeg,
-                  magnitude: enrichedSelection.target.magnitude,
-                  ...(enrichedSelection.moonSeparationDeg !== undefined
-                    ? { moonSeparationDeg: enrichedSelection.moonSeparationDeg }
+                  id: displaySelection.target.id,
+                  name: displaySelection.target.name,
+                  kind: displaySelection.target.kind,
+                  raHours: displaySelection.target.raHours,
+                  decDeg: displaySelection.target.decDeg,
+                  magnitude: displaySelection.target.magnitude,
+                  ...(displaySelection.moonSeparationDeg !== undefined
+                    ? { moonSeparationDeg: displaySelection.moonSeparationDeg }
                     : {}),
-                  unitPosition: enrichedSelection.target.unitPosition,
+                  unitPosition: displaySelection.target.unitPosition,
                   note: "",
                   savedAtMs: Date.now()
                 };
                 void upsertObservationEntry(entry).then(setObservationEntries);
-                setAnnouncement(`Saved ${enrichedSelection.target.name} to observation log`);
+                setAnnouncement(`Saved ${displaySelection.target.name} to observation log`);
               }}
               onJumpToNextPass={(noradId) => {
                 const ok = jumpToNextPass(noradId);
                 setAnnouncement(
                   ok
-                    ? `Jumped to next overhead pass for ${enrichedSelection.target.name}`
+                    ? `Jumped to next overhead pass for ${displaySelection.target.name}`
                     : `No upcoming pass above 10 degrees found within 72 hours`
                 );
               }}
@@ -617,8 +740,15 @@ export function App() {
               arEnabled={arEnabled}
               plannerOpen={plannerOpen}
               nightMode={nightMode}
+              isDaylight={telemetry.isDaylight}
               simulationTimeMs={telemetry.simulationTimeMs}
               lstHours={telemetry.lstHours}
+              onOpenSearch={() => {
+                setMobileSearchOpen(true);
+              }}
+              onResetToNow={() => {
+                showToast("Reset to live time");
+              }}
               onToggleLabels={() => {
                 setLabelsEnabled((prev) => !prev);
               }}
@@ -626,7 +756,9 @@ export function App() {
                 setConstellationsEnabled((prev) => !prev);
               }}
               onToggleGrid={() => {
-                setGridModeState((prev) => (prev === "off" ? lastActiveGridMode : "off"));
+                const next = gridMode === "off" ? lastActiveGridMode : "off";
+                setGridModeState(next);
+                showToast(next === "off" ? "Grid hidden" : "Coordinate grid shown");
               }}
               onToggleAtmosphere={() => {
                 setAtmosphereEnabled((prev) => !prev);
@@ -644,7 +776,9 @@ export function App() {
                 setPlannerOpen((prev) => !prev);
               }}
               onToggleNightMode={() => {
-                setNightMode((prev) => !prev);
+                const next = !nightMode;
+                setNightMode(next);
+                showToast(next ? "Normal night sky preview" : "Daylight sky restored");
               }}
               onUpdateTime={setTimeConfig}
             />
@@ -653,6 +787,21 @@ export function App() {
           <div className="hidden w-48 shrink-0 2xl:order-3 2xl:block" aria-hidden="true" />
         </div>
       </div>
+
+      {actionToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="pointer-events-none fixed inset-x-0 bottom-[max(8.75rem,calc(env(safe-area-inset-bottom)+8.25rem))] z-30 flex justify-center px-3 sm:bottom-20"
+        >
+          <HudPanel
+            variant="pill"
+            className="skyra-sheet-enter px-3.5 py-1.5 text-[11px] font-medium text-(--skyra-text-primary)"
+          >
+            {actionToast}
+          </HudPanel>
+        </div>
+      )}
 
       {loadState.status === "error" && (
         <div

@@ -6,19 +6,42 @@ html,
 body,
 #root {
   height: 100%;
+  height: 100dvh;
   margin: 0;
   overflow: hidden;
+  overscroll-behavior: none;
+  color-scheme: dark;
+  -webkit-tap-highlight-color: transparent;
   user-select: none;
   font-family: var(--skyra-font-sans);
 }
 
-::selection {
-  background-color: rgba(125, 211, 252, 0.28);
-  color: var(--skyra-text-primary);
+@keyframes skyra-sheet-up {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
-[data-night-mode="true"] ::selection {
-  background-color: rgba(239, 68, 68, 0.32);
+.skyra-sheet-enter {
+  animation: skyra-sheet-up 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.skyra-no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.skyra-no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+::selection {
+  background-color: rgba(125, 211, 252, 0.28);
   color: var(--skyra-text-primary);
 }
 
