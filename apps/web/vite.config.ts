@@ -1,0 +1,56 @@
+import tailwindcss from "@tailwindcss/vite";
+import react from "@vitejs/plugin-react";
+import { defineConfig } from "vite";
+
+export default defineConfig({
+  plugins: [react(), tailwindcss()],
+  optimizeDeps: {
+    esbuildOptions: {
+      target: "es2022",
+    },
+  },
+  worker: {
+    format: "es",
+  },
+  build: {
+    target: "es2022",
+    rollupOptions: {
+      output: {
+        manualChunks(id: string): string | undefined {
+          if (
+            id.includes("/node_modules/three/") ||
+            id.includes("\\node_modules\\three\\")
+          ) {
+            return "vendor-three";
+          }
+          if (
+            id.includes("/node_modules/react") ||
+            id.includes("\\node_modules\\react")
+          ) {
+            return "vendor-react";
+          }
+          return undefined;
+        },
+      },
+    },
+  },
+  server: {
+    host: true,
+    allowedHosts: [".trycloudflare.com", ".lhr.life", ".localhost.run"],
+    port: 5173,
+    proxy: {
+      "/api": {
+        target: "http://127.0.0.1:8787",
+        changeOrigin: true,
+        configure: (proxy) => {
+          proxy.on("error", (_err, _req, res) => {
+            if ("writeHead" in res && !res.headersSent) {
+              res.writeHead(503, { "Content-Type": "application/json" });
+              res.end(JSON.stringify({ error: "API offline", fallback: true }));
+            }
+          });
+        },
+      },
+    },
+  },
+});

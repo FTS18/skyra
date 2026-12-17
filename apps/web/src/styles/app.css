@@ -1,0 +1,41 @@
+@import "tailwindcss";
+@import "@skyra/ui/tokens.css";
+@source "../../../../packages/ui/src";
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  user-select: none;
+  font-family: var(--skyra-font-sans);
+}
+
+::selection {
+  background-color: rgba(125, 211, 252, 0.28);
+  color: var(--skyra-text-primary);
+}
+
+[data-night-mode="true"] ::selection {
+  background-color: rgba(239, 68, 68, 0.32);
+  color: var(--skyra-text-primary);
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--skyra-border-strong);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--skyra-text-muted);
+}

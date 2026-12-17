@@ -1,0 +1,4 @@
+{
+  "extends": "@skyra/config/tsconfig/app",
+  "include": ["src", "capacitor.config.ts"]
+}

@@ -1,0 +1,52 @@
+:root {
+  --skyra-font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
+
+  --skyra-bg-canvas: #050811;
+  --skyra-surface: rgba(9, 13, 24, 0.72);
+  --skyra-surface-elevated: rgba(15, 21, 36, 0.9);
+  --skyra-surface-solid: #0b101d;
+  --skyra-surface-hover: rgba(241, 245, 249, 0.08);
+  --skyra-surface-active: rgba(241, 245, 249, 0.16);
+  --skyra-border: rgba(241, 245, 249, 0.09);
+  --skyra-border-strong: rgba(241, 245, 249, 0.18);
+
+  --skyra-text-primary: #f1f5f9;
+  --skyra-text-secondary: #dbe4f0;
+  --skyra-text-muted: #a8b6cb;
+  --skyra-accent: #7dd3fc;
+  --skyra-focus-ring: #bae6fd;
+
+  --skyra-danger-border: rgba(248, 113, 113, 0.4);
+  --skyra-danger-text: #fecaca;
+  --skyra-shadow-panel: 0 24px 48px -12px rgba(2, 6, 23, 0.8);
+
+  --skyra-radius-panel: 16px;
+  --skyra-radius-control: 10px;
+  --skyra-radius-item: 8px;
+  --skyra-radius-pill: 9999px;
+}
+
+[data-night-mode="true"] {
+  --skyra-surface: rgba(22, 6, 8, 0.82);
+  --skyra-surface-elevated: rgba(34, 9, 12, 0.94);
+  --skyra-surface-solid: #160608;
+  --skyra-surface-hover: rgba(248, 113, 113, 0.12);
+  --skyra-surface-active: rgba(248, 113, 113, 0.24);
+  --skyra-border: rgba(248, 113, 113, 0.18);
+  --skyra-border-strong: rgba(248, 113, 113, 0.34);
+
+  --skyra-text-primary: #fecaca;
+  --skyra-text-secondary: #fca5a5;
+  --skyra-text-muted: #dc2626;
+  --skyra-accent: #ef4444;
+  --skyra-focus-ring: #fca5a5;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

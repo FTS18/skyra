@@ -1,0 +1,23 @@
+{
+  "name": "@skyra/mobile",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "lint": "eslint src",
+    "sync:android": "cap sync android",
+    "sync:ios": "cap sync ios"
+  },
+  "dependencies": {
+    "@capacitor/android": "^7.6.11",
+    "@capacitor/core": "^7.6.11",
+    "@skyra/astro-core": "workspace:*"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^7.6.11",
+    "@skyra/config": "workspace:*",
+    "eslint": "^9.25.1",
+    "typescript": "^5.8.3"
+  }
+}

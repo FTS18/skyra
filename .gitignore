@@ -1,0 +1,30 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build outputs
+dist/
+build/
+.next/
+.turbo/
+out/
+
+# Environment & secrets
+.env
+.env.local
+.env.*.local
+
+# Mobile native build artifacts
+apps/mobile/android/app/build/
+apps/mobile/android/.gradle/
+apps/mobile/ios/App/Pods/
+apps/mobile/ios/DerivedData/
+
+# Large raw astronomy source dumps (keep compiled chunks tracked or on CDN)
+tools/data-pipeline/raw/
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+*.log
+diff.txt

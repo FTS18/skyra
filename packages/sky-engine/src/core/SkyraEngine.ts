@@ -1,0 +1,657 @@
+import { Group, Scene, Vector3, WebGLRenderer } from "three";
+import {
+  computeSkyQuaternion,
+  getSolarSystemTargets,
+  localSiderealTimeHours,
+  METEOR_SHOWERS,
+  propagateComets,
+  rotateVecByQuaternion,
+  unitCartesianToHorizontal,
+  unitCartesianToRaDec,
+  type CartesianVec3,
+  type CometTarget,
+  type DecodedStarCatalog,
+  type ObserverLocation,
+  type QuaternionTuple,
+  type SolarSystemTarget,
+  type FramingConfig,
+  type TleRecord
+} from "@skyra/astro-core";
+import { PointerInputController } from "../camera/PointerInputController.ts";
+import { SkyraCamera } from "../camera/SkyraCamera.ts";
+import { LabelRenderer, type NamedStarEntry } from "../labels/LabelRenderer.ts";
+import { LodTileManager } from "../lod/LodTileManager.ts";
+import { CatalogWorkerClient } from "../workers/CatalogWorkerClient.ts";
+import { AtmosphereDome } from "./AtmosphereDome.ts";
+import { ConstellationLayer, type ConstellationCatalogItem } from "./ConstellationLayer.ts";
+import { DsoLayer, type DsoCatalogItem } from "./DsoLayer.ts";
+import { HipsSurveyLayer } from "./HipsSurveyLayer.ts";
+import { HorizonOverlay } from "./HorizonOverlay.ts";
+import { MilkyWayLayer } from "./MilkyWayLayer.ts";
+import { SatelliteController } from "./SatelliteController.ts";
+import { SolarSystemLayer } from "./SolarSystemLayer.ts";
+import { computeStarLimitingMagnitude, StarLayer } from "./StarLayer.ts";
+import { pickSkyObjectAtNdc, type SelectedSkyObject } from "./TargetPicker.ts";
+
+export interface EngineTelemetry {
+  readonly fps: number;
+  readonly starCount: number;
+  readonly altitudeDeg: number;
+  readonly azimuthDeg: number;
+  readonly fovDeg: number;
+  readonly simulationTimeMs: number;
+  readonly lstHours: number;
+}
+
+export interface SkyraEngineOptions {
+  readonly canvas: HTMLCanvasElement;
+  readonly labelCanvas?: HTMLCanvasElement;
+  readonly tileBaseUrl?: string;
+  readonly initialObserver?: ObserverLocation;
+  readonly onTelemetry?: (telemetry: EngineTelemetry) => void;
+  readonly onSelectObject?: (target: SelectedSkyObject | null) => void;
+  readonly onTrackingChange?: (tracking: boolean) => void;
+  readonly onCompassCalibrateDelta?: (deltaAzDeg: number) => void;
+}
+
+const DEFAULT_OBSERVER: ObserverLocation = { latitudeDeg: 19.076, longitudeDeg: 72.8777 };
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+export class SkyraEngine {
+  private readonly renderer: WebGLRenderer;
+  private readonly scene: Scene;
+  private readonly skyCamera: SkyraCamera;
+  private readonly inputController: PointerInputController;
+  private readonly workerClient: CatalogWorkerClient;
+  private readonly lodManager = new LodTileManager();
+  private readonly labelRenderer: LabelRenderer | null;
+  private readonly tileBaseUrl: string;
+
+  private readonly skyGroup = new Group();
+  private readonly atmosphereDome = new AtmosphereDome();
+  private readonly milkyWayLayer = new MilkyWayLayer();
+  private readonly hipsSurveyLayer = new HipsSurveyLayer();
+  private readonly constellationLayer = new ConstellationLayer();
+  private readonly dsoLayer = new DsoLayer();
+  private readonly horizonOverlay = new HorizonOverlay();
+  private readonly solarSystemLayer = new SolarSystemLayer();
+  private readonly starLayer = new StarLayer();
+  private readonly satelliteController: SatelliteController;
+
+  private readonly onTelemetry: ((telemetry: EngineTelemetry) => void) | undefined;
+  private readonly onSelectObject: ((target: SelectedSkyObject | null) => void) | undefined;
+  private readonly onTrackingChange: ((tracking: boolean) => void) | undefined;
+  private readonly onCompassCalibrateDelta: ((deltaAzDeg: number) => void) | undefined;
+  private readonly scratchSunWorld = new Vector3(0, -0.5, -0.86);
+  private readonly scratchLookWorld = new Vector3();
+  private readonly namesById = new Map<number, string>();
+
+  private observer: ObserverLocation;
+  private simTimeMs = Date.now();
+  private timeScale = 1;
+  private paused = false;
+  private bortleFactor = 0.125;
+  private gridVisible = false;
+  private constellationsVisible = true;
+  private atmosphereVisible = true;
+  private arMode = false;
+  private gyroActive = false;
+  private dsosVisible = true;
+  private nightMode = false;
+  private selectedPlanetId: string | null = null;
+  private trackedUnitEq: CartesianVec3 | null = null;
+  private lastSolarUpdateMs = 0;
+  private cachedTargets: readonly SolarSystemTarget[] = [];
+  private cachedComets: readonly CometTarget[] = [];
+  private cachedDsos: readonly DsoCatalogItem[] = [];
+  private cachedConstellations: readonly ConstellationCatalogItem[] = [];
+
+  private rafId: number | null = null;
+  private lastFrameMs = 0;
+  private lastTelemetryTime = 0;
+  private frameCounter = 0;
+  private disposed = false;
+
+  public constructor(options: SkyraEngineOptions) {
+    this.observer = options.initialObserver ?? DEFAULT_OBSERVER;
+    this.tileBaseUrl = options.tileBaseUrl ?? "/data/tiles";
+    this.onTelemetry = options.onTelemetry;
+    this.onSelectObject = options.onSelectObject;
+    this.onTrackingChange = options.onTrackingChange;
+    this.onCompassCalibrateDelta = options.onCompassCalibrateDelta;
+    this.labelRenderer = options.labelCanvas ? new LabelRenderer(options.labelCanvas) : null;
+    this.satelliteController = new SatelliteController(this.labelRenderer);
+
+    this.renderer = new WebGLRenderer({
+      canvas: options.canvas,
+      antialias: true,
+      powerPreference: "high-performance",
+      alpha: true
+    });
+    this.renderer.setClearColor(0x04070f, 1);
+    const ratio = Math.min(window.devicePixelRatio, 2);
+    this.renderer.setPixelRatio(ratio);
+    this.starLayer.setPixelRatio(ratio);
+    this.dsoLayer.setPixelRatio(ratio);
+
+    this.scene = new Scene();
+    this.skyCamera = new SkyraCamera();
+    this.workerClient = new CatalogWorkerClient({
+      onTileLoaded: (tile) => {
+        this.lodManager.handleTileLoaded(tile);
+      },
+      onTileFailed: (key) => {
+        this.lodManager.handleTileFailed(key);
+      }
+    });
+    this.inputController = new PointerInputController(options.canvas, {
+      onDrag: (dx, dy, height) => {
+        if (this.gyroActive) {
+          const fovScale = this.skyCamera.threeCamera.fov / Math.max(200, height);
+          this.onCompassCalibrateDelta?.(-dx * fovScale);
+          return;
+        }
+        if (this.trackedUnitEq || this.satelliteController.getTrackedHorizontal(this.simTimeMs, this.observer)) {
+          this.trackedUnitEq = null;
+          this.satelliteController.clearTracking();
+          this.onTrackingChange?.(false);
+        }
+        this.skyCamera.applyDragDelta(dx, dy, height);
+      },
+      onZoom: (deltaY) => {
+        this.skyCamera.applyZoomDelta(deltaY);
+      },
+      onPick: (ndcX, ndcY) => {
+        void this.handlePick(ndcX, ndcY);
+      }
+    });
+
+    this.skyGroup.add(this.milkyWayLayer.mesh);
+    this.skyGroup.add(this.hipsSurveyLayer.group);
+    this.skyGroup.add(this.lodManager.group);
+    this.skyGroup.add(this.constellationLayer.group);
+    this.skyGroup.add(this.solarSystemLayer.group);
+    this.scene.add(this.atmosphereDome.group);
+    this.scene.add(this.skyGroup);
+    this.scene.add(this.horizonOverlay.group);
+    this.scene.add(this.satelliteController.group);
+
+    this.resize(options.canvas.clientWidth, options.canvas.clientHeight);
+    this.syncSkyState(true, 0);
+    this.aimAtEveningShowcase();
+  }
+
+  private aimAtEveningShowcase(): void {
+    const q = computeSkyQuaternion(new Date(this.simTimeMs), this.observer);
+    let bestAz = 135;
+    let bestAlt = 24;
+    let bestMag = Infinity;
+
+    for (const target of this.cachedTargets) {
+      if (target.id === "sun") continue;
+      const hor = unitCartesianToHorizontal(rotateVecByQuaternion(q, target.unitPosition));
+      if (hor.altitudeDeg >= 8 && hor.altitudeDeg <= 65 && target.magnitude < bestMag) {
+        bestMag = target.magnitude;
+        bestAz = hor.azimuthDeg;
+        bestAlt = Math.max(20, Math.min(34, hor.altitudeDeg - 4));
+      }
+    }
+
+    this.skyCamera.setHorizontalInstant(bestAlt, bestAz);
+  }
+
+  public start(): void {
+    if (this.rafId !== null || this.disposed) return;
+    const now = performance.now();
+    this.lastFrameMs = now;
+    this.lastTelemetryTime = now;
+
+    const tick = (frameNow: number): void => {
+      if (this.disposed) return;
+      const dtSeconds = Math.min(0.1, Math.max(0.001, (frameNow - this.lastFrameMs) / 1000));
+      this.lastFrameMs = frameNow;
+      if (!this.paused) this.simTimeMs += dtSeconds * 1000 * this.timeScale;
+
+      this.syncSkyState(false, frameNow / 1000);
+      this.skyCamera.update(dtSeconds, frameNow);
+      this.updateLodTiles();
+      this.renderer.render(this.scene, this.skyCamera.threeCamera);
+      this.renderLabels();
+      this.reportTelemetry(frameNow);
+      this.rafId = requestAnimationFrame(tick);
+    };
+    this.rafId = requestAnimationFrame(tick);
+  }
+
+  public resize(width: number, height: number): void {
+    if (width <= 0 || height <= 0 || this.disposed) return;
+    this.renderer.setSize(width, height, false);
+    this.skyCamera.setAspect(width / height);
+    const ratio = this.renderer.getPixelRatio();
+    this.starLayer.setPixelRatio(ratio);
+    this.dsoLayer.setPixelRatio(ratio);
+    this.labelRenderer?.resize(width, height, ratio);
+  }
+
+  public setStarCatalog(catalog: DecodedStarCatalog, namedStars: readonly NamedStarEntry[] = []): void {
+    if (this.starLayer.points) this.skyGroup.remove(this.starLayer.points);
+    const points = this.starLayer.setCatalog(catalog);
+    this.lodManager.setSharedMaterial(this.starLayer.getMaterial());
+    this.skyGroup.add(points);
+    this.workerClient.indexBaseCatalog(catalog);
+
+    this.namesById.clear();
+    for (const s of namedStars) this.namesById.set(s.id, s.name);
+    this.labelRenderer?.setNamedStars(namedStars);
+    this.syncSkyState(true, performance.now() / 1000);
+  }
+
+  public setConstellations(items: readonly ConstellationCatalogItem[]): void {
+    this.cachedConstellations = items;
+    this.constellationLayer.setConstellations(items);
+    this.labelRenderer?.setConstellations(items);
+    this.syncEnvironmentVisuals(performance.now() / 1000);
+  }
+
+  public selectConstellation(name: string | null): void {
+    this.constellationLayer.setSelectedConstellation(name);
+    this.labelRenderer?.setSelectedConstellation(name);
+    this.syncEnvironmentVisuals(performance.now() / 1000);
+  }
+
+  public setDsos(items: readonly DsoCatalogItem[]): void {
+    this.cachedDsos = items;
+    if (this.dsoLayer.points) this.skyGroup.remove(this.dsoLayer.points);
+    const points = this.dsoLayer.setCatalog(items);
+    this.skyGroup.add(points);
+    this.labelRenderer?.setDsos(items);
+    this.syncEnvironmentVisuals(performance.now() / 1000);
+  }
+
+  public setObserver(location: ObserverLocation): void {
+    this.observer = location;
+    this.syncSkyState(true, performance.now() / 1000);
+  }
+
+  public setTimeConfig(config: {
+    readonly simulationTimeMs?: number;
+    readonly timeScale?: number;
+    readonly paused?: boolean;
+  }): void {
+    if (config.simulationTimeMs !== undefined) this.simTimeMs = config.simulationTimeMs;
+    if (config.timeScale !== undefined) this.timeScale = config.timeScale;
+    if (config.paused !== undefined) this.paused = config.paused;
+    this.syncSkyState(true, performance.now() / 1000);
+  }
+
+  public setGridVisible(visible: boolean): void {
+    this.gridVisible = visible;
+    this.horizonOverlay.setState(this.gridVisible, this.nightMode, this.skyCamera.threeCamera.fov);
+  }
+
+  public setLabelsVisible(visible: boolean): void {
+    this.labelRenderer?.setEnabled(visible);
+  }
+
+  public setConstellationsVisible(visible: boolean): void {
+    this.constellationsVisible = visible;
+    this.syncEnvironmentVisuals(performance.now() / 1000);
+  }
+
+  public setAtmosphereVisible(visible: boolean): void {
+    this.atmosphereVisible = visible;
+    this.syncEnvironmentVisuals(performance.now() / 1000);
+  }
+
+  public setBortleClass(bortle: number): void {
+    this.bortleFactor = Math.max(0, Math.min(1, (bortle - 1) / 8));
+    this.syncEnvironmentVisuals(performance.now() / 1000);
+  }
+
+  public setNightMode(enabled: boolean): void {
+    this.nightMode = enabled;
+    this.syncEnvironmentVisuals(performance.now() / 1000);
+  }
+
+  public setFramingConfig(config: FramingConfig | null): void {
+    this.labelRenderer?.setFramingConfig(config);
+  }
+
+  public setArMode(enabled: boolean): void {
+    this.arMode = enabled;
+    this.renderer.setClearColor(0x04070f, enabled ? 0 : 1);
+    this.atmosphereDome.group.visible = !enabled;
+    this.syncEnvironmentVisuals(performance.now() / 1000);
+  }
+
+  public setSensorQuaternion(quat: QuaternionTuple | null): void {
+    this.gyroActive = quat !== null;
+    if (quat) {
+      this.trackedUnitEq = null;
+      this.satelliteController.clearTracking();
+    }
+    this.skyCamera.setSensorQuaternion(quat);
+  }
+
+  public setTleRecords(records: readonly TleRecord[]): void {
+    this.satelliteController.setTleRecords(records, this.simTimeMs, this.observer);
+  }
+
+  public setSatellitesVisible(visible: boolean): void {
+    this.satelliteController.setEnabled(visible);
+    if (!visible) {
+      this.onTrackingChange?.(this.trackedUnitEq !== null);
+    }
+    this.syncEnvironmentVisuals(performance.now() / 1000, true);
+  }
+
+  public selectTarget(position: CartesianVec3 | null, label = ""): void {
+    if (!position) {
+      this.selectedPlanetId = null;
+      this.satelliteController.setSelectedNoradId(null, this.simTimeMs, this.observer);
+    } else {
+      this.selectConstellation(null);
+      const matchedPlanet = this.cachedTargets.find((p) => p.name === label);
+      this.selectedPlanetId = matchedPlanet ? matchedPlanet.id : null;
+    }
+    this.labelRenderer?.setSelectedTarget(position, label, false);
+  }
+
+  public setFovDeg(fovDeg: number): void {
+    this.skyCamera.setFovDeg(fovDeg);
+  }
+
+  public setTrackedTarget(unitEq: CartesianVec3 | null): void {
+    if (unitEq) this.satelliteController.clearTracking();
+    this.trackedUnitEq = unitEq;
+    this.onTrackingChange?.(unitEq !== null);
+  }
+
+  public setTrackedSatellite(noradId: number | null): void {
+    if (noradId !== null) this.trackedUnitEq = null;
+    this.satelliteController.setTrackedNoradId(noradId);
+    this.onTrackingChange?.(noradId !== null);
+  }
+
+  public selectSatelliteByNoradId(
+    noradId: number,
+    targetFovDeg?: number
+  ): SelectedSkyObject | null {
+    const selected = this.satelliteController.selectByNoradId(
+      noradId,
+      this.skyGroup.quaternion,
+      this.simTimeMs,
+      this.observer
+    );
+    if (!selected) return null;
+    this.skyCamera.flyToHorizontal(
+      selected.horizontal.altitudeDeg,
+      selected.horizontal.azimuthDeg,
+      targetFovDeg
+    );
+    this.onSelectObject?.(selected);
+    return selected;
+  }
+
+  public flyToUnitEquatorial(unitEq: CartesianVec3, targetFovDeg?: number): void {
+    const qSky = computeSkyQuaternion(new Date(this.simTimeMs), this.observer);
+    const hor = unitCartesianToHorizontal(rotateVecByQuaternion(qSky, unitEq));
+    this.skyCamera.flyToHorizontal(hor.altitudeDeg, hor.azimuthDeg, targetFovDeg);
+  }
+
+  public getSolarSystemTargets(): readonly SolarSystemTarget[] {
+    return this.cachedTargets;
+  }
+
+  public getComets(): readonly CometTarget[] {
+    return this.cachedComets;
+  }
+
+  public dispose(): void {
+    this.disposed = true;
+    if (this.rafId !== null) cancelAnimationFrame(this.rafId);
+    this.rafId = null;
+    this.inputController.dispose();
+    this.workerClient.dispose();
+    this.lodManager.dispose();
+    this.starLayer.dispose();
+    this.dsoLayer.dispose();
+    this.atmosphereDome.dispose();
+    this.milkyWayLayer.dispose();
+    this.constellationLayer.dispose();
+    this.horizonOverlay.dispose();
+    this.hipsSurveyLayer.dispose();
+    this.solarSystemLayer.dispose();
+    this.satelliteController.dispose();
+    this.renderer.dispose();
+  }
+
+  private async handlePick(ndcX: number, ndcY: number): Promise<void> {
+    const labelConstellationName = this.labelRenderer?.pickConstellationAtNdc(ndcX, ndcY) ?? null;
+    if (labelConstellationName) {
+      const matched = this.cachedConstellations.find(
+        (c) => c.name.toLowerCase() === labelConstellationName.toLowerCase()
+      );
+      if (matched) {
+        this.selectedPlanetId = null;
+        this.satelliteController.setSelectedNoradId(null, this.simTimeMs, this.observer);
+        this.labelRenderer?.setSelectedTarget(null, "", false);
+        this.selectConstellation(matched.name);
+        const { raHours, decDeg } = unitCartesianToRaDec(matched.center);
+        const q = computeSkyQuaternion(new Date(this.simTimeMs), this.observer);
+        const horizontal = unitCartesianToHorizontal(rotateVecByQuaternion(q, matched.center));
+        this.onSelectObject?.({
+          id: `const-${matched.id}`,
+          name: matched.name,
+          kind: "constellation",
+          magnitude: 1.5,
+          raHours,
+          decDeg,
+          horizontal,
+          unitPosition: matched.center
+        });
+        return;
+      }
+    }
+
+    const daylightFade = smoothstep(-0.18, 0.08, this.scratchSunWorld.y);
+    const maxMag = computeStarLimitingMagnitude(
+      this.skyCamera.threeCamera.fov,
+      this.bortleFactor,
+      daylightFade
+    );
+    const hit = await pickSkyObjectAtNdc(
+      ndcX,
+      ndcY,
+      this.skyCamera.threeCamera,
+      this.skyGroup.quaternion,
+      this.cachedTargets,
+      this.cachedDsos,
+      this.satelliteController.getVisibleSatellites(),
+      this.namesById,
+      this.workerClient,
+      maxMag,
+      this.cachedComets,
+      METEOR_SHOWERS
+    );
+    if (this.disposed) return;
+    this.selectConstellation(null);
+
+    if (hit?.kind === "satellite" && hit.noradId !== undefined) {
+      this.selectedPlanetId = null;
+      this.satelliteController.setSelectedNoradId(hit.noradId, this.simTimeMs, this.observer);
+      const liveSat = this.satelliteController.getLiveSelectionState(this.simTimeMs, this.observer);
+      this.labelRenderer?.setSelectedTarget(
+        liveSat?.unitHorizontal ?? null,
+        hit.name,
+        true
+      );
+    } else {
+      this.selectedPlanetId = hit?.kind === "planet" ? hit.id : null;
+      this.satelliteController.setSelectedNoradId(null, this.simTimeMs, this.observer);
+      this.labelRenderer?.setSelectedTarget(hit?.unitPosition ?? null, hit?.name ?? "", false);
+    }
+    this.onSelectObject?.(hit);
+  }
+
+  private updateLodTiles(): void {
+    this.skyCamera.threeCamera.getWorldDirection(this.scratchLookWorld);
+    this.scratchLookWorld.applyQuaternion(this.skyGroup.quaternion.clone().invert()).normalize();
+    const lookEq = {
+      x: this.scratchLookWorld.x,
+      y: this.scratchLookWorld.y,
+      z: this.scratchLookWorld.z
+    };
+    this.lodManager.update(
+      this.skyCamera.threeCamera.fov,
+      lookEq,
+      this.workerClient,
+      this.tileBaseUrl
+    );
+    const daylightFade = this.atmosphereVisible ? smoothstep(-0.18, 0.08, this.scratchSunWorld.y) : 0;
+    const effectiveBortle = this.atmosphereVisible ? this.bortleFactor : 0.05;
+    this.hipsSurveyLayer.update(
+      this.skyCamera.threeCamera.fov,
+      this.skyCamera.threeCamera.aspect,
+      lookEq,
+      daylightFade,
+      effectiveBortle,
+      this.nightMode
+    );
+  }
+
+  private renderLabels(): void {
+    if (!this.labelRenderer) return;
+    const liveSat = this.satelliteController.getLiveSelectionState(this.simTimeMs, this.observer);
+    if (liveSat) {
+      this.labelRenderer.setSelectedTarget(liveSat.unitHorizontal, liveSat.name, true);
+    } else if (this.selectedPlanetId) {
+      const planet = this.cachedTargets.find((p) => p.id === this.selectedPlanetId);
+      if (planet) {
+        this.labelRenderer.setSelectedTarget(planet.unitPosition, planet.name, false);
+      }
+    }
+    const daylightFade = this.atmosphereVisible ? smoothstep(-0.18, 0.08, this.scratchSunWorld.y) : 0;
+    this.labelRenderer.render(
+      this.skyCamera.threeCamera,
+      this.skyGroup.quaternion,
+      this.cachedTargets,
+      daylightFade,
+      this.bortleFactor,
+      this.constellationsVisible,
+      this.gridVisible,
+      this.nightMode,
+      !this.atmosphereVisible || this.arMode,
+      this.cachedComets,
+      METEOR_SHOWERS,
+      new Date(this.simTimeMs)
+    );
+  }
+
+  private syncSkyState(forceSolarUpdate: boolean, elapsedSeconds: number): void {
+    const date = new Date(this.simTimeMs);
+    const q = computeSkyQuaternion(date, this.observer);
+    this.skyGroup.quaternion.set(q.x, q.y, q.z, q.w);
+
+    if (forceSolarUpdate || Math.abs(this.simTimeMs - this.lastSolarUpdateMs) > 10_000) {
+      this.lastSolarUpdateMs = this.simTimeMs;
+      this.cachedTargets = getSolarSystemTargets(date, this.observer);
+      this.cachedComets = propagateComets(date);
+    }
+
+    const sun = this.cachedTargets.find((t) => t.id === "sun");
+    if (sun) {
+      const sunHor = rotateVecByQuaternion(q, sun.unitPosition);
+      this.scratchSunWorld.set(sunHor.x, sunHor.y, sunHor.z).normalize();
+    }
+
+    this.solarSystemLayer.updateTargets(
+      this.cachedTargets,
+      this.scratchSunWorld,
+      this.nightMode,
+      this.skyCamera.threeCamera.fov
+    );
+    const trackedSat = this.satelliteController.getTrackedHorizontal(this.simTimeMs, this.observer);
+    if (trackedSat) {
+      this.skyCamera.setHorizontalInstant(trackedSat.altitudeDeg, trackedSat.azimuthDeg);
+    } else if (this.trackedUnitEq) {
+      const trackedHor = unitCartesianToHorizontal(rotateVecByQuaternion(q, this.trackedUnitEq));
+      this.skyCamera.setHorizontalInstant(trackedHor.altitudeDeg, trackedHor.azimuthDeg);
+    }
+    this.syncEnvironmentVisuals(elapsedSeconds, forceSolarUpdate);
+  }
+
+  private syncEnvironmentVisuals(elapsedSeconds: number, forceSatTick = false): void {
+    const daylightFade =
+      this.arMode || !this.atmosphereVisible
+        ? 0
+        : smoothstep(-0.18, 0.08, this.scratchSunWorld.y);
+    const effectiveBortle = this.atmosphereVisible && !this.arMode ? this.bortleFactor : 0.05;
+    const milkyWayVisibility = this.arMode
+      ? 0.2
+      : (1 - daylightFade) * (1 - effectiveBortle * 0.85);
+    const skyHorizonClip = false;
+    this.atmosphereDome.update(
+      this.scratchSunWorld,
+      this.bortleFactor,
+      this.atmosphereVisible && !this.arMode,
+      this.nightMode
+    );
+    this.milkyWayLayer.update(milkyWayVisibility, this.nightMode, skyHorizonClip);
+    this.constellationLayer.update(
+      this.constellationsVisible,
+      daylightFade,
+      this.nightMode,
+      skyHorizonClip
+    );
+    this.horizonOverlay.setState(this.gridVisible, this.nightMode, this.skyCamera.threeCamera.fov);
+    this.dsoLayer.updateUniforms(
+      this.dsosVisible,
+      this.skyCamera.threeCamera.fov,
+      daylightFade,
+      effectiveBortle,
+      this.nightMode,
+      skyHorizonClip
+    );
+    this.starLayer.updateUniforms(
+      this.skyCamera.threeCamera.fov,
+      daylightFade,
+      effectiveBortle,
+      elapsedSeconds,
+      this.nightMode,
+      skyHorizonClip
+    );
+    this.satelliteController.tick(
+      forceSatTick,
+      this.simTimeMs,
+      this.observer,
+      this.skyCamera.threeCamera.fov,
+      daylightFade,
+      this.nightMode
+    );
+  }
+
+  private reportTelemetry(now: number): void {
+    this.frameCounter += 1;
+    const elapsed = now - this.lastTelemetryTime;
+    if (elapsed < 250) return;
+    const fps = Math.round((this.frameCounter * 1000) / elapsed);
+    this.frameCounter = 0;
+    this.lastTelemetryTime = now;
+
+    const view = this.skyCamera.getViewState();
+    this.onTelemetry?.({
+      fps,
+      starCount: this.starLayer.count + this.lodManager.getLoadedStarCount(),
+      altitudeDeg: view.altitudeDeg,
+      azimuthDeg: view.azimuthDeg,
+      fovDeg: view.fovDeg,
+      simulationTimeMs: this.simTimeMs,
+      lstHours: localSiderealTimeHours(new Date(this.simTimeMs), this.observer.longitudeDeg)
+    });
+  }
+}

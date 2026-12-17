@@ -1,0 +1,4 @@
+{
+  "extends": "@skyra/config/tsconfig/node",
+  "include": ["src/**/*.test.ts"]
+}

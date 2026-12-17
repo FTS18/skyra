@@ -1,0 +1,20 @@
+{
+  "name": "@skyra/data-pipeline",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "compile": "node --experimental-strip-types src/compile.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "lint": "eslint src"
+  },
+  "dependencies": {
+    "@skyra/astro-core": "workspace:*"
+  },
+  "devDependencies": {
+    "@skyra/config": "workspace:*",
+    "@types/node": "^22.15.0",
+    "eslint": "^9.25.1",
+    "typescript": "^5.8.3"
+  }
+}

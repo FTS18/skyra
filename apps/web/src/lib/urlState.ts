@@ -1,0 +1,141 @@
+import type { ObserverLocation } from "@skyra/astro-core";
+
+export interface InitialViewPreferences {
+  readonly observer: ObserverLocation;
+  readonly locationLabel: string;
+  readonly bortleClass: number;
+  readonly nightMode: boolean;
+  readonly fovDeg?: number;
+  readonly simulationTimeMs?: number;
+  readonly targetName?: string;
+}
+
+export interface PersistedPreferences {
+  readonly lat: number;
+  readonly lon: number;
+  readonly label: string;
+  readonly bortle: number;
+  readonly night: boolean;
+}
+
+const STORAGE_KEY = "skyra.prefs.v1";
+const DEFAULT_LOCATION: ObserverLocation = { latitudeDeg: 19.076, longitudeDeg: 72.8777 };
+
+function parseFiniteInRange(raw: string | null, min: number, max: number): number | undefined {
+  if (raw === null || raw.trim() === "") return undefined;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= min && n <= max ? n : undefined;
+}
+
+function readStoredPreferences(): PersistedPreferences | null {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PersistedPreferences>;
+    if (
+      typeof parsed.lat !== "number" ||
+      typeof parsed.lon !== "number" ||
+      parsed.lat < -90 ||
+      parsed.lat > 90 ||
+      parsed.lon < -180 ||
+      parsed.lon > 180
+    ) {
+      return null;
+    }
+    return {
+      lat: parsed.lat,
+      lon: parsed.lon,
+      label:
+        typeof parsed.label === "string" && parsed.label.trim()
+          ? parsed.label.trim()
+          : `${parsed.lat.toFixed(1)}°, ${parsed.lon.toFixed(1)}°`,
+      bortle:
+        typeof parsed.bortle === "number" && parsed.bortle >= 1 && parsed.bortle <= 9
+          ? parsed.bortle
+          : 2,
+      night: parsed.night === true
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveViewPreferences(prefs: PersistedPreferences): void {
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
+  } catch {
+    // Ignore storage quota or private browsing errors cleanly.
+  }
+}
+
+export function loadInitialViewPreferences(): InitialViewPreferences {
+  const stored = typeof window !== "undefined" ? readStoredPreferences() : null;
+  const params =
+    typeof window !== "undefined" ? new URLSearchParams(window.location.search) : new URLSearchParams();
+
+  const urlLat = parseFiniteInRange(params.get("lat"), -90, 90);
+  const urlLon = parseFiniteInRange(params.get("lon"), -180, 180);
+  const observer: ObserverLocation =
+    urlLat !== undefined && urlLon !== undefined
+      ? { latitudeDeg: urlLat, longitudeDeg: urlLon }
+      : stored
+        ? { latitudeDeg: stored.lat, longitudeDeg: stored.lon }
+        : DEFAULT_LOCATION;
+
+  const urlLabel = params.get("label")?.trim();
+  const locationLabel =
+    urlLabel && urlLabel.length > 0
+      ? urlLabel
+      : urlLat !== undefined && urlLon !== undefined
+        ? `${urlLat.toFixed(1)}°, ${urlLon.toFixed(1)}°`
+        : stored
+          ? stored.label
+          : "Mumbai";
+
+  const urlBortle = parseFiniteInRange(params.get("bortle"), 1, 9);
+  const bortleClass = urlBortle ?? stored?.bortle ?? 2;
+
+  const urlNight = params.get("night");
+  const nightMode =
+    urlNight !== null ? urlNight === "1" || urlNight === "true" : (stored?.night ?? false);
+
+  const fovDeg = parseFiniteInRange(params.get("fov"), 0.05, 110);
+  const rawTime = params.get("time")?.trim();
+  let simulationTimeMs: number | undefined;
+  if (rawTime) {
+    const asNumber = Number(rawTime);
+    const parsedTime = Number.isFinite(asNumber) ? asNumber : Date.parse(rawTime);
+    if (Number.isFinite(parsedTime)) simulationTimeMs = parsedTime;
+  }
+
+  const targetName = params.get("target")?.trim() || undefined;
+
+  return {
+    observer,
+    locationLabel,
+    bortleClass,
+    nightMode,
+    ...(fovDeg !== undefined ? { fovDeg } : {}),
+    ...(simulationTimeMs !== undefined ? { simulationTimeMs } : {}),
+    ...(targetName ? { targetName } : {})
+  };
+}
+
+export function buildShareUrl(state: {
+  readonly observer: ObserverLocation;
+  readonly locationLabel: string;
+  readonly bortleClass: number;
+  readonly fovDeg: number;
+  readonly nightMode: boolean;
+  readonly targetName?: string;
+}): string {
+  const params = new URLSearchParams();
+  params.set("lat", state.observer.latitudeDeg.toFixed(4));
+  params.set("lon", state.observer.longitudeDeg.toFixed(4));
+  params.set("label", state.locationLabel);
+  params.set("bortle", String(state.bortleClass));
+  params.set("fov", state.fovDeg.toFixed(1));
+  if (state.nightMode) params.set("night", "1");
+  if (state.targetName) params.set("target", state.targetName);
+  return `${window.location.origin}${window.location.pathname}?${params.toString()}`;
+}

@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Skyra</string>
+    <string name="title_activity_main">Skyra</string>
+    <string name="package_name">app.skyra.planetarium</string>
+    <string name="custom_url_scheme">app.skyra.planetarium</string>
+</resources>

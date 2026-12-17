@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Skyra — 3D Interactive Planetarium</title>
+    <meta
+      name="description"
+      content="Explore 119,000+ stars, deep-sky photography, live satellites, and real-time AR sky pointing in 3D."
+    />
+    <meta name="theme-color" content="#050811" />
+    <meta property="og:title" content="Skyra — 3D Interactive Planetarium" />
+    <meta
+      property="og:description"
+      content="High-precision 3D planetarium for desktop, mobile web PWA, and live AR sky pointing."
+    />
+    <meta property="og:type" content="website" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/icons/skyra-icon.svg" type="image/svg+xml" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body class="bg-(--skyra-bg-canvas) text-(--skyra-text-primary) antialiased">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

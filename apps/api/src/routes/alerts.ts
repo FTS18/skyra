@@ -1,0 +1,130 @@
+import { FALLBACK_TLE_RECORDS, findNextPass, type ObserverLocation } from "@skyra/astro-core";
+import { Hono } from "hono";
+import { z } from "zod";
+
+export interface PassAlertWindow {
+  readonly noradId: number;
+  readonly name: string;
+  readonly startTimeIso: string;
+  readonly peakTimeIso: string;
+  readonly endTimeIso: string;
+  readonly maxAltitudeDeg: number;
+}
+
+export interface AlertSubscriptionRecord {
+  readonly id: string;
+  readonly createdAtIso: string;
+  readonly observer: ObserverLocation;
+  readonly minAltitudeDeg: number;
+  readonly noradIds: readonly number[];
+  readonly endpoint?: string;
+}
+
+const subscribeSchema = z.object({
+  latitudeDeg: z.number().min(-90).max(90),
+  longitudeDeg: z.number().min(-180).max(180),
+  minAltitudeDeg: z.number().min(5).max(85).default(15),
+  noradIds: z.array(z.number().int().positive()).max(12).optional(),
+  endpoint: z.string().url().optional()
+});
+
+const upcomingQuerySchema = z.object({
+  lat: z.coerce.number().min(-90).max(90),
+  lon: z.coerce.number().min(-180).max(180),
+  minAlt: z.coerce.number().min(5).max(85).default(15)
+});
+
+const subscriptions = new Map<string, AlertSubscriptionRecord>();
+const MAX_LOCAL_SUBSCRIPTIONS = 200;
+
+function computeUpcomingAlerts(
+  observer: ObserverLocation,
+  minAltitudeDeg: number,
+  filterNoradIds?: readonly number[]
+): PassAlertWindow[] {
+  const from = new Date();
+  const candidates = FALLBACK_TLE_RECORDS.filter((tle) =>
+    filterNoradIds ? filterNoradIds.includes(tle.noradId) : tle.category === "station"
+  );
+
+  const windows: PassAlertWindow[] = [];
+  for (const tle of candidates) {
+    const win = findNextPass(tle, from, observer, 72, minAltitudeDeg);
+    if (!win) continue;
+    windows.push({
+      noradId: tle.noradId,
+      name: tle.name,
+      startTimeIso: new Date(win.startTimeMs).toISOString(),
+      peakTimeIso: new Date(win.peakTimeMs).toISOString(),
+      endTimeIso: new Date(win.endTimeMs).toISOString(),
+      maxAltitudeDeg: Math.round(win.maxAltitudeDeg * 10) / 10
+    });
+  }
+
+  windows.sort((a, b) => Date.parse(a.peakTimeIso) - Date.parse(b.peakTimeIso));
+  return windows;
+}
+
+export function createAlertsRouter(): Hono {
+  const router = new Hono();
+
+  router.get("/upcoming", (c) => {
+    const parsed = upcomingQuerySchema.safeParse({
+      lat: c.req.query("lat"),
+      lon: c.req.query("lon"),
+      minAlt: c.req.query("minAlt")
+    });
+    if (!parsed.success) {
+      return c.json({ error: "Invalid alert location parameters" }, 400);
+    }
+
+    const observer: ObserverLocation = {
+      latitudeDeg: parsed.data.lat,
+      longitudeDeg: parsed.data.lon
+    };
+    const passes = computeUpcomingAlerts(observer, parsed.data.minAlt);
+    return c.json({ passes, count: passes.length });
+  });
+
+  router.post("/subscribe", async (c) => {
+    let rawBody: unknown;
+    try {
+      rawBody = await c.req.json();
+    } catch {
+      return c.json({ error: "Expected JSON body" }, 400);
+    }
+
+    const parsed = subscribeSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return c.json({ error: "Invalid subscription payload" }, 400);
+    }
+
+    const payload = parsed.data;
+    const id = crypto.randomUUID();
+    const observer: ObserverLocation = {
+      latitudeDeg: payload.latitudeDeg,
+      longitudeDeg: payload.longitudeDeg
+    };
+    const noradIds = payload.noradIds ?? [25544, 48274, 20580];
+
+    const record: AlertSubscriptionRecord = {
+      id,
+      createdAtIso: new Date().toISOString(),
+      observer,
+      minAltitudeDeg: payload.minAltitudeDeg,
+      noradIds,
+      ...(payload.endpoint ? { endpoint: payload.endpoint } : {})
+    };
+
+    if (subscriptions.size >= MAX_LOCAL_SUBSCRIPTIONS) {
+      const oldest = subscriptions.keys().next().value;
+      if (oldest !== undefined) subscriptions.delete(oldest);
+    }
+    subscriptions.set(id, record);
+
+    const upcomingPasses = computeUpcomingAlerts(observer, payload.minAltitudeDeg, noradIds);
+    return c.json({ subscriptionId: id, upcomingPasses }, 201);
+  });
+
+  return router;
+}
