@@ -2,6 +2,7 @@ import {
   AdditiveBlending,
   BufferAttribute,
   BufferGeometry,
+  DoubleSide,
   Group,
   LinearFilter,
   LinearMipmapLinearFilter,
@@ -87,7 +88,7 @@ function buildHealpixQuadGeometry(order: number, ipix: number): BufferGeometry {
       const b = a + 1;
       const c = (row + 1) * stride + col;
       const d = c + 1;
-      indices.push(a, c, b, b, c, d);
+      indices.push(a, b, c, b, d, c);
     }
   }
 
@@ -250,6 +251,7 @@ export class HipsSurveyLayer {
         const material = new ShaderMaterial({
           vertexShader: HIPS_VERTEX_SHADER,
           fragmentShader: HIPS_FRAGMENT_SHADER,
+          side: DoubleSide,
           transparent: true,
           depthWrite: false,
           blending: AdditiveBlending,
