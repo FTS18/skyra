@@ -50,7 +50,7 @@ void main() {
   vAspect = clamp(aMajArcmin / max(aMinArcmin, 1.0), 1.0, 4.2);
 
   vZoomFactor = clamp((60.0 - uFovDeg) / 50.0, 0.0, 1.0);
-  float surveyHandoff = smoothstep(5.0, 18.0, uFovDeg);
+  float surveyHandoff = smoothstep(8.0, 22.0, uFovDeg);
   vAlpha = vis * clamp(0.24 + (8.0 - aMagnitude) * 0.05, 0.16, 0.76) * surveyHandoff;
   vColor = aColor;
   vMorphology = aMorphology;

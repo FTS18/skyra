@@ -26,16 +26,19 @@ void main() {
   if (horizonFade <= 0.01) discard;
 
   vec3 tex = texture2D(uMap, vUv).rgb;
-  vec3 lifted = max(tex - vec3(0.035), vec3(0.0)) * 1.18;
+  float rawLum = max(dot(tex, vec3(0.299, 0.587, 0.114)), 1e-4);
+  vec3 blackCrushed = max(tex - vec3(0.055), vec3(0.0));
+  float contrastScale = pow(clamp(rawLum * 1.15, 0.0, 1.0), 1.24) / rawLum;
+  vec3 lifted = blackCrushed * (1.28 * mix(1.0, contrastScale, 0.65));
 
   if (uNightMode > 0.5) {
     float lum = dot(lifted, vec3(0.299, 0.587, 0.114));
     lifted = vec3(lum * 1.25, lum * 0.09, lum * 0.05);
   }
 
-  float envFade = horizonFade * (1.0 - uDaylightFade * 0.96) * (1.0 - uBortleDimming * 0.45);
-  float lum = max(lifted.r, max(lifted.g, lifted.b));
-  float alpha = clamp(smoothstep(0.01, 0.16, lum) * uOpacity * envFade, 0.0, 0.92);
+  float envFade = horizonFade * (1.0 - uDaylightFade * 0.96) * (1.0 - uBortleDimming * 0.42);
+  float peakLum = max(lifted.r, max(lifted.g, lifted.b));
+  float alpha = clamp(smoothstep(0.015, 0.20, peakLum) * uOpacity * envFade, 0.0, 0.95);
   gl_FragColor = vec4(lifted * envFade * uOpacity, alpha);
 }
 `;

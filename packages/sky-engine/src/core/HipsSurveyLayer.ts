@@ -43,16 +43,16 @@ const SURVEY_SPECS: Record<HipsSurveyBand, HipsSurveySpec> = {
 };
 
 const HIPS_RADIUS = 104;
-const TILE_GRID_SEGMENTS = 4;
-const MAX_CONCURRENT_FETCHES = 4;
-const MAX_CACHED_TILES = 72;
+const TILE_GRID_SEGMENTS = 6;
+const MAX_CONCURRENT_FETCHES = 8;
+const MAX_CACHED_TILES = 96;
 
 function selectHipsOrder(fovDeg: number): number {
-  if (fovDeg > 17) return 3;
-  if (fovDeg > 8.5) return 4;
-  if (fovDeg > 4.0) return 5;
-  if (fovDeg > 1.8) return 6;
-  if (fovDeg > 0.75) return 7;
+  if (fovDeg > 22) return 3;
+  if (fovDeg > 11) return 4;
+  if (fovDeg > 5.5) return 5;
+  if (fovDeg > 2.5) return 6;
+  if (fovDeg > 1.0) return 7;
   return 8;
 }
 
@@ -243,6 +243,7 @@ export class HipsSurveyLayer {
         texture.generateMipmaps = true;
         texture.minFilter = LinearMipmapLinearFilter;
         texture.magFilter = LinearFilter;
+        texture.anisotropy = 4;
         texture.needsUpdate = true;
 
         const geometry = buildHealpixQuadGeometry(order, ipix);

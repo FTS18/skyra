@@ -729,9 +729,10 @@ export class SkyraEngine {
         ? 0
         : smoothstep(-0.18, 0.08, this.scratchSunWorld.y);
     const effectiveBortle = this.atmosphereVisible && !this.arMode ? this.bortleFactor : 0.05;
+    const milkyWayZoomFade = smoothstep(8.0, 26.0, this.skyCamera.threeCamera.fov);
     const milkyWayVisibility = this.arMode
-      ? 0.2
-      : (1 - daylightFade) * (1 - effectiveBortle * 0.85);
+      ? 0.2 * milkyWayZoomFade
+      : (1 - daylightFade) * (1 - effectiveBortle * 0.85) * milkyWayZoomFade;
     const skyHorizonClip = false;
     this.atmosphereDome.update(
       this.scratchSunWorld,

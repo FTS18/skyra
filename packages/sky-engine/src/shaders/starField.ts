@@ -18,6 +18,7 @@ varying vec3 vColor;
 varying float vSpikeStrength;
 varying float vTwinkle;
 varying float vChromaticShift;
+varying float vNarrowSharpen;
 
 vec3 bvToRgb(float bv) {
   float t = clamp(bv, -0.4, 2.0);
@@ -85,6 +86,7 @@ void main() {
 
   vec3 baseRgb = bvToRgb(aBvColor);
   vColor = mix(baseRgb, vec3(1.0, 0.72, 0.44), extinctionWarmth);
+  vNarrowSharpen = clamp((14.0 - uFovDeg) / 12.0, 0.0, 1.0);
 }
 `;
 
@@ -96,6 +98,7 @@ varying vec3 vColor;
 varying float vSpikeStrength;
 varying float vTwinkle;
 varying float vChromaticShift;
+varying float vNarrowSharpen;
 
 void main() {
   if (vBrightness <= 0.01) discard;
@@ -104,10 +107,10 @@ void main() {
   float dist = length(uv);
   if (dist > 1.0) discard;
 
-  float coreTightness = mix(15.5, 9.2, vSpikeStrength);
+  float coreTightness = mix(15.5, 9.2, vSpikeStrength) + vNarrowSharpen * 6.5;
   float core = exp(-dist * dist * coreTightness);
-  float airyInner = exp(-dist * dist * mix(4.8, 2.6, vSpikeStrength)) * 0.52;
-  float outerBloom = exp(-dist * 3.1) * 0.34 * (0.30 + 0.70 * vSpikeStrength);
+  float airyInner = exp(-dist * dist * (mix(4.8, 2.6, vSpikeStrength) + vNarrowSharpen * 2.2)) * mix(0.52, 0.36, vNarrowSharpen);
+  float outerBloom = exp(-dist * 3.1) * 0.34 * (0.30 + 0.70 * vSpikeStrength) * (1.0 - vNarrowSharpen * 0.32);
 
   float rayFade = smoothstep(1.0, 0.22, dist);
   float spikeH = exp(-abs(uv.y) * 24.0) * exp(-abs(uv.x) * 2.6);
