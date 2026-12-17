@@ -1,6 +1,6 @@
 import type { Group, Quaternion } from "three";
 import {
-  computeOrbitalTrack,
+  computeOrbitalTrackWithShadow,
   propagateSatelliteAt,
   twoline2satrec,
   type CartesianVec3,
@@ -36,6 +36,7 @@ export class SatelliteController {
   private lastPropagateWallMs = 0;
   private lastPropagateSimMs = 0;
   private lastTrackWallMs = 0;
+  private lastNightMode = false;
   private disposed = false;
 
   public constructor(private readonly labelRenderer: LabelRenderer | null) {
@@ -150,6 +151,7 @@ export class SatelliteController {
       rangeKm: state.rangeKm,
       orbitHeightKm: state.orbitHeightKm,
       speedKmS: state.speedKmS,
+      isSunlit: state.isSunlit,
       unitHorizontal: state.unitHorizontal
     };
     return buildSelectedSatellite(visibleEntry, skyQuat);
@@ -163,6 +165,8 @@ export class SatelliteController {
     daylightFade: number,
     nightMode: boolean
   ): void {
+    const nightChanged = nightMode !== this.lastNightMode;
+    this.lastNightMode = nightMode;
     this.layer.updateUniforms(this.enabled, fovDeg, daylightFade, nightMode);
     if (!this.enabled || this.tleByNorad.size === 0) return;
 
@@ -174,7 +178,7 @@ export class SatelliteController {
 
     if (
       this.selectedNoradId !== null &&
-      (force || simJumped || nowWallMs - this.lastTrackWallMs >= TRACK_ARC_INTERVAL_MS)
+      (force || nightChanged || simJumped || nowWallMs - this.lastTrackWallMs >= TRACK_ARC_INTERVAL_MS)
     ) {
       this.refreshOrbitalTrack(this.selectedNoradId, simTimeMs, observer);
     }
@@ -203,7 +207,7 @@ export class SatelliteController {
       return;
     }
     this.lastTrackWallMs = performance.now();
-    const points = computeOrbitalTrack(entry.record, new Date(simTimeMs), observer, 15, 10, -8);
-    this.layer.setOrbitalTrack(points);
+    const track = computeOrbitalTrackWithShadow(entry.record, new Date(simTimeMs), observer, 15, 10, -8);
+    this.layer.setOrbitalTrack(track.points, track.sunlitFlags, this.lastNightMode);
   }
 }

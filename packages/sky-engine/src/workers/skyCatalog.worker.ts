@@ -83,11 +83,13 @@ async function handleLoadTile(key: string, url: string): Promise<void> {
         key,
         count: decoded.count,
         positions: decoded.positions,
+        velocities: decoded.velocities,
         magnitudes: decoded.magnitudes,
         bvColors: decoded.bvColors
       },
       [
         decoded.positions.buffer,
+        decoded.velocities.buffer,
         decoded.magnitudes.buffer,
         decoded.bvColors.buffer
       ]

@@ -13,26 +13,35 @@ uniform vec3 uSunDir;
 uniform float uBortleFactor;
 uniform float uNightMode;
 uniform float uAtmosphereEnabled;
+uniform float uHorizonProfile;
 
 varying vec3 vWorldDir;
 
 void main() {
   vec3 dir = normalize(vWorldDir);
+  vec3 sunDir = normalize(uSunDir);
   float alt = dir.y;
-  float sunAlt = uSunDir.y;
+  float sunAlt = sunDir.y;
 
   float dayFactor = smoothstep(-0.08, 0.24, sunAlt) * uAtmosphereEnabled;
   float twilightFactor = smoothstep(-0.30, -0.02, sunAlt) * (1.0 - smoothstep(-0.02, 0.14, sunAlt)) * uAtmosphereEnabled;
   float horizonBand = exp(-max(alt, 0.0) * 4.4);
-  float mistBand = exp(-max(alt, 0.0) * 13.0) * uAtmosphereEnabled;
+  float mistBand = exp(-max(alt, 0.0) * 14.0) * uAtmosphereEnabled;
 
-  vec3 nightZenith = vec3(0.012, 0.022, 0.052);
-  vec3 nightHorizon = mix(vec3(0.042, 0.078, 0.148), vec3(0.14, 0.18, 0.26), uBortleFactor);
+  float sunDot = max(dot(dir, sunDir), 0.0);
+  float antiSun = max(dot(dir, -sunDir), 0.0);
 
-  vec3 twilightZenith = vec3(0.04, 0.07, 0.19);
-  vec3 twilightHorizon = vec3(0.68, 0.30, 0.16);
+  vec3 nightZenith = vec3(0.010, 0.020, 0.048);
+  vec3 darkHorizon = vec3(0.044, 0.086, 0.158);
+  vec3 urbanGlow = vec3(0.24, 0.16, 0.11);
+  vec3 nightHorizon = mix(darkHorizon, urbanGlow, smoothstep(0.18, 0.95, uBortleFactor));
 
-  vec3 dayZenith = vec3(0.08, 0.26, 0.62);
+  vec3 twilightZenith = vec3(0.036, 0.068, 0.185);
+  vec3 twilightSolar = vec3(0.76, 0.34, 0.15);
+  vec3 twilightAntiSolar = vec3(0.42, 0.24, 0.38);
+  vec3 twilightHorizon = mix(twilightAntiSolar, twilightSolar, pow(sunDot, 1.4));
+
+  vec3 dayZenith = vec3(0.075, 0.25, 0.62);
   vec3 dayHorizon = vec3(0.46, 0.68, 0.88);
 
   vec3 zenithCol = mix(nightZenith, twilightZenith, twilightFactor);
@@ -42,16 +51,21 @@ void main() {
   horizonCol = mix(horizonCol, dayHorizon, dayFactor);
 
   vec3 skyCol = mix(zenithCol, horizonCol, horizonBand);
-  skyCol += horizonCol * mistBand * 0.28;
+  skyCol += horizonCol * mistBand * 0.26;
 
-  float sunDot = max(dot(dir, normalize(uSunDir)), 0.0);
-  float mieGlow = pow(sunDot, 12.0) * (0.28 * twilightFactor + 0.35 * dayFactor);
-  float sunDisk = pow(sunDot, 420.0) * (0.65 * dayFactor + 0.35 * twilightFactor);
-  skyCol += vec3(1.0, 0.78, 0.48) * mieGlow + vec3(1.0, 0.96, 0.86) * sunDisk;
+  float airglowBand = exp(-pow((alt - 0.16) * 7.5, 2.0)) * (1.0 - dayFactor) * (1.0 - uBortleFactor * 0.85) * uAtmosphereEnabled;
+  skyCol += vec3(0.014, 0.032, 0.024) * airglowBand;
+
+  float venusBelt = exp(-pow((alt - 0.08) * 14.0, 2.0)) * pow(antiSun, 2.2) * twilightFactor;
+  skyCol += vec3(0.24, 0.12, 0.18) * venusBelt;
+
+  float mieGlow = pow(sunDot, 10.0) * (0.34 * twilightFactor + 0.38 * dayFactor);
+  float sunDisk = pow(sunDot, 440.0) * (0.72 * dayFactor + 0.42 * twilightFactor);
+  skyCol += vec3(1.0, 0.76, 0.44) * mieGlow + vec3(1.0, 0.96, 0.86) * sunDisk;
 
   if (uNightMode > 0.5) {
     float lum = dot(skyCol, vec3(0.299, 0.587, 0.114));
-    skyCol = vec3(0.026 + lum * 1.45, lum * 0.09, lum * 0.04);
+    skyCol = vec3(0.024 + lum * 1.45, lum * 0.085, lum * 0.04);
   }
 
   gl_FragColor = vec4(skyCol, 1.0);
@@ -63,6 +77,7 @@ uniform vec3 uSunDir;
 uniform float uBortleFactor;
 uniform float uNightMode;
 uniform float uAtmosphereEnabled;
+uniform float uHorizonProfile;
 
 varying vec3 vWorldDir;
 
@@ -99,6 +114,31 @@ float treeLine(float az) {
   return sideHills + groveMask * (treeClumps + foliageLeaves) + max(0.0, barn - sideHills);
 }
 
+float mountainLine(float az) {
+  float ridge =
+    0.042
+    + 0.038 * abs(sin(az * 1.5 + 0.3))
+    + 0.024 * valueNoise1(az * 5.2 + 2.1)
+    + 0.015 * abs(cos(az * 11.0 - 0.8))
+    + 0.008 * valueNoise1(az * 28.0);
+  return ridge;
+}
+
+float urbanSkyline(float az) {
+  float blockIdx = floor((az + 3.14159) * 5.5);
+  float h1 = hash1(blockIdx * 1.7 + 0.5);
+  float h2 = hash1(blockIdx * 3.1 + 9.2);
+  float tower = h1 > 0.35 ? (0.018 + h2 * 0.056) : 0.014;
+  return tower;
+}
+
+float horizonHeight(float az) {
+  if (uHorizonProfile > 2.5) return 0.0;
+  if (uHorizonProfile > 1.5) return urbanSkyline(az);
+  if (uHorizonProfile > 0.5) return mountainLine(az);
+  return treeLine(az);
+}
+
 float hillDetail(vec3 dir) {
   float a = valueNoise1(dir.x * 24.0 + dir.z * 19.0);
   float b = valueNoise1(dir.z * 58.0 - dir.y * 44.0);
@@ -115,18 +155,20 @@ void main() {
   float dayFactor = smoothstep(-0.08, 0.24, sunAlt) * uAtmosphereEnabled;
   float twilightFactor = smoothstep(-0.30, -0.02, sunAlt) * (1.0 - smoothstep(-0.02, 0.14, sunAlt)) * uAtmosphereEnabled;
 
-  float ridgeH = treeLine(az);
+  float ridgeH = horizonHeight(az);
   float horizonSilhouette = 1.0 - smoothstep(ridgeH - 0.0024, ridgeH + 0.0024, alt);
 
-  vec3 nightMist = mix(vec3(0.072, 0.118, 0.205), vec3(0.17, 0.21, 0.31), uBortleFactor);
-  vec3 horizonGlow = mix(nightMist, vec3(0.58, 0.28, 0.16), twilightFactor);
+  vec3 darkMist = vec3(0.072, 0.118, 0.205);
+  vec3 urbanMist = vec3(0.24, 0.17, 0.12);
+  vec3 nightMist = mix(darkMist, urbanMist, smoothstep(0.18, 0.95, uBortleFactor));
+  vec3 horizonGlow = mix(nightMist, vec3(0.62, 0.30, 0.16), twilightFactor);
   horizonGlow = mix(horizonGlow, vec3(0.40, 0.58, 0.78), dayFactor);
 
   float topFade = 1.0 - smoothstep(0.15, 0.215, alt);
   float skyScatter =
-    exp(-max(alt - ridgeH, 0.0) * 26.0) *
+    exp(-max(alt - ridgeH, 0.0) * 24.0) *
     (1.0 - horizonSilhouette) *
-    (0.24 + 0.20 * uAtmosphereEnabled) *
+    (0.25 + 0.22 * uAtmosphereEnabled) *
     topFade;
 
   float depth = clamp(ridgeH - alt, 0.0, 1.0);
@@ -137,11 +179,11 @@ void main() {
 
   vec3 groundCol = mix(canopyCol, meadowCol, smoothstep(0.02, 0.18, depth));
   groundCol = mix(groundCol, deepGround, smoothstep(0.18, 0.70, depth));
-  groundCol += horizonGlow * exp(-depth * 32.0) * 0.12 * canopyBand;
+  groundCol += horizonGlow * exp(-depth * 30.0) * 0.16 * canopyBand;
 
   float groundAlpha = mix(0.93, 0.89, smoothstep(0.02, 0.45, depth)) * horizonSilhouette;
   float finalAlpha = clamp(max(groundAlpha, skyScatter), 0.0, 0.94);
-  vec3 finalCol = mix(horizonGlow * 0.75, groundCol, horizonSilhouette);
+  vec3 finalCol = mix(horizonGlow * 0.76, groundCol, horizonSilhouette);
 
   if (uNightMode > 0.5) {
     float lum = dot(finalCol, vec3(0.299, 0.587, 0.114));

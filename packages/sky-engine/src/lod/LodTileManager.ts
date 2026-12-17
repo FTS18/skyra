@@ -81,6 +81,7 @@ export class LodTileManager {
 
     const geometry = new BufferGeometry();
     geometry.setAttribute("position", new BufferAttribute(scaled, 3));
+    geometry.setAttribute("aVelocity", new BufferAttribute(tile.velocities, 3));
     geometry.setAttribute("aMagnitude", new BufferAttribute(tile.magnitudes, 1));
     geometry.setAttribute("aBvColor", new BufferAttribute(tile.bvColors, 1));
 

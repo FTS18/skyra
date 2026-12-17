@@ -1,24 +1,38 @@
 import {
+  applyAtmosphericRefractionDeg,
   buildAstroSummary,
+  computeMeridianCountdown,
+  computeMoonSeparationDeg,
+  computeNightAltitudeCurve,
+  computePolarScopeAlignment,
   computeSkyQuaternion,
   computeVisibilitySchedule,
   decodeStarCatalog,
   expandConstellationCode,
+  FALLBACK_COMET_SEEDS,
   FALLBACK_TLE_RECORDS,
   findNextPass,
   formatDsoType,
+  getUpcomingAstroEvents,
   isMeteorShowerActive,
+  localSiderealTimeHours,
   METEOR_SHOWERS,
   rotateVecByQuaternion,
   spectralColorHex,
   unitCartesianToHorizontal,
   unitCartesianToRaDec,
+  type CometSeed,
   type DecodedStarCatalog,
   type FramingConfig,
+  type MeridianCountdown,
+  type NightAltitudeSample,
   type ObserverLocation,
+  type PolarScopeAlignment,
   type QuaternionTuple,
+  type SkyCultureMode,
   type StarMetadataEntry,
   type TleRecord,
+  type UpcomingAstroEvent,
   type VisibilitySchedule
 } from "@skyra/astro-core";
 import {
@@ -26,8 +40,12 @@ import {
   type ConstellationCatalogItem,
   type DsoCatalogItem,
   type EngineTelemetry,
+  type GridMode,
+  type HipsSurveyBand,
+  type HorizonProfile,
   type NamedStarEntry,
-  type SelectedSkyObject
+  type SelectedSkyObject,
+  type SkyViewMode
 } from "@skyra/sky-engine";
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { CONSTELLATION_ALIASES, findDsoAlias } from "../features/sky-hud/searchAliases.ts";
@@ -87,7 +105,11 @@ export interface EnrichedSelection {
   readonly orbitHeightKm?: number;
   readonly speedKmS?: number;
   readonly rangeKm?: number;
+  readonly isSunlit?: boolean;
   readonly satelliteCategory?: string;
+  readonly moonSeparationDeg?: number;
+  readonly meridian: MeridianCountdown;
+  readonly nightCurve: readonly NightAltitudeSample[];
   readonly schedule: VisibilitySchedule;
 }
 
@@ -97,6 +119,7 @@ const META_URL = "/data/stars_meta.json";
 const CONSTELLATIONS_URL = "/data/constellations.json";
 const DSOS_URL = "/data/dsos.json";
 const TLE_FEED_URL = apiUrl("/api/tle?group=all");
+const COMETS_FEED_URL = apiUrl("/api/comets");
 const DEFAULT_OBSERVER: ObserverLocation = { latitudeDeg: 19.076, longitudeDeg: 72.8777 };
 
 const INITIAL_TELEMETRY: EngineTelemetry = {
@@ -177,6 +200,7 @@ export function useSkyraEngine(
   const tleRecordsRef = useRef<readonly TleRecord[]>(FALLBACK_TLE_RECORDS);
   const simTimeRef = useRef<number>(initialConfig?.initialTimeMs ?? Date.now());
   const calibrateHandlerRef = useRef<((deltaAzDeg: number) => void) | null>(null);
+  const atmosphereActiveRef = useRef(true);
   const initialFovRef = useRef<number | undefined>(initialConfig?.initialFovDeg);
   const initialTimeRef = useRef<number | undefined>(initialConfig?.initialTimeMs);
   const [loadState, setLoadState] = useState<EngineLoadState>({ status: "loading" });
@@ -344,6 +368,19 @@ export function useSkyraEngine(
             }));
           setSatelliteSearchables(satTargets);
         });
+
+        void fetchJsonSafe<{ readonly seeds?: CometSeed[] }>(
+          COMETS_FEED_URL,
+          controller.signal,
+          {}
+        ).then((payload) => {
+          if (controller.signal.aborted) return;
+          const seeds =
+            Array.isArray(payload.seeds) && payload.seeds.length > 0
+              ? payload.seeds
+              : FALLBACK_COMET_SEEDS;
+          engine.setCometSeeds(seeds);
+        });
       })
       .catch((err: unknown) => {
         if (controller.signal.aborted) return;
@@ -395,17 +432,72 @@ export function useSkyraEngine(
       ...(selectedObject.speedKmS !== undefined ? { speedKmS: selectedObject.speedKmS } : {})
     });
 
+    const simDate = new Date(telemetry.simulationTimeMs);
+    const livePlanet =
+      selectedObject.kind === "planet"
+        ? engineRef.current?.getSolarSystemTargets().find((t) => t.id === selectedObject.id)
+        : undefined;
+    const liveComet =
+      selectedObject.kind === "comet"
+        ? engineRef.current?.getComets().find((c) => c.id === selectedObject.id)
+        : undefined;
+
+    const liveUnitPos = livePlanet?.unitPosition ?? liveComet?.unitPosition ?? selectedObject.unitPosition;
+    const liveRaDec = livePlanet || liveComet ? unitCartesianToRaDec(liveUnitPos) : null;
+    const liveRaHours = liveRaDec?.raHours ?? selectedObject.raHours;
+    const liveDecDeg = liveRaDec?.decDeg ?? selectedObject.decDeg;
+
+    let liveHorizontal = selectedObject.horizontal;
+    if (selectedObject.kind !== "satellite") {
+      const qSky = computeSkyQuaternion(simDate, observerRef.current);
+      const rawHor = unitCartesianToHorizontal(rotateVecByQuaternion(qSky, liveUnitPos));
+      liveHorizontal = atmosphereActiveRef.current
+        ? { ...rawHor, altitudeDeg: applyAtmosphericRefractionDeg(rawHor.altitudeDeg) }
+        : rawHor;
+    }
+
+    const updatedTarget: SelectedSkyObject = {
+      ...selectedObject,
+      raHours: liveRaHours,
+      decDeg: liveDecDeg,
+      horizontal: liveHorizontal,
+      unitPosition: liveUnitPos,
+      ...(livePlanet?.magnitude !== undefined ? { magnitude: livePlanet.magnitude } : liveComet?.magnitude !== undefined ? { magnitude: liveComet.magnitude } : {}),
+      ...(livePlanet?.phaseFraction !== undefined ? { phaseFraction: livePlanet.phaseFraction } : {})
+    };
+
+    const lst = localSiderealTimeHours(simDate, observerRef.current.longitudeDeg);
+    const meridian = computeMeridianCountdown(liveRaHours, lst);
+    const nightCurve =
+      selectedObject.kind !== "satellite"
+        ? computeNightAltitudeCurve(
+            liveRaHours,
+            liveDecDeg,
+            observerRef.current,
+            simDate,
+            20
+          )
+        : [];
+    const moonTarget = engineRef.current?.getSolarSystemTargets().find((t) => t.id === "moon");
+    const moonSeparationDeg =
+      moonTarget && selectedObject.id !== "moon" && selectedObject.kind !== "satellite"
+        ? computeMoonSeparationDeg(liveUnitPos, moonTarget.unitPosition)
+        : undefined;
+
     const schedule = computeVisibilitySchedule(
-      selectedObject.raHours,
-      selectedObject.decDeg,
+      liveRaHours,
+      liveDecDeg,
       observerRef.current,
-      new Date(telemetry.simulationTimeMs)
+      simDate
     );
 
     return {
-      target: selectedObject,
+      target: updatedTarget,
       summary,
       colorHex,
+      meridian,
+      nightCurve,
+      ...(moonSeparationDeg !== undefined ? { moonSeparationDeg } : {}),
       ...(constellationName ? { constellationName } : {}),
       ...(meta?.s ? { spectralType: meta.s } : {}),
       ...(meta?.d !== undefined ? { distanceLy: meta.d } : {}),
@@ -432,6 +524,7 @@ export function useSkyraEngine(
         : {}),
       ...(selectedObject.speedKmS !== undefined ? { speedKmS: selectedObject.speedKmS } : {}),
       ...(selectedObject.rangeKm !== undefined ? { rangeKm: selectedObject.rangeKm } : {}),
+      ...(selectedObject.isSunlit !== undefined ? { isSunlit: selectedObject.isSunlit } : {}),
       ...(selectedObject.satelliteCategory
         ? { satelliteCategory: selectedObject.satelliteCategory }
         : {}),
@@ -455,6 +548,38 @@ export function useSkyraEngine(
     engineRef.current?.setGridVisible(visible);
   }, []);
 
+  const setGridMode = useCallback((mode: GridMode) => {
+    engineRef.current?.setGridMode(mode);
+  }, []);
+
+  const setViewMode = useCallback((mode: SkyViewMode) => {
+    engineRef.current?.setViewMode(mode);
+  }, []);
+
+  const setHipsSurveyBand = useCallback((band: HipsSurveyBand) => {
+    engineRef.current?.setHipsSurveyBand(band);
+  }, []);
+
+  const setMountCoordinates = useCallback((raHours: number | null, decDeg: number | null) => {
+    engineRef.current?.setMountCoordinates(raHours, decDeg);
+  }, []);
+
+  const aimAtCelestialPole = useCallback(() => {
+    engineRef.current?.aimAtCelestialPole();
+  }, []);
+
+  const flyToUnitEquatorial = useCallback(
+    (unitPosition: { readonly x: number; readonly y: number; readonly z: number }, fovDeg = 12) => {
+      engineRef.current?.flyToUnitEquatorial(unitPosition, fovDeg);
+    },
+    []
+  );
+
+  const getPolarAlignment = useCallback((): PolarScopeAlignment => {
+    const simDate = new Date(telemetry.simulationTimeMs);
+    return computePolarScopeAlignment(telemetry.lstHours, simDate, observerRef.current.latitudeDeg);
+  }, [telemetry.lstHours, telemetry.simulationTimeMs]);
+
   const setLabelsVisible = useCallback((visible: boolean) => {
     engineRef.current?.setLabelsVisible(visible);
   }, []);
@@ -464,6 +589,7 @@ export function useSkyraEngine(
   }, []);
 
   const setAtmosphereVisible = useCallback((visible: boolean) => {
+    atmosphereActiveRef.current = visible;
     engineRef.current?.setAtmosphereVisible(visible);
   }, []);
 
@@ -493,6 +619,63 @@ export function useSkyraEngine(
 
   const setFramingConfig = useCallback((config: FramingConfig | null) => {
     engineRef.current?.setFramingConfig(config);
+  }, []);
+
+  const setSkyCulture = useCallback((culture: SkyCultureMode) => {
+    engineRef.current?.setSkyCulture(culture);
+  }, []);
+
+  const setHorizonProfile = useCallback((profile: HorizonProfile) => {
+    engineRef.current?.setHorizonProfile(profile);
+  }, []);
+
+  const getUpcomingEvents = useCallback((): readonly UpcomingAstroEvent[] => {
+    return getUpcomingAstroEvents(
+      new Date(simTimeRef.current),
+      observerRef.current,
+      tleRecordsRef.current
+    );
+  }, []);
+
+  const jumpToAstroEvent = useCallback((event: UpcomingAstroEvent) => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    if (event.focusTargetId.startsWith("sat-")) {
+      const norad = Number(event.focusTargetId.slice(4));
+      if (Number.isInteger(norad) && norad > 0) {
+        engine.setSatellitesVisible(true);
+        engine.setTimeConfig({ simulationTimeMs: event.peakTimeMs, paused: false });
+        engine.selectSatelliteByNoradId(norad, 42);
+        engine.setTrackedSatellite(norad);
+      }
+      return;
+    }
+    engine.setTimeConfig({ simulationTimeMs: event.peakTimeMs, paused: false });
+    const target = engine.getSolarSystemTargets().find((t) => t.id === event.focusTargetId);
+    if (!target) return;
+    engine.setTrackedTarget(null);
+    engine.setTrackedSatellite(null);
+    engine.selectTarget(target.unitPosition, target.name);
+    const fov = event.focusTargetId === "moon" || event.focusTargetId === "sun" ? 2.8 : 10;
+    engine.flyToUnitEquatorial(target.unitPosition, fov);
+    const { raHours, decDeg } = unitCartesianToRaDec(target.unitPosition);
+    const horizontal =
+      atmosphereActiveRef.current
+        ? {
+            ...target.horizontal,
+            altitudeDeg: applyAtmosphericRefractionDeg(target.horizontal.altitudeDeg)
+          }
+        : target.horizontal;
+    setSelectedObject({
+      id: target.id,
+      name: target.name,
+      kind: "planet",
+      magnitude: target.magnitude,
+      raHours,
+      decDeg,
+      horizontal,
+      unitPosition: target.unitPosition
+    });
   }, []);
 
   const getMoonConditions = useCallback((): {
@@ -576,6 +759,11 @@ export function useSkyraEngine(
     const { raHours, decDeg } = unitCartesianToRaDec(target.unitPosition);
     const qSky = computeSkyQuaternion(new Date(simTimeRef.current), observerRef.current);
     const horVec = rotateVecByQuaternion(qSky, target.unitPosition);
+    const rawHorizontal = unitCartesianToHorizontal(horVec);
+    const horizontal =
+      atmosphereActiveRef.current && target.kind !== "satellite"
+        ? { ...rawHorizontal, altitudeDeg: applyAtmosphericRefractionDeg(rawHorizontal.altitudeDeg) }
+        : rawHorizontal;
     setSelectedObject({
       id: target.id,
       ...(target.rawNumericId !== undefined ? { rawNumericId: target.rawNumericId } : {}),
@@ -584,7 +772,7 @@ export function useSkyraEngine(
       magnitude: target.magnitude,
       raHours,
       decDeg,
-      horizontal: unitCartesianToHorizontal(horVec),
+      horizontal,
       unitPosition: target.unitPosition,
       ...(target.dsoType ? { dsoType: target.dsoType } : {}),
       ...(target.dim ? { dim: target.dim } : {}),
@@ -606,6 +794,12 @@ export function useSkyraEngine(
       engineRef.current?.selectSatelliteByNoradId(selectedObject.noradId, 18);
       return;
     }
+    const liveUnitPos =
+      selectedObject.kind === "planet"
+        ? engineRef.current?.getSolarSystemTargets().find((t) => t.id === selectedObject.id)?.unitPosition ?? selectedObject.unitPosition
+        : selectedObject.kind === "comet"
+          ? engineRef.current?.getComets().find((c) => c.id === selectedObject.id)?.unitPosition ?? selectedObject.unitPosition
+          : selectedObject.unitPosition;
     const fov =
       selectedObject.kind === "planet"
         ? 4
@@ -614,7 +808,8 @@ export function useSkyraEngine(
           : selectedObject.kind === "comet" || selectedObject.kind === "meteor"
             ? 16
             : 10;
-    engineRef.current?.flyToUnitEquatorial(selectedObject.unitPosition, fov);
+    engineRef.current?.selectTarget(liveUnitPos, selectedObject.name);
+    engineRef.current?.flyToUnitEquatorial(liveUnitPos, fov);
   }, [selectedObject]);
 
   const toggleTrackSelected = useCallback(() => {
@@ -623,7 +818,11 @@ export function useSkyraEngine(
       engineRef.current?.setTrackedSatellite(isTracking ? null : selectedObject.noradId);
       return;
     }
-    engineRef.current?.setTrackedTarget(isTracking ? null : selectedObject.unitPosition);
+    const liveUnitPos =
+      selectedObject.kind === "planet"
+        ? engineRef.current?.getSolarSystemTargets().find((t) => t.id === selectedObject.id)?.unitPosition ?? selectedObject.unitPosition
+        : selectedObject.unitPosition;
+    engineRef.current?.setTrackedTarget(isTracking ? null : liveUnitPos);
   }, [isTracking, selectedObject]);
 
   const jumpToNextPass = useCallback((noradId: number): boolean => {
@@ -648,6 +847,7 @@ export function useSkyraEngine(
 
   const getAllTargets = useCallback((): readonly SearchableTarget[] => {
     const simDate = new Date(simTimeRef.current);
+    const qSky = computeSkyQuaternion(simDate, observerRef.current);
     const planets = (engineRef.current?.getSolarSystemTargets() ?? []).map((body) => ({
       id: body.id,
       name: body.name,
@@ -671,6 +871,8 @@ export function useSkyraEngine(
       kind: "comet" as const,
       magnitude: comet.magnitude,
       unitPosition: comet.unitPosition,
+      altitudeDeg: unitCartesianToHorizontal(rotateVecByQuaternion(qSky, comet.unitPosition))
+        .altitudeDeg,
       cometDistanceAu: comet.distanceAu,
       cometPeriodYears: comet.orbitPeriodYears
     }));
@@ -684,6 +886,8 @@ export function useSkyraEngine(
         kind: "meteor" as const,
         magnitude: active ? 0.5 : 3.0,
         unitPosition: shower.unitPosition,
+        altitudeDeg: unitCartesianToHorizontal(rotateVecByQuaternion(qSky, shower.unitPosition))
+          .altitudeDeg,
         meteorZhr: shower.zhr,
         meteorPeak: shower.peakLabel,
         meteorVelocityKmS: shower.velocityKmS
@@ -701,6 +905,13 @@ export function useSkyraEngine(
     setObserver,
     setTimeConfig,
     setGridVisible,
+    setGridMode,
+    setViewMode,
+    setHipsSurveyBand,
+    setMountCoordinates,
+    aimAtCelestialPole,
+    flyToUnitEquatorial,
+    getPolarAlignment,
     setLabelsVisible,
     setConstellationsVisible,
     setAtmosphereVisible,
@@ -711,15 +922,19 @@ export function useSkyraEngine(
     setSensorQuaternion,
     setArMode,
     setFramingConfig,
+    setSkyCulture,
+    setHorizonProfile,
     registerCompassCalibrator,
     flyToTarget,
     zoomToSelected,
     toggleTrackSelected,
     jumpToNextPass,
+    jumpToAstroEvent,
     clearSelection,
     getAllTargets,
     getMoonConditions,
     getUpcomingStationPasses,
+    getUpcomingEvents,
     hasSatellitesLoaded: satelliteSearchables.length > 0
   };
 }

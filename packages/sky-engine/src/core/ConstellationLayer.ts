@@ -7,7 +7,14 @@ import {
   LineSegments,
   ShaderMaterial
 } from "three";
-import type { CartesianVec3 } from "@skyra/astro-core";
+import {
+  CHINESE_MANSIONS,
+  CLASSICAL_GREEK_ASTERISMS,
+  INDIAN_NAKSHATRAS,
+  type CartesianVec3,
+  type CultureAsterism,
+  type SkyCultureMode
+} from "@skyra/astro-core";
 
 export interface ConstellationCatalogItem {
   readonly id: string;
@@ -21,11 +28,15 @@ const CONSTELLATION_RADIUS = 99.5;
 const BOUNDARY_RADIUS = 99.3;
 
 const LINE_VERTEX_SHADER = `
+attribute float aSegT;
+
 varying float vWorldAltitude;
+varying float vSegT;
 
 void main() {
   vec4 worldPos = modelMatrix * vec4(position, 1.0);
   vWorldAltitude = normalize(worldPos.xyz).y;
+  vSegT = aSegT;
   gl_Position = projectionMatrix * viewMatrix * worldPos;
 }
 `;
@@ -34,13 +45,17 @@ const LINE_FRAGMENT_SHADER = `
 uniform vec3 uColor;
 uniform float uOpacity;
 uniform float uHorizonClip;
+uniform float uGapStrength;
 
 varying float vWorldAltitude;
+varying float vSegT;
 
 void main() {
   float horizonMask = uHorizonClip > 0.5 ? smoothstep(0.014, 0.055, vWorldAltitude) : 1.0;
-  if (horizonMask <= 0.01) discard;
-  gl_FragColor = vec4(uColor, uOpacity * horizonMask);
+  float endGap = mix(1.0, smoothstep(0.0, 0.05, vSegT) * smoothstep(1.0, 0.95, vSegT), uGapStrength);
+  float alpha = uOpacity * horizonMask * endGap;
+  if (alpha <= 0.01) discard;
+  gl_FragColor = vec4(uColor, alpha);
 }
 `;
 
@@ -49,7 +64,9 @@ function buildSegmentGeometry(
   radius: number
 ): BufferGeometry {
   const positions = new Float32Array(segments.length * 6);
+  const segTs = new Float32Array(segments.length * 2);
   let offset = 0;
+  let tOffset = 0;
   for (const [a, b] of segments) {
     positions[offset] = a.x * radius;
     positions[offset + 1] = a.y * radius;
@@ -57,10 +74,14 @@ function buildSegmentGeometry(
     positions[offset + 3] = b.x * radius;
     positions[offset + 4] = b.y * radius;
     positions[offset + 5] = b.z * radius;
+    segTs[tOffset] = 0;
+    segTs[tOffset + 1] = 1;
     offset += 6;
+    tOffset += 2;
   }
   const geometry = new BufferGeometry();
   geometry.setAttribute("position", new BufferAttribute(positions, 3));
+  geometry.setAttribute("aSegT", new BufferAttribute(segTs, 1));
   return geometry;
 }
 
@@ -68,12 +89,19 @@ export class ConstellationLayer {
   public readonly group = new Group();
   public lines: LineSegments | null = null;
   private geometry: BufferGeometry | null = null;
+  private nakshatraLines: LineSegments | null = null;
+  private chineseLines: LineSegments | null = null;
+  private classicalLines: LineSegments | null = null;
   private selectedLines: LineSegments | null = null;
   private selectedBoundary: LineSegments | null = null;
   private catalog: readonly ConstellationCatalogItem[] = [];
   private selectedName: string | null = null;
+  private skyCulture: SkyCultureMode = "western";
 
   private readonly material: ShaderMaterial;
+  private readonly nakshatraMaterial: ShaderMaterial;
+  private readonly chineseMaterial: ShaderMaterial;
+  private readonly classicalMaterial: ShaderMaterial;
   private readonly selectedLineMaterial: ShaderMaterial;
   private readonly boundaryMaterial: LineDashedMaterial;
 
@@ -86,7 +114,8 @@ export class ConstellationLayer {
       uniforms: {
         uColor: { value: new Color(0x38bdf8) },
         uOpacity: { value: 0.24 },
-        uHorizonClip: { value: 0 }
+        uHorizonClip: { value: 0 },
+        uGapStrength: { value: 1 }
       }
     });
 
@@ -98,9 +127,64 @@ export class ConstellationLayer {
       uniforms: {
         uColor: { value: new Color(0xe0f2fe) },
         uOpacity: { value: 0.92 },
-        uHorizonClip: { value: 0 }
+        uHorizonClip: { value: 0 },
+        uGapStrength: { value: 1 }
       }
     });
+
+    this.nakshatraMaterial = new ShaderMaterial({
+      vertexShader: LINE_VERTEX_SHADER,
+      fragmentShader: LINE_FRAGMENT_SHADER,
+      transparent: true,
+      depthWrite: false,
+      uniforms: {
+        uColor: { value: new Color(0xfbbf24) },
+        uOpacity: { value: 0.56 },
+        uHorizonClip: { value: 0 },
+        uGapStrength: { value: 1 }
+      }
+    });
+
+    this.chineseMaterial = new ShaderMaterial({
+      vertexShader: LINE_VERTEX_SHADER,
+      fragmentShader: LINE_FRAGMENT_SHADER,
+      transparent: true,
+      depthWrite: false,
+      uniforms: {
+        uColor: { value: new Color(0x2dd4bf) },
+        uOpacity: { value: 0.54 },
+        uHorizonClip: { value: 0 },
+        uGapStrength: { value: 1 }
+      }
+    });
+
+    this.classicalMaterial = new ShaderMaterial({
+      vertexShader: LINE_VERTEX_SHADER,
+      fragmentShader: LINE_FRAGMENT_SHADER,
+      transparent: true,
+      depthWrite: false,
+      uniforms: {
+        uColor: { value: new Color(0xc4b5fd) },
+        uOpacity: { value: 0.52 },
+        uHorizonClip: { value: 0 },
+        uGapStrength: { value: 1 }
+      }
+    });
+
+    const buildCultureMesh = (items: readonly CultureAsterism[], mat: ShaderMaterial): LineSegments => {
+      const segs: [CartesianVec3, CartesianVec3][] = [];
+      for (const item of items) {
+        for (const seg of item.segments) segs.push(seg);
+      }
+      const mesh = new LineSegments(buildSegmentGeometry(segs, CONSTELLATION_RADIUS), mat);
+      mesh.visible = false;
+      this.group.add(mesh);
+      return mesh;
+    };
+
+    this.nakshatraLines = buildCultureMesh(INDIAN_NAKSHATRAS, this.nakshatraMaterial);
+    this.chineseLines = buildCultureMesh(CHINESE_MANSIONS, this.chineseMaterial);
+    this.classicalLines = buildCultureMesh(CLASSICAL_GREEK_ASTERISMS, this.classicalMaterial);
 
     this.boundaryMaterial = new LineDashedMaterial({
       color: 0x94a3b8,
@@ -135,6 +219,10 @@ export class ConstellationLayer {
     this.rebuildSelectionHighlight();
   }
 
+  public setSkyCulture(culture: SkyCultureMode): void {
+    this.skyCulture = culture;
+  }
+
   public update(
     visible: boolean,
     daylightFade: number,
@@ -142,15 +230,17 @@ export class ConstellationLayer {
     horizonClip = false
   ): void {
     const hasSelection = this.selectedName !== null;
-    if (this.lines) {
-      this.lines.visible = visible;
-    }
-    if (this.selectedLines) {
-      this.selectedLines.visible = hasSelection;
-    }
-    if (this.selectedBoundary) {
-      this.selectedBoundary.visible = hasSelection;
-    }
+    const showWestern = visible && (this.skyCulture === "western" || this.skyCulture === "both");
+    const showNakshatras = visible && (this.skyCulture === "nakshatras" || this.skyCulture === "both");
+    const showChinese = visible && this.skyCulture === "chinese";
+    const showClassical = visible && this.skyCulture === "classical";
+
+    if (this.lines) this.lines.visible = showWestern;
+    if (this.nakshatraLines) this.nakshatraLines.visible = showNakshatras;
+    if (this.chineseLines) this.chineseLines.visible = showChinese;
+    if (this.classicalLines) this.classicalLines.visible = showClassical;
+    if (this.selectedLines) this.selectedLines.visible = hasSelection && showWestern;
+    if (this.selectedBoundary) this.selectedBoundary.visible = hasSelection && showWestern;
 
     const baseOpacity = hasSelection ? 0.24 : 0.42;
     const colorUniform = this.material.uniforms["uColor"];
@@ -166,6 +256,29 @@ export class ConstellationLayer {
     if (this.material.uniforms["uHorizonClip"]) {
       this.material.uniforms["uHorizonClip"].value = horizonClip ? 1 : 0;
     }
+
+    const nakColor = this.nakshatraMaterial.uniforms["uColor"];
+    if (nakColor?.value instanceof Color) {
+      nakColor.value.setHex(nightMode ? 0xf87171 : 0xfbbf24);
+    }
+    if (this.nakshatraMaterial.uniforms["uOpacity"]) {
+      this.nakshatraMaterial.uniforms["uOpacity"].value = Math.max(
+        0.08,
+        0.54 * (1 - daylightFade * 0.82)
+      );
+    }
+    if (this.nakshatraMaterial.uniforms["uHorizonClip"]) {
+      this.nakshatraMaterial.uniforms["uHorizonClip"].value = horizonClip ? 1 : 0;
+    }
+
+    const syncAltCulture = (mat: ShaderMaterial, dayHex: number): void => {
+      const col = mat.uniforms["uColor"];
+      if (col?.value instanceof Color) col.value.setHex(nightMode ? 0xf87171 : dayHex);
+      if (mat.uniforms["uOpacity"]) mat.uniforms["uOpacity"].value = Math.max(0.08, 0.54 * (1 - daylightFade * 0.82));
+      if (mat.uniforms["uHorizonClip"]) mat.uniforms["uHorizonClip"].value = horizonClip ? 1 : 0;
+    };
+    syncAltCulture(this.chineseMaterial, 0x2dd4bf);
+    syncAltCulture(this.classicalMaterial, 0xc4b5fd);
 
     const selColor = this.selectedLineMaterial.uniforms["uColor"];
     if (selColor?.value instanceof Color) {
@@ -184,7 +297,19 @@ export class ConstellationLayer {
   public dispose(): void {
     this.clearBaseGeometry();
     this.clearSelectionHighlight();
+    for (const altMesh of [this.nakshatraLines, this.chineseLines, this.classicalLines]) {
+      if (altMesh) {
+        this.group.remove(altMesh);
+        altMesh.geometry.dispose();
+      }
+    }
+    this.nakshatraLines = null;
+    this.chineseLines = null;
+    this.classicalLines = null;
     this.material.dispose();
+    this.nakshatraMaterial.dispose();
+    this.chineseMaterial.dispose();
+    this.classicalMaterial.dispose();
     this.selectedLineMaterial.dispose();
     this.boundaryMaterial.dispose();
   }

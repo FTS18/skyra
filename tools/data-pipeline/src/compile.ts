@@ -112,9 +112,11 @@ function main(): void {
     "utf8"
   );
 
+  const openNgcPath = path.join(RAW_DIR, "openngc.csv");
   const dsos = compileDsos(
     readRequiredRaw("dsos.bright.json"),
-    readRequiredRaw("dsos.6.json")
+    readRequiredRaw("dsos.6.json"),
+    existsSync(openNgcPath) ? readFileSync(openNgcPath, "utf8") : undefined
   );
   writeFileSync(path.join(OUTPUT_DATA_DIR, "dsos.json"), JSON.stringify(dsos), "utf8");
 

@@ -1,5 +1,5 @@
 import { HudButton, HudPanel } from "@skyra/ui";
-import { Clock, Crosshair, ExternalLink, Lock, Unlock, X } from "lucide-react";
+import { Bookmark, Clock, Crosshair, ExternalLink, Lock, Unlock, X } from "lucide-react";
 import { useState } from "react";
 import type { EnrichedSelection } from "../../hooks/useSkyraEngine.ts";
 import { useWikiSummary } from "../../hooks/useWikiSummary.ts";
@@ -7,9 +7,11 @@ import { useWikiSummary } from "../../hooks/useWikiSummary.ts";
 export interface ObjectInfoCardProps {
   readonly selection: EnrichedSelection;
   readonly isTracking: boolean;
+  readonly isSavedInLog: boolean;
   readonly currentFovDeg: number;
   readonly onZoomIn: () => void;
   readonly onToggleTrack: () => void;
+  readonly onSaveToLog: () => void;
   readonly onJumpToNextPass?: (noradId: number) => void;
   readonly onSelectFov: (fovDeg: number) => void;
   readonly onClose: () => void;
@@ -41,9 +43,11 @@ function formatTimeShort(ms: number): string {
 export function ObjectInfoCard({
   selection,
   isTracking,
+  isSavedInLog,
   currentFovDeg,
   onZoomIn,
   onToggleTrack,
+  onSaveToLog,
   onJumpToNextPass,
   onSelectFov,
   onClose
@@ -85,7 +89,11 @@ export function ObjectInfoCard({
               {target.name}
             </h2>
             <p className="mt-0.5 text-[10px] uppercase tracking-wider text-(--skyra-text-muted)">
-              {selection.dsoTypeLabel ?? target.kind}
+              {target.id === "moon"
+                ? "Natural Satellite"
+                : target.id === "sun"
+                  ? "Star"
+                  : (selection.dsoTypeLabel ?? target.kind)}
               {selection.constellationName ? ` · ${selection.constellationName}` : ""} ·{" "}
               {aboveHorizon ? "Above horizon" : "Below horizon"}
             </p>
@@ -236,6 +244,35 @@ export function ObjectInfoCard({
             </>
           )}
 
+          {selection.isSunlit !== undefined && (
+            <>
+              <dt className="text-(--skyra-text-muted)">ILLUMINATION</dt>
+              <dd className="text-right text-(--skyra-text-primary)">
+                {selection.isSunlit ? "Sunlit (visible pass)" : "In Earth Shadow"}
+              </dd>
+            </>
+          )}
+
+          {selection.moonSeparationDeg !== undefined && (
+            <>
+              <dt className="text-(--skyra-text-muted)">MOON SEP</dt>
+              <dd className="text-right text-(--skyra-text-primary)">
+                {selection.moonSeparationDeg.toFixed(1)}°
+              </dd>
+            </>
+          )}
+
+          {target.kind !== "satellite" && (
+            <>
+              <dt className="text-(--skyra-text-muted)">MERIDIAN</dt>
+              <dd className="text-right text-(--skyra-text-primary)">
+                {selection.meridian.side === "east"
+                  ? `East · ${String(Math.abs(selection.meridian.minutesToTransit))}m to flip`
+                  : `West · ${String(Math.abs(selection.meridian.minutesToTransit))}m past`}
+              </dd>
+            </>
+          )}
+
           {target.kind !== "satellite" && (
             <>
               <dt className="text-(--skyra-text-muted)">RISE / SET</dt>
@@ -249,6 +286,36 @@ export function ObjectInfoCard({
             </>
           )}
         </dl>
+
+        {target.kind !== "satellite" && selection.nightCurve.length >= 2 && (
+          <div className="mt-3 border-t border-(--skyra-border) pt-2.5">
+            <div className="flex items-center justify-between text-[10px] uppercase tracking-wider text-(--skyra-text-muted)">
+              <span>Altitude &amp; Airmass (+10h)</span>
+              <span className="tabular-nums text-(--skyra-text-secondary)">
+                Peak {Math.max(...selection.nightCurve.map((p) => p.altitudeDeg)).toFixed(0)}°
+              </span>
+            </div>
+            <svg
+              viewBox="0 0 220 44"
+              className="mt-1.5 h-11 w-full overflow-visible rounded-(--skyra-radius-item) border border-(--skyra-border) bg-(--skyra-surface-solid)/70 px-1 py-1"
+              aria-hidden="true"
+            >
+              <line x1="0" y1="36" x2="220" y2="36" stroke="rgba(148,163,184,0.28)" strokeDasharray="3 3" />
+              <polyline
+                fill="none"
+                stroke="#38bdf8"
+                strokeWidth="1.6"
+                points={selection.nightCurve
+                  .map((pt, idx) => {
+                    const x = (idx / Math.max(1, selection.nightCurve.length - 1)) * 220;
+                    const y = 36 - (Math.max(-15, Math.min(90, pt.altitudeDeg)) / 90) * 32;
+                    return `${x.toFixed(1)},${y.toFixed(1)}`;
+                  })
+                  .join(" ")}
+              />
+            </svg>
+          </div>
+        )}
 
         <div className="mt-3 border-t border-(--skyra-border) pt-2.5">
           {wiki.loading ? (
@@ -310,7 +377,7 @@ export function ObjectInfoCard({
 
       <div
         className={`grid ${
-          hasSatellitePassAction ? "grid-cols-3" : "grid-cols-2"
+          hasSatellitePassAction ? "grid-cols-4" : "grid-cols-3"
         } border-t border-(--skyra-border) bg-(--skyra-surface-hover)`}
       >
         <HudButton
@@ -327,9 +394,9 @@ export function ObjectInfoCard({
           active={isTracking}
           onClick={onToggleTrack}
           aria-pressed={isTracking}
-          className={`rounded-none py-2 ${
+          className={`rounded-none border-r border-(--skyra-border) py-2 ${
             isTracking ? "text-(--skyra-text-primary)" : "text-(--skyra-text-secondary)"
-          } ${hasSatellitePassAction ? "border-r border-(--skyra-border)" : ""}`}
+          }`}
         >
           {isTracking ? (
             <Lock size={13} strokeWidth={1.5} aria-hidden="true" />
@@ -337,6 +404,18 @@ export function ObjectInfoCard({
             <Unlock size={13} strokeWidth={1.5} aria-hidden="true" />
           )}
           <span>{isTracking ? "Tracking" : "Track"}</span>
+        </HudButton>
+
+        <HudButton
+          variant="ghost"
+          active={isSavedInLog}
+          onClick={onSaveToLog}
+          className={`rounded-none py-2 ${
+            isSavedInLog ? "text-sky-300" : "text-(--skyra-text-secondary)"
+          } ${hasSatellitePassAction ? "border-r border-(--skyra-border)" : ""}`}
+        >
+          <Bookmark size={13} strokeWidth={1.5} aria-hidden="true" />
+          <span>{isSavedInLog ? "Logged" : "Log"}</span>
         </HudButton>
 
         {hasSatellitePassAction && (

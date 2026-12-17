@@ -1,18 +1,36 @@
-import type { FramingConfig } from "@skyra/astro-core";
+import type {
+  FramingConfig,
+  PolarScopeAlignment,
+  SkyCultureMode,
+  UpcomingAstroEvent
+} from "@skyra/astro-core";
+import type { GridMode, HipsSurveyBand, HorizonProfile, SkyViewMode } from "@skyra/sky-engine";
 import { HudButton, HudPanel } from "@skyra/ui";
 import { Aperture, Bell, BellRing, Satellite, X } from "lucide-react";
 import { useState } from "react";
 import type { SeeingHour } from "../../hooks/useAstroWeather.ts";
-import type { SearchableTarget, UpcomingStationPass } from "../../hooks/useSkyraEngine.ts";
+import type {
+  EnrichedSelection,
+  SearchableTarget,
+  UpcomingStationPass
+} from "../../hooks/useSkyraEngine.ts";
+import type { ObservationEntry } from "../../lib/observationLog.ts";
 import { FramingReticleSection } from "./FramingReticleSection.tsx";
+import { MountControlSection } from "./MountControlSection.tsx";
+import { ObservationLogSection } from "./ObservationLogSection.tsx";
 import { SeeingConditionsSection } from "./SeeingConditionsSection.tsx";
+import { SkyOptionsSection } from "./SkyOptionsSection.tsx";
 import {
   TonightHighlightsSection,
   type TonightHighlightItem
 } from "./TonightHighlightsSection.tsx";
+import { UpcomingEventsSection } from "./UpcomingEventsSection.tsx";
 
 export interface AstroPlannerPanelProps {
   readonly framing: FramingConfig;
+  readonly polarAlignment: PolarScopeAlignment;
+  readonly selection: EnrichedSelection | null;
+  readonly observationEntries: readonly ObservationEntry[];
   readonly weatherLoading: boolean;
   readonly weatherHours: readonly SeeingHour[];
   readonly weatherUnavailable: boolean;
@@ -20,11 +38,28 @@ export interface AstroPlannerPanelProps {
   readonly moonAltitudeDeg: number | null;
   readonly stationPasses: readonly UpcomingStationPass[];
   readonly highlights: readonly TonightHighlightItem[];
+  readonly upcomingEvents: readonly UpcomingAstroEvent[];
+  readonly skyCulture: SkyCultureMode;
+  readonly horizonProfile: HorizonProfile;
+  readonly gridMode: GridMode;
+  readonly viewMode: SkyViewMode;
+  readonly hipsBand: HipsSurveyBand;
   readonly alertsActive: boolean;
   readonly onEnablePassAlerts: () => Promise<boolean>;
   readonly onChangeFraming: (next: FramingConfig) => void;
   readonly onFitFramingFov: (fovDeg: number) => void;
+  readonly onAimAtPole: () => void;
+  readonly onChangeSkyCulture: (culture: SkyCultureMode) => void;
+  readonly onChangeHorizonProfile: (profile: HorizonProfile) => void;
+  readonly onChangeGridMode: (mode: GridMode) => void;
+  readonly onChangeViewMode: (mode: SkyViewMode) => void;
+  readonly onChangeHipsBand: (band: HipsSurveyBand) => void;
+  readonly onMountPointerChange: (raHours: number | null, decDeg: number | null) => void;
+  readonly onUpdateObservationNote: (id: string, note: string) => void;
+  readonly onDeleteObservation: (id: string) => void;
+  readonly onCenterObservation: (entry: ObservationEntry) => void;
   readonly onJumpToPass: (noradId: number) => void;
+  readonly onJumpToEvent: (event: UpcomingAstroEvent) => void;
   readonly onSelectHighlight: (target: SearchableTarget) => void;
   readonly onClose: () => void;
 }
@@ -35,6 +70,9 @@ function formatTimeHm(ms: number): string {
 
 export function AstroPlannerPanel({
   framing,
+  polarAlignment,
+  selection,
+  observationEntries,
   weatherLoading,
   weatherHours,
   weatherUnavailable,
@@ -42,11 +80,28 @@ export function AstroPlannerPanel({
   moonAltitudeDeg,
   stationPasses,
   highlights,
+  upcomingEvents,
+  skyCulture,
+  horizonProfile,
+  gridMode,
+  viewMode,
+  hipsBand,
   alertsActive,
   onEnablePassAlerts,
   onChangeFraming,
   onFitFramingFov,
+  onAimAtPole,
+  onChangeSkyCulture,
+  onChangeHorizonProfile,
+  onChangeGridMode,
+  onChangeViewMode,
+  onChangeHipsBand,
+  onMountPointerChange,
+  onUpdateObservationNote,
+  onDeleteObservation,
+  onCenterObservation,
   onJumpToPass,
+  onJumpToEvent,
   onSelectHighlight,
   onClose
 }: AstroPlannerPanelProps) {
@@ -85,14 +140,53 @@ export function AstroPlannerPanel({
 
         <FramingReticleSection
           framing={framing}
+          polarAlignment={polarAlignment}
           onChangeFraming={onChangeFraming}
           onFitFramingFov={onFitFramingFov}
+          onAimAtPole={onAimAtPole}
+        />
+
+        <SkyOptionsSection
+          skyCulture={skyCulture}
+          horizonProfile={horizonProfile}
+          gridMode={gridMode}
+          viewMode={viewMode}
+          hipsBand={hipsBand}
+          onChangeSkyCulture={onChangeSkyCulture}
+          onChangeHorizonProfile={onChangeHorizonProfile}
+          onChangeGridMode={onChangeGridMode}
+          onChangeViewMode={onChangeViewMode}
+          onChangeHipsBand={onChangeHipsBand}
+        />
+
+        <ObservationLogSection
+          entries={observationEntries}
+          framing={framing}
+          onUpdateNote={onUpdateObservationNote}
+          onDeleteEntry={onDeleteObservation}
+          onCenterEntry={(entry) => {
+            onCenterObservation(entry);
+            onClose();
+          }}
+        />
+
+        <MountControlSection
+          selection={selection}
+          onMountPointerChange={onMountPointerChange}
         />
 
         <TonightHighlightsSection
           highlights={highlights}
           onSelectTarget={(target) => {
             onSelectHighlight(target);
+            onClose();
+          }}
+        />
+
+        <UpcomingEventsSection
+          events={upcomingEvents}
+          onJumpToEvent={(event) => {
+            onJumpToEvent(event);
             onClose();
           }}
         />

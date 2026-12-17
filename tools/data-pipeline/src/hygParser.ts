@@ -67,6 +67,10 @@ export function parseHygCsv(
     absmag: headers.indexOf("absmag"),
     spect: headers.indexOf("spect"),
     ci: headers.indexOf("ci"),
+    pmra: headers.indexOf("pmra"),
+    pmdec: headers.indexOf("pmdec"),
+    pmrarad: headers.indexOf("pmrarad"),
+    pmdecrad: headers.indexOf("pmdecrad"),
     con: headers.indexOf("con"),
     lum: headers.indexOf("lum"),
     varType: headers.indexOf("var")
@@ -108,8 +112,34 @@ export function parseHygCsv(
     const parsedCi = ciText ? Number(ciText) : Number.NaN;
     const bvColor = Number.isFinite(parsedCi) ? parsedCi : DEFAULT_BV_COLOR;
 
+    const MAS_TO_RAD = Math.PI / 648_000_000;
+    const rawPmRaRad =
+      colIndex.pmrarad >= 0 && cols[colIndex.pmrarad]
+        ? Number(cols[colIndex.pmrarad])
+        : colIndex.pmra >= 0 && cols[colIndex.pmra]
+          ? Number(cols[colIndex.pmra]) * MAS_TO_RAD
+          : 0;
+    const rawPmDecRad =
+      colIndex.pmdecrad >= 0 && cols[colIndex.pmdecrad]
+        ? Number(cols[colIndex.pmdecrad])
+        : colIndex.pmdec >= 0 && cols[colIndex.pmdec]
+          ? Number(cols[colIndex.pmdec]) * MAS_TO_RAD
+          : 0;
+    const pmRaRad = Number.isFinite(rawPmRaRad) && Math.abs(rawPmRaRad) < 0.0001 ? rawPmRaRad : 0;
+    const pmDecRad = Number.isFinite(rawPmDecRad) && Math.abs(rawPmDecRad) < 0.0001 ? rawPmDecRad : 0;
+
+    const raRad = (ra * Math.PI) / 12;
+    const decRad = (dec * Math.PI) / 180;
+    const sinRa = Math.sin(raRad);
+    const cosRa = Math.cos(raRad);
+    const sinDec = Math.sin(decRad);
+    const cosDec = Math.cos(decRad);
+    const pmx = -sinRa * pmRaRad - sinDec * cosRa * pmDecRad;
+    const pmy = cosDec * pmDecRad;
+    const pmz = -cosRa * pmRaRad + sinDec * sinRa * pmDecRad;
+
     const vec = raDecToUnitCartesian(ra, dec);
-    stars.push({ id, x: vec.x, y: vec.y, z: vec.z, magnitude: mag, bvColor });
+    stars.push({ id, x: vec.x, y: vec.y, z: vec.z, magnitude: mag, bvColor, pmx, pmy, pmz });
     raDecById.set(id, { ra, dec });
 
     const resolvedName = properName || (hipId > 0 ? (extraNames[String(hipId)] ?? "") : "");

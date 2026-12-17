@@ -1,4 +1,4 @@
-export type FramingMode = "sensor" | "eyepiece";
+export type FramingMode = "sensor" | "eyepiece" | "telrad" | "polar";
 
 export interface OcularPreset {
   readonly id: string;
@@ -31,11 +31,24 @@ export interface FramingConfig {
   readonly sensorHeightMm: number;
   readonly focalLengthMm: number;
   readonly rotationDeg: number;
+  readonly mosaicCols?: number;
+  readonly mosaicRows?: number;
+  readonly mosaicOverlapPct?: number;
   readonly ocularPresetId?: string;
   readonly telescopeApertureMm?: number;
   readonly telescopeFocalLengthMm?: number;
   readonly eyepieceFocalLengthMm?: number;
   readonly eyepieceAfovDeg?: number;
+  readonly barlowFactor?: number;
+  readonly telradEnabled?: boolean;
+}
+
+export interface MosaicPanelSpec {
+  readonly label: string;
+  readonly row: number;
+  readonly col: number;
+  readonly raHours: number;
+  readonly decDeg: number;
 }
 
 export interface FramingAngularMetrics {
@@ -85,9 +98,10 @@ export function computeOcularMetrics(
   apertureMm: number,
   scopeFocalMm: number,
   eyepieceFocalMm: number,
-  eyepieceAfovDeg = 52
+  eyepieceAfovDeg = 52,
+  barlowFactor = 1
 ): OcularOpticalMetrics {
-  const safeScope = Math.max(50, scopeFocalMm);
+  const safeScope = Math.max(50, scopeFocalMm) * Math.max(1, barlowFactor);
   const safeEyepiece = Math.max(2, eyepieceFocalMm);
   const safeAperture = Math.max(20, apertureMm);
   const magnification = safeScope / safeEyepiece;
@@ -122,4 +136,45 @@ export function computeFramingMetrics(
   const imageScaleArcsecPx = (pixelSizeUm / safeFocal) * 206.265;
 
   return { fovWidthDeg, fovHeightDeg, imageScaleArcsecPx };
+}
+
+export function computeMosaicPanels(
+  centerRaHours: number,
+  centerDecDeg: number,
+  framing: FramingConfig
+): readonly MosaicPanelSpec[] {
+  const cols = Math.max(1, Math.min(4, framing.mosaicCols ?? 1));
+  const rows = Math.max(1, Math.min(4, framing.mosaicRows ?? 1));
+  const overlapFrac = Math.max(0, Math.min(0.45, (framing.mosaicOverlapPct ?? 15) / 100));
+  const metrics = computeFramingMetrics(
+    framing.sensorWidthMm,
+    framing.sensorHeightMm,
+    framing.focalLengthMm
+  );
+  const stepXDeg = metrics.fovWidthDeg * (1 - overlapFrac);
+  const stepYDeg = metrics.fovHeightDeg * (1 - overlapFrac);
+  const rotRad = (framing.rotationDeg * Math.PI) / 180;
+  const cosRot = Math.cos(rotRad);
+  const sinRot = Math.sin(rotRad);
+  const cosDec = Math.max(0.15, Math.cos((centerDecDeg * Math.PI) / 180));
+
+  const panels: MosaicPanelSpec[] = [];
+  for (let r = 0; r < rows; r += 1) {
+    for (let c = 0; c < cols; c += 1) {
+      const localX = (c - (cols - 1) * 0.5) * stepXDeg;
+      const localY = ((rows - 1) * 0.5 - r) * stepYDeg;
+      const eastDeg = localX * cosRot - localY * sinRot;
+      const northDeg = localX * sinRot + localY * cosRot;
+      const raHours = (((centerRaHours + eastDeg / (15 * cosDec)) % 24) + 24) % 24;
+      const decDeg = Math.max(-89.9, Math.min(89.9, centerDecDeg + northDeg));
+      panels.push({
+        label: `R${String(r + 1)}C${String(c + 1)}`,
+        row: r + 1,
+        col: c + 1,
+        raHours,
+        decDeg
+      });
+    }
+  }
+  return panels;
 }

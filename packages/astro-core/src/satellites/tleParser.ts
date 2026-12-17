@@ -1,3 +1,4 @@
+import { Body, HelioVector } from "astronomy-engine";
 import {
   degreesToRadians,
   eciToEcf,
@@ -11,6 +12,9 @@ import {
 } from "satellite.js";
 import type { CartesianVec3 } from "../catalogs/spatialGrid.ts";
 import { horizontalToUnitCartesian, type ObserverLocation } from "../coords/skyTransforms.ts";
+
+const AU_KM = 149_597_870.7;
+const EARTH_RADIUS_KM = 6371.0;
 
 export type SatelliteCategory = "station" | "visual" | "starlink" | "other";
 
@@ -28,7 +32,13 @@ export interface PropagatedSatellite {
   readonly rangeKm: number;
   readonly orbitHeightKm: number;
   readonly speedKmS: number;
+  readonly isSunlit: boolean;
   readonly unitHorizontal: CartesianVec3;
+}
+
+export interface OrbitalTrackWithShadow {
+  readonly points: CartesianVec3[];
+  readonly sunlitFlags: boolean[];
 }
 
 export interface SatellitePassWindow {
@@ -110,6 +120,20 @@ export function parseTleFeed(
   return records;
 }
 
+export function isPositionSunlit(posEciKm: { readonly x: number; readonly y: number; readonly z: number }, date: Date): boolean {
+  const earth = HelioVector(Body.Earth, date);
+  const len = Math.hypot(earth.x, earth.y, earth.z) || 1;
+  const sunX = -earth.x / len;
+  const sunY = -earth.y / len;
+  const sunZ = -earth.z / len;
+  const projKm = posEciKm.x * sunX + posEciKm.y * sunY + posEciKm.z * sunZ;
+  if (projKm >= 0) return true;
+  const distSq = posEciKm.x * posEciKm.x + posEciKm.y * posEciKm.y + posEciKm.z * posEciKm.z;
+  const perpSq = Math.max(0, distSq - projKm * projKm);
+  const safeShadowKm = EARTH_RADIUS_KM - Math.abs(projKm) * (EARTH_RADIUS_KM / AU_KM);
+  return perpSq > safeShadowKm * safeShadowKm;
+}
+
 export function propagateSatelliteAt(
   satrec: SatRec,
   date: Date,
@@ -142,8 +166,34 @@ export function propagateSatelliteAt(
     rangeKm: look.rangeSat,
     orbitHeightKm: geodeticSat.height,
     speedKmS,
+    isSunlit: isPositionSunlit(pv.position, date),
     unitHorizontal: horizontalToUnitCartesian(altitudeDeg, azimuthDeg)
   };
+}
+
+export function computeOrbitalTrackWithShadow(
+  tle: TleRecord,
+  centerDate: Date,
+  observer: ObserverLocation,
+  halfSpanMinutes = 15,
+  stepSeconds = 10,
+  minAltitudeDeg = -8
+): OrbitalTrackWithShadow {
+  const satrec = twoline2satrec(tle.line1, tle.line2);
+  const centerMs = centerDate.getTime();
+  const halfSpanMs = halfSpanMinutes * 60_000;
+  const stepMs = stepSeconds * 1000;
+  const points: CartesianVec3[] = [];
+  const sunlitFlags: boolean[] = [];
+
+  for (let t = centerMs - halfSpanMs; t <= centerMs + halfSpanMs; t += stepMs) {
+    const state = propagateSatelliteAt(satrec, new Date(t), observer);
+    if (!state || state.altitudeDeg < minAltitudeDeg) continue;
+    points.push(state.unitHorizontal);
+    sunlitFlags.push(state.isSunlit);
+  }
+
+  return { points, sunlitFlags };
 }
 
 export function computeOrbitalTrack(
@@ -154,19 +204,14 @@ export function computeOrbitalTrack(
   stepSeconds = 10,
   minAltitudeDeg = -8
 ): CartesianVec3[] {
-  const satrec = twoline2satrec(tle.line1, tle.line2);
-  const centerMs = centerDate.getTime();
-  const halfSpanMs = halfSpanMinutes * 60_000;
-  const stepMs = stepSeconds * 1000;
-  const points: CartesianVec3[] = [];
-
-  for (let t = centerMs - halfSpanMs; t <= centerMs + halfSpanMs; t += stepMs) {
-    const state = propagateSatelliteAt(satrec, new Date(t), observer);
-    if (!state || state.altitudeDeg < minAltitudeDeg) continue;
-    points.push(state.unitHorizontal);
-  }
-
-  return points;
+  return computeOrbitalTrackWithShadow(
+    tle,
+    centerDate,
+    observer,
+    halfSpanMinutes,
+    stepSeconds,
+    minAltitudeDeg
+  ).points;
 }
 
 export function findNextPass(

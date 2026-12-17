@@ -14,6 +14,7 @@ export interface SatelliteVisibleEntry {
   readonly rangeKm: number;
   readonly orbitHeightKm: number;
   readonly speedKmS: number;
+  readonly isSunlit: boolean;
   readonly unitHorizontal: CartesianVec3;
 }
 

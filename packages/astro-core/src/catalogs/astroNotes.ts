@@ -33,7 +33,12 @@ const CONSTELLATION_NAMES: Readonly<Record<string, string>> = {
 const DSO_TYPE_LABELS: Readonly<Record<string, string>> = {
   gx: "Galaxy",
   g: "Galaxy",
+  s: "Spiral Galaxy",
+  sb: "Barred Spiral Galaxy",
+  s0: "Lenticular Galaxy",
   sd: "Dwarf Galaxy",
+  e: "Elliptical Galaxy",
+  i: "Irregular Galaxy",
   oc: "Open Cluster",
   gc: "Globular Cluster",
   en: "Emission Nebula",
@@ -41,7 +46,8 @@ const DSO_TYPE_LABELS: Readonly<Record<string, string>> = {
   pn: "Planetary Nebula",
   bn: "Bright Nebula",
   sfr: "Star-Forming Region",
-  snr: "Supernova Remnant"
+  snr: "Supernova Remnant",
+  pos: "Galactic Region"
 };
 
 const CURATED_NOTES: Readonly<Record<string, string>> = {
@@ -77,7 +83,9 @@ const CURATED_NOTES: Readonly<Record<string, string>> = {
   Venus: "Brightest planet in the sky due to its dense, reflective sulfuric-acid cloud layer.",
   Mars: "Iron-oxide-rich fourth planet from the Sun, notable for its distinct ochre hue.",
   Jupiter: "Largest gas giant in the Solar System, accompanied by four bright Galilean moons.",
-  Saturn: "Gas giant famous for its icy ring system, resolvable even in small telescopes."
+  Saturn: "Gas giant famous for its icy ring system, resolvable even in small telescopes.",
+  Uranus: "Ice giant tilted nearly sideways on its axis, glowing pale cyan in binoculars and small telescopes.",
+  Neptune: "Outermost major planet of the Solar System, a deep-blue ice giant driven by supersonic methane winds."
 };
 
 export function expandConstellationCode(code: string | undefined): string | undefined {

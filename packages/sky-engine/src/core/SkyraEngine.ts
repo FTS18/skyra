@@ -1,18 +1,26 @@
-import { Group, Scene, Vector3, WebGLRenderer } from "three";
+import { Group, Quaternion, Scene, Vector3, WebGLRenderer } from "three";
 import {
+  applyAtmosphericRefractionDeg,
+  computePolarScopeAlignment,
   computeSkyQuaternion,
+  FALLBACK_COMET_SEEDS,
+  getGalileanMoons,
   getSolarSystemTargets,
   localSiderealTimeHours,
   METEOR_SHOWERS,
   propagateComets,
+  raDecToUnitCartesian,
   rotateVecByQuaternion,
   unitCartesianToHorizontal,
   unitCartesianToRaDec,
   type CartesianVec3,
+  type CometSeed,
   type CometTarget,
   type DecodedStarCatalog,
+  type GalileanMoonTarget,
   type ObserverLocation,
   type QuaternionTuple,
+  type SkyCultureMode,
   type SolarSystemTarget,
   type FramingConfig,
   type TleRecord
@@ -22,16 +30,20 @@ import { SkyraCamera } from "../camera/SkyraCamera.ts";
 import { LabelRenderer, type NamedStarEntry } from "../labels/LabelRenderer.ts";
 import { LodTileManager } from "../lod/LodTileManager.ts";
 import { CatalogWorkerClient } from "../workers/CatalogWorkerClient.ts";
-import { AtmosphereDome } from "./AtmosphereDome.ts";
+import { AtmosphereDome, type HorizonProfile } from "./AtmosphereDome.ts";
 import { ConstellationLayer, type ConstellationCatalogItem } from "./ConstellationLayer.ts";
 import { DsoLayer, type DsoCatalogItem } from "./DsoLayer.ts";
-import { HipsSurveyLayer } from "./HipsSurveyLayer.ts";
-import { HorizonOverlay } from "./HorizonOverlay.ts";
+import { HipsSurveyLayer, type HipsSurveyBand } from "./HipsSurveyLayer.ts";
+import { HorizonOverlay, type GridMode } from "./HorizonOverlay.ts";
 import { MilkyWayLayer } from "./MilkyWayLayer.ts";
+import { OrreryLayer, type OrreryLabelItem } from "./OrreryLayer.ts";
 import { SatelliteController } from "./SatelliteController.ts";
 import { SolarSystemLayer } from "./SolarSystemLayer.ts";
 import { computeStarLimitingMagnitude, StarLayer } from "./StarLayer.ts";
 import { pickSkyObjectAtNdc, type SelectedSkyObject } from "./TargetPicker.ts";
+import { TransientEffectsLayer } from "./TransientEffectsLayer.ts";
+
+export type SkyViewMode = "sky" | "orrery";
 
 export interface EngineTelemetry {
   readonly fps: number;
@@ -55,6 +67,8 @@ export interface SkyraEngineOptions {
 }
 
 const DEFAULT_OBSERVER: ObserverLocation = { latitudeDeg: 19.076, longitudeDeg: 72.8777 };
+const J2000_UTC_MS = Date.UTC(2000, 0, 1, 12, 0, 0);
+const JULIAN_YEAR_MS = 365.25 * 86_400_000;
 
 function smoothstep(edge0: number, edge1: number, x: number): number {
   const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
@@ -79,7 +93,9 @@ export class SkyraEngine {
   private readonly dsoLayer = new DsoLayer();
   private readonly horizonOverlay = new HorizonOverlay();
   private readonly solarSystemLayer = new SolarSystemLayer();
+  private readonly orreryLayer = new OrreryLayer();
   private readonly starLayer = new StarLayer();
+  private readonly transientEffectsLayer = new TransientEffectsLayer();
   private readonly satelliteController: SatelliteController;
 
   private readonly onTelemetry: ((telemetry: EngineTelemetry) => void) | undefined;
@@ -88,6 +104,8 @@ export class SkyraEngine {
   private readonly onCompassCalibrateDelta: ((deltaAzDeg: number) => void) | undefined;
   private readonly scratchSunWorld = new Vector3(0, -0.5, -0.86);
   private readonly scratchLookWorld = new Vector3();
+  private readonly scratchZenithEq = new Vector3(0, 1, 0);
+  private readonly scratchInvSkyQuat = new Quaternion();
   private readonly namesById = new Map<number, string>();
 
   private observer: ObserverLocation;
@@ -95,18 +113,23 @@ export class SkyraEngine {
   private timeScale = 1;
   private paused = false;
   private bortleFactor = 0.125;
-  private gridVisible = false;
+  private gridMode: GridMode = "off";
+  private viewMode: SkyViewMode = "sky";
+  private cachedOrreryLabels: readonly OrreryLabelItem[] = [];
   private constellationsVisible = true;
   private atmosphereVisible = true;
   private arMode = false;
   private gyroActive = false;
   private dsosVisible = true;
   private nightMode = false;
+  private horizonProfile: HorizonProfile = "rural";
   private selectedPlanetId: string | null = null;
   private trackedUnitEq: CartesianVec3 | null = null;
   private lastSolarUpdateMs = 0;
   private cachedTargets: readonly SolarSystemTarget[] = [];
+  private cachedGalileanMoons: readonly GalileanMoonTarget[] = [];
   private cachedComets: readonly CometTarget[] = [];
+  private cometSeeds: readonly CometSeed[] = FALLBACK_COMET_SEEDS;
   private cachedDsos: readonly DsoCatalogItem[] = [];
   private cachedConstellations: readonly ConstellationCatalogItem[] = [];
 
@@ -136,7 +159,7 @@ export class SkyraEngine {
     const ratio = Math.min(window.devicePixelRatio, 2);
     this.renderer.setPixelRatio(ratio);
     this.starLayer.setPixelRatio(ratio);
-    this.dsoLayer.setPixelRatio(ratio);
+    this.dsoLayer.setPixelRatio(ratio, options.canvas.clientHeight || 800);
 
     this.scene = new Scene();
     this.skyCamera = new SkyraCamera();
@@ -150,6 +173,10 @@ export class SkyraEngine {
     });
     this.inputController = new PointerInputController(options.canvas, {
       onDrag: (dx, dy, height) => {
+        if (this.viewMode === "orrery") {
+          this.orreryLayer.applyDragDelta(dx, dy, height);
+          return;
+        }
         if (this.gyroActive) {
           const fovScale = this.skyCamera.threeCamera.fov / Math.max(200, height);
           this.onCompassCalibrateDelta?.(-dx * fovScale);
@@ -163,9 +190,14 @@ export class SkyraEngine {
         this.skyCamera.applyDragDelta(dx, dy, height);
       },
       onZoom: (deltaY) => {
+        if (this.viewMode === "orrery") {
+          this.orreryLayer.applyZoomDelta(deltaY);
+          return;
+        }
         this.skyCamera.applyZoomDelta(deltaY);
       },
       onPick: (ndcX, ndcY) => {
+        if (this.viewMode === "orrery") return;
         void this.handlePick(ndcX, ndcY);
       }
     });
@@ -175,10 +207,12 @@ export class SkyraEngine {
     this.skyGroup.add(this.lodManager.group);
     this.skyGroup.add(this.constellationLayer.group);
     this.skyGroup.add(this.solarSystemLayer.group);
+    this.skyGroup.add(this.transientEffectsLayer.group);
     this.scene.add(this.atmosphereDome.group);
     this.scene.add(this.skyGroup);
     this.scene.add(this.horizonOverlay.group);
     this.scene.add(this.satelliteController.group);
+    this.scene.add(this.orreryLayer.group);
 
     this.resize(options.canvas.clientWidth, options.canvas.clientHeight);
     this.syncSkyState(true, 0);
@@ -217,10 +251,24 @@ export class SkyraEngine {
       if (!this.paused) this.simTimeMs += dtSeconds * 1000 * this.timeScale;
 
       this.syncSkyState(false, frameNow / 1000);
-      this.skyCamera.update(dtSeconds, frameNow);
-      this.updateLodTiles();
-      this.renderer.render(this.scene, this.skyCamera.threeCamera);
-      this.renderLabels();
+      if (this.viewMode === "orrery") {
+        this.cachedOrreryLabels = this.orreryLayer.update(
+          this.simTimeMs,
+          this.cometSeeds,
+          this.nightMode
+        );
+        this.renderer.render(this.scene, this.orreryLayer.camera);
+        this.labelRenderer?.renderOrreryLabels(
+          this.orreryLayer.camera,
+          this.cachedOrreryLabels,
+          this.nightMode
+        );
+      } else {
+        this.skyCamera.update(dtSeconds, frameNow);
+        this.updateLodTiles();
+        this.renderer.render(this.scene, this.skyCamera.threeCamera);
+        this.renderLabels();
+      }
       this.reportTelemetry(frameNow);
       this.rafId = requestAnimationFrame(tick);
     };
@@ -231,9 +279,10 @@ export class SkyraEngine {
     if (width <= 0 || height <= 0 || this.disposed) return;
     this.renderer.setSize(width, height, false);
     this.skyCamera.setAspect(width / height);
+    this.orreryLayer.setAspect(width / height);
     const ratio = this.renderer.getPixelRatio();
     this.starLayer.setPixelRatio(ratio);
-    this.dsoLayer.setPixelRatio(ratio);
+    this.dsoLayer.setPixelRatio(ratio, height);
     this.labelRenderer?.resize(width, height, ratio);
   }
 
@@ -288,9 +337,42 @@ export class SkyraEngine {
     this.syncSkyState(true, performance.now() / 1000);
   }
 
+  public setCometSeeds(seeds: readonly CometSeed[]): void {
+    if (seeds.length === 0) return;
+    this.cometSeeds = seeds;
+    this.syncSkyState(true, performance.now() / 1000);
+  }
+
   public setGridVisible(visible: boolean): void {
-    this.gridVisible = visible;
-    this.horizonOverlay.setState(this.gridVisible, this.nightMode, this.skyCamera.threeCamera.fov);
+    this.setGridMode(visible ? "altaz" : "off");
+  }
+
+  public setGridMode(mode: GridMode): void {
+    this.gridMode = mode;
+    this.horizonOverlay.setState(
+      this.gridMode,
+      this.nightMode,
+      this.skyCamera.threeCamera.fov,
+      this.skyGroup.quaternion
+    );
+  }
+
+  public setViewMode(mode: SkyViewMode): void {
+    this.viewMode = mode;
+    const isOrrery = mode === "orrery";
+    this.orreryLayer.group.visible = isOrrery;
+    this.atmosphereDome.group.visible = !isOrrery && !this.arMode;
+    this.skyGroup.visible = !isOrrery;
+    this.horizonOverlay.group.visible = !isOrrery;
+    this.satelliteController.group.visible = !isOrrery && this.satelliteController.isEnabled();
+  }
+
+  public aimAtCelestialPole(): void {
+    this.viewMode = "sky";
+    this.setViewMode("sky");
+    const poleAlt = Math.max(4, Math.abs(this.observer.latitudeDeg));
+    const poleAz = this.observer.latitudeDeg >= 0 ? 0 : 180;
+    this.skyCamera.flyToHorizontal(poleAlt, poleAz, 5.5);
   }
 
   public setLabelsVisible(visible: boolean): void {
@@ -319,6 +401,29 @@ export class SkyraEngine {
 
   public setFramingConfig(config: FramingConfig | null): void {
     this.labelRenderer?.setFramingConfig(config);
+  }
+
+  public setSkyCulture(culture: SkyCultureMode): void {
+    this.constellationLayer.setSkyCulture(culture);
+    this.labelRenderer?.setSkyCulture(culture);
+    this.syncEnvironmentVisuals(performance.now() / 1000);
+  }
+
+  public setHipsSurveyBand(band: HipsSurveyBand): void {
+    this.hipsSurveyLayer.setBand(band);
+  }
+
+  public setMountCoordinates(raHours: number | null, decDeg: number | null): void {
+    if (raHours === null || decDeg === null) {
+      this.labelRenderer?.setMountPointer(null);
+      return;
+    }
+    this.labelRenderer?.setMountPointer(raDecToUnitCartesian(raHours, decDeg), "MOUNT");
+  }
+
+  public setHorizonProfile(profile: HorizonProfile): void {
+    this.horizonProfile = profile;
+    this.syncEnvironmentVisuals(performance.now() / 1000);
   }
 
   public setArMode(enabled: boolean): void {
@@ -426,6 +531,8 @@ export class SkyraEngine {
     this.horizonOverlay.dispose();
     this.hipsSurveyLayer.dispose();
     this.solarSystemLayer.dispose();
+    this.orreryLayer.dispose();
+    this.transientEffectsLayer.dispose();
     this.satelliteController.dispose();
     this.renderer.dispose();
   }
@@ -495,6 +602,16 @@ export class SkyraEngine {
       this.satelliteController.setSelectedNoradId(null, this.simTimeMs, this.observer);
       this.labelRenderer?.setSelectedTarget(hit?.unitPosition ?? null, hit?.name ?? "", false);
     }
+    if (hit && this.atmosphereVisible && !this.arMode && hit.kind !== "satellite") {
+      this.onSelectObject?.({
+        ...hit,
+        horizontal: {
+          ...hit.horizontal,
+          altitudeDeg: applyAtmosphericRefractionDeg(hit.horizontal.altitudeDeg)
+        }
+      });
+      return;
+    }
     this.onSelectObject?.(hit);
   }
 
@@ -536,6 +653,14 @@ export class SkyraEngine {
       }
     }
     const daylightFade = this.atmosphereVisible ? smoothstep(-0.18, 0.08, this.scratchSunWorld.y) : 0;
+    const simDate = new Date(this.simTimeMs);
+    const lst = localSiderealTimeHours(simDate, this.observer.longitudeDeg);
+    this.labelRenderer.setPolarAlignment(
+      computePolarScopeAlignment(lst, simDate, this.observer.latitudeDeg)
+    );
+    this.labelRenderer.setMoonProjectionState(this.solarSystemLayer.getMoonSurfaceProjectionState());
+    this.labelRenderer.setGalileanMoons(this.solarSystemLayer.getVisibleGalileanMoonEntries());
+
     this.labelRenderer.render(
       this.skyCamera.threeCamera,
       this.skyGroup.quaternion,
@@ -543,12 +668,12 @@ export class SkyraEngine {
       daylightFade,
       this.bortleFactor,
       this.constellationsVisible,
-      this.gridVisible,
+      this.gridMode !== "off",
       this.nightMode,
       !this.atmosphereVisible || this.arMode,
       this.cachedComets,
       METEOR_SHOWERS,
-      new Date(this.simTimeMs)
+      simDate
     );
   }
 
@@ -560,7 +685,12 @@ export class SkyraEngine {
     if (forceSolarUpdate || Math.abs(this.simTimeMs - this.lastSolarUpdateMs) > 10_000) {
       this.lastSolarUpdateMs = this.simTimeMs;
       this.cachedTargets = getSolarSystemTargets(date, this.observer);
-      this.cachedComets = propagateComets(date);
+      this.cachedGalileanMoons = getGalileanMoons(date);
+      this.cachedComets = propagateComets(date, this.cometSeeds);
+      const sunEq = this.cachedTargets.find((t) => t.id === "sun")?.unitPosition;
+      if (sunEq) {
+        this.transientEffectsLayer.updateComets(this.cachedComets, sunEq);
+      }
     }
 
     const sun = this.cachedTargets.find((t) => t.id === "sun");
@@ -569,11 +699,17 @@ export class SkyraEngine {
       this.scratchSunWorld.set(sunHor.x, sunHor.y, sunHor.z).normalize();
     }
 
+    this.scratchInvSkyQuat.copy(this.skyGroup.quaternion).invert();
+    this.scratchZenithEq.set(0, 1, 0).applyQuaternion(this.scratchInvSkyQuat).normalize();
+    const refractionActive = this.atmosphereVisible && !this.arMode;
     this.solarSystemLayer.updateTargets(
       this.cachedTargets,
       this.scratchSunWorld,
       this.nightMode,
-      this.skyCamera.threeCamera.fov
+      this.skyCamera.threeCamera.fov,
+      this.cachedGalileanMoons,
+      refractionActive ? this.scratchZenithEq : undefined,
+      this.skyGroup.quaternion
     );
     const trackedSat = this.satelliteController.getTrackedHorizontal(this.simTimeMs, this.observer);
     if (trackedSat) {
@@ -599,7 +735,8 @@ export class SkyraEngine {
       this.scratchSunWorld,
       this.bortleFactor,
       this.atmosphereVisible && !this.arMode,
-      this.nightMode
+      this.nightMode,
+      this.horizonProfile
     );
     this.milkyWayLayer.update(milkyWayVisibility, this.nightMode, skyHorizonClip);
     this.constellationLayer.update(
@@ -608,7 +745,12 @@ export class SkyraEngine {
       this.nightMode,
       skyHorizonClip
     );
-    this.horizonOverlay.setState(this.gridVisible, this.nightMode, this.skyCamera.threeCamera.fov);
+    this.horizonOverlay.setState(
+      this.gridMode,
+      this.nightMode,
+      this.skyCamera.threeCamera.fov,
+      this.skyGroup.quaternion
+    );
     this.dsoLayer.updateUniforms(
       this.dsosVisible,
       this.skyCamera.threeCamera.fov,
@@ -617,13 +759,21 @@ export class SkyraEngine {
       this.nightMode,
       skyHorizonClip
     );
+    const epochYears = (this.simTimeMs - J2000_UTC_MS) / JULIAN_YEAR_MS;
     this.starLayer.updateUniforms(
       this.skyCamera.threeCamera.fov,
       daylightFade,
       effectiveBortle,
       elapsedSeconds,
       this.nightMode,
-      skyHorizonClip
+      skyHorizonClip,
+      this.atmosphereVisible && !this.arMode,
+      epochYears
+    );
+    this.transientEffectsLayer.tick(
+      daylightFade,
+      effectiveBortle,
+      this.nightMode
     );
     this.satelliteController.tick(
       forceSatTick,

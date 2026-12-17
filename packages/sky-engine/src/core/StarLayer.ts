@@ -1,4 +1,4 @@
-import { BufferAttribute, BufferGeometry, Points, ShaderMaterial } from "three";
+import { AdditiveBlending, BufferAttribute, BufferGeometry, Points, ShaderMaterial } from "three";
 import type { DecodedStarCatalog } from "@skyra/astro-core";
 import { STAR_FRAGMENT_SHADER, STAR_VERTEX_SHADER } from "../shaders/starField.ts";
 
@@ -41,6 +41,7 @@ export class StarLayer {
 
     const geometry = new BufferGeometry();
     geometry.setAttribute("position", new BufferAttribute(scaled, 3));
+    geometry.setAttribute("aVelocity", new BufferAttribute(catalog.velocities, 3));
     geometry.setAttribute("aMagnitude", new BufferAttribute(catalog.magnitudes, 1));
     geometry.setAttribute("aBvColor", new BufferAttribute(catalog.bvColors, 1));
 
@@ -49,6 +50,7 @@ export class StarLayer {
       fragmentShader: STAR_FRAGMENT_SHADER,
       transparent: true,
       depthWrite: false,
+      blending: AdditiveBlending,
       uniforms: {
         uPixelRatio: { value: this.pixelRatio },
         uBaseSize: { value: 2.2 },
@@ -56,8 +58,10 @@ export class StarLayer {
         uDaylightFade: { value: 0 },
         uBortleDimming: { value: 0.125 },
         uTime: { value: 0 },
+        uEpochYears: { value: 26.9 },
         uNightMode: { value: 0 },
-        uHorizonClip: { value: 1 }
+        uHorizonClip: { value: 1 },
+        uAtmosphereEnabled: { value: 1 }
       }
     });
 
@@ -73,7 +77,9 @@ export class StarLayer {
     bortleFactor: number,
     timeSeconds: number,
     nightMode: boolean,
-    horizonClip = true
+    horizonClip = true,
+    atmosphereEnabled = true,
+    epochYears = 26.9
   ): void {
     if (!this.material) return;
     if (this.material.uniforms["uFovDeg"]) {
@@ -88,11 +94,17 @@ export class StarLayer {
     if (this.material.uniforms["uTime"]) {
       this.material.uniforms["uTime"].value = timeSeconds;
     }
+    if (this.material.uniforms["uEpochYears"]) {
+      this.material.uniforms["uEpochYears"].value = epochYears;
+    }
     if (this.material.uniforms["uNightMode"]) {
       this.material.uniforms["uNightMode"].value = nightMode ? 1 : 0;
     }
     if (this.material.uniforms["uHorizonClip"]) {
       this.material.uniforms["uHorizonClip"].value = horizonClip ? 1 : 0;
+    }
+    if (this.material.uniforms["uAtmosphereEnabled"]) {
+      this.material.uniforms["uAtmosphereEnabled"].value = atmosphereEnabled ? 1 : 0;
     }
   }
 

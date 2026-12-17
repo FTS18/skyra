@@ -36,6 +36,7 @@ export type WorkerResponse =
       readonly key: string;
       readonly count: number;
       readonly positions: Float32Array;
+      readonly velocities: Float32Array;
       readonly magnitudes: Float32Array;
       readonly bvColors: Float32Array;
     }

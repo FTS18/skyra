@@ -27,20 +27,7 @@ export interface CometTarget {
   readonly orbitPeriodYears: number;
 }
 
-interface MeteorSeed {
-  readonly id: string;
-  readonly name: string;
-  readonly peakLabel: string;
-  readonly peakMonth: number;
-  readonly peakDay: number;
-  readonly zhr: number;
-  readonly velocityKmS: number;
-  readonly raHours: number;
-  readonly decDeg: number;
-  readonly parentBody: string;
-}
-
-interface CometSeed {
+export interface CometSeed {
   readonly id: string;
   readonly name: string;
   readonly qAu: number;
@@ -52,6 +39,19 @@ interface CometSeed {
   readonly absMagH: number;
   readonly slopeG: number;
   readonly orbitPeriodYears: number;
+}
+
+interface MeteorSeed {
+  readonly id: string;
+  readonly name: string;
+  readonly peakLabel: string;
+  readonly peakMonth: number;
+  readonly peakDay: number;
+  readonly zhr: number;
+  readonly velocityKmS: number;
+  readonly raHours: number;
+  readonly decDeg: number;
+  readonly parentBody: string;
 }
 
 const METEOR_SEEDS: readonly MeteorSeed[] = [
@@ -177,7 +177,7 @@ export function isMeteorShowerActive(shower: MeteorShowerTarget, date: Date): bo
   return diffDays <= 10 || diffDays >= 355;
 }
 
-const COMET_SEEDS: readonly CometSeed[] = [
+export const FALLBACK_COMET_SEEDS: readonly CometSeed[] = [
   {
     id: "comet-12p",
     name: "12P/Pons-Brooks",
@@ -250,6 +250,8 @@ const OBLIQUITY_J2000_RAD = 23.439291 * DEG_TO_RAD;
 const COS_OBL = Math.cos(OBLIQUITY_J2000_RAD);
 const SIN_OBL = Math.sin(OBLIQUITY_J2000_RAD);
 const GAUSS_K = 0.01720209895;
+const MPC_LINE_RE =
+  /^([A-Za-z0-9]{4,12})\s+(\d{4})\s+(\d{2})\s+(\d+(?:\.\d+)?)\s+(\d+\.\d+)\s+(\d+\.\d+)\s+(\d+\.\d+)\s+(\d+\.\d+)\s+(\d+\.\d+)\s+\d{8}\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(.+)$/;
 
 function toJulianDay(date: Date): number {
   return date.getTime() / 86_400_000 + 2440587.5;
@@ -273,40 +275,129 @@ function earthHeliocentricEq(jd: number): { readonly x: number; readonly y: numb
   return { x: xe, y: ye * COS_OBL, z: ye * SIN_OBL };
 }
 
-export function propagateComets(date: Date): readonly CometTarget[] {
-  const jd = toJulianDay(date);
-  const earth = earthHeliocentricEq(jd);
-  const earthThree = { x: earth.x, y: earth.z, z: -earth.y };
-
-  return COMET_SEEDS.map((seed) => {
+function solveOrbitalPlane(seed: CometSeed, jd: number): { readonly x: number; readonly y: number } {
+  const dtDays = jd - seed.tpJd;
+  if (seed.e < 0.9999) {
     const a = seed.qAu / (1 - seed.e);
     const n = GAUSS_K / Math.pow(a, 1.5);
-    const m = n * (jd - seed.tpJd);
+    const rawM = n * dtDays;
+    const m = Math.atan2(Math.sin(rawM), Math.cos(rawM));
     let eccentric = m;
-    for (let iter = 0; iter < 6; iter += 1) {
+    for (let iter = 0; iter < 8; iter += 1) {
       const f = eccentric - seed.e * Math.sin(eccentric) - m;
       const fp = 1 - seed.e * Math.cos(eccentric);
       eccentric -= f / fp;
     }
+    return {
+      x: a * (Math.cos(eccentric) - seed.e),
+      y: a * Math.sqrt(1 - seed.e * seed.e) * Math.sin(eccentric)
+    };
+  }
 
-    const orbX = a * (Math.cos(eccentric) - seed.e);
-    const orbY = a * Math.sqrt(1 - seed.e * seed.e) * Math.sin(eccentric);
+  if (seed.e <= 1.0001) {
+    const w = (1.5 * GAUSS_K * dtDays) / (Math.SQRT2 * Math.pow(seed.qAu, 1.5));
+    const y = Math.cbrt(w + Math.sqrt(w * w + 1));
+    const d = y - 1 / y;
+    return {
+      x: seed.qAu * (1 - d * d),
+      y: 2 * seed.qAu * d
+    };
+  }
 
-    const w = seed.omegaDeg * DEG_TO_RAD;
-    const om = seed.nodeDeg * DEG_TO_RAD;
-    const inc = seed.incDeg * DEG_TO_RAD;
-    const cosW = Math.cos(w);
-    const sinW = Math.sin(w);
-    const cosOm = Math.cos(om);
-    const sinOm = Math.sin(om);
-    const cosI = Math.cos(inc);
-    const sinI = Math.sin(inc);
+  const a = seed.qAu / (seed.e - 1);
+  const n = GAUSS_K / Math.pow(a, 1.5);
+  const m = n * dtDays;
+  let hyp = Math.sign(m) * Math.log((2 * Math.abs(m)) / seed.e + 1.8);
+  for (let iter = 0; iter < 10; iter += 1) {
+    const f = seed.e * Math.sinh(hyp) - hyp - m;
+    const fp = seed.e * Math.cosh(hyp) - 1;
+    hyp -= f / fp;
+  }
+  return {
+    x: a * (seed.e - Math.cosh(hyp)),
+    y: a * Math.sqrt(seed.e * seed.e - 1) * Math.sinh(hyp)
+  };
+}
 
-    const px = (cosW * cosOm - sinW * sinOm * cosI) * orbX + (-sinW * cosOm - cosW * sinOm * cosI) * orbY;
-    const py = (cosW * sinOm + sinW * cosOm * cosI) * orbX + (-sinW * sinOm + cosW * cosOm * cosI) * orbY;
-    const pz = sinW * sinI * orbX + cosW * sinI * orbY;
+export function parseMpcComets(mpcText: string): readonly CometSeed[] {
+  const seeds: CometSeed[] = [];
+  for (const rawLine of mpcText.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const match = MPC_LINE_RE.exec(line);
+    if (!match) continue;
 
-    const helio = eclipticToEquatorial(px, py, pz);
+    const code = match[1];
+    const year = Number(match[2]);
+    const month = Number(match[3]);
+    const dayFloat = Number(match[4]);
+    const qAu = Number(match[5]);
+    const e = Number(match[6]);
+    const omegaDeg = Number(match[7]);
+    const nodeDeg = Number(match[8]);
+    const incDeg = Number(match[9]);
+    const absMagH = Number(match[10]);
+    const slopeG = Number(match[11]);
+    const rawName = (match[12] ?? "").replace(/\s{2,}.*$/, "").trim();
+    if (!code || !rawName || !Number.isFinite(qAu) || qAu <= 0 || !Number.isFinite(e)) continue;
+
+    const wholeDay = Math.floor(dayFloat);
+    const fracMs = (dayFloat - wholeDay) * 86_400_000;
+    const tpJd = (Date.UTC(year, month - 1, wholeDay) + fracMs) / 86_400_000 + 2440587.5;
+    const a = e < 0.999 ? qAu / (1 - e) : 0;
+    const periodYears = e < 0.999 ? Math.round(Math.pow(a, 1.5) * 10) / 10 : 10000;
+
+    seeds.push({
+      id: `comet-${code.toLowerCase()}`,
+      name: rawName,
+      qAu,
+      e,
+      incDeg,
+      omegaDeg,
+      nodeDeg,
+      tpJd,
+      absMagH,
+      slopeG,
+      orbitPeriodYears: periodYears
+    });
+  }
+  return seeds;
+}
+
+export function getCometHeliocentricEcliptic(
+  seed: CometSeed,
+  date: Date
+): { readonly x: number; readonly y: number; readonly z: number } {
+  const jd = toJulianDay(date);
+  const { x: orbX, y: orbY } = solveOrbitalPlane(seed, jd);
+  const w = seed.omegaDeg * DEG_TO_RAD;
+  const om = seed.nodeDeg * DEG_TO_RAD;
+  const inc = seed.incDeg * DEG_TO_RAD;
+  const cosW = Math.cos(w);
+  const sinW = Math.sin(w);
+  const cosOm = Math.cos(om);
+  const sinOm = Math.sin(om);
+  const cosI = Math.cos(inc);
+  const sinI = Math.sin(inc);
+
+  return {
+    x: (cosW * cosOm - sinW * sinOm * cosI) * orbX + (-sinW * cosOm - cosW * sinOm * cosI) * orbY,
+    y: (cosW * sinOm + sinW * cosOm * cosI) * orbX + (-sinW * sinOm + cosW * cosOm * cosI) * orbY,
+    z: sinW * sinI * orbX + cosW * sinI * orbY
+  };
+}
+
+export function propagateComets(
+  date: Date,
+  seeds: readonly CometSeed[] = FALLBACK_COMET_SEEDS
+): readonly CometTarget[] {
+  const jd = toJulianDay(date);
+  const earth = earthHeliocentricEq(jd);
+  const earthThree = { x: earth.x, y: earth.z, z: -earth.y };
+
+  return seeds.map((seed) => {
+    const ecl = getCometHeliocentricEcliptic(seed, date);
+    const helio = eclipticToEquatorial(ecl.x, ecl.y, ecl.z);
     const geoX = helio.x - earthThree.x;
     const geoY = helio.y - earthThree.y;
     const geoZ = helio.z - earthThree.z;

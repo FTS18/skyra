@@ -1,4 +1,10 @@
-import { CAMERA_SENSOR_PRESETS, type FramingConfig, type ObserverLocation } from "@skyra/astro-core";
+import {
+  CAMERA_SENSOR_PRESETS,
+  type FramingConfig,
+  type ObserverLocation,
+  type SkyCultureMode
+} from "@skyra/astro-core";
+import type { GridMode, HipsSurveyBand, HorizonProfile, SkyViewMode } from "@skyra/sky-engine";
 import { HudButton, HudPanel } from "@skyra/ui";
 import { Check, RotateCcw, Share2, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -13,6 +19,12 @@ import { useAstroWeather } from "../hooks/useAstroWeather.ts";
 import { useDeviceSensors } from "../hooks/useDeviceSensors.ts";
 import { useSkyraEngine } from "../hooks/useSkyraEngine.ts";
 import { apiUrl } from "../lib/apiClient.ts";
+import {
+  loadObservationEntries,
+  removeObservationEntry,
+  upsertObservationEntry,
+  type ObservationEntry
+} from "../lib/observationLog.ts";
 import {
   buildShareUrl,
   loadInitialViewPreferences,
@@ -37,7 +49,13 @@ export function App() {
     hasSatellitesLoaded,
     setObserver,
     setTimeConfig,
-    setGridVisible,
+    setGridMode,
+    setViewMode,
+    setHipsSurveyBand,
+    setMountCoordinates,
+    aimAtCelestialPole,
+    flyToUnitEquatorial,
+    getPolarAlignment,
     setLabelsVisible,
     setConstellationsVisible,
     setAtmosphereVisible,
@@ -48,15 +66,19 @@ export function App() {
     setSensorQuaternion,
     setArMode,
     setFramingConfig,
+    setSkyCulture,
+    setHorizonProfile,
     registerCompassCalibrator,
     flyToTarget,
     zoomToSelected,
     toggleTrackSelected,
     jumpToNextPass,
+    jumpToAstroEvent,
     clearSelection,
     getAllTargets,
     getMoonConditions,
-    getUpcomingStationPasses
+    getUpcomingStationPasses,
+    getUpcomingEvents
   } = useSkyraEngine(canvasRef, labelCanvasRef, {
     initialObserver: initialPrefs.observer,
     ...(initialPrefs.fovDeg !== undefined ? { initialFovDeg: initialPrefs.fovDeg } : {}),
@@ -82,7 +104,10 @@ export function App() {
   });
 
   const [nightMode, setNightMode] = useState(initialPrefs.nightMode);
-  const [gridEnabled, setGridEnabled] = useState(false);
+  const [gridMode, setGridModeState] = useState<GridMode>("off");
+  const [lastActiveGridMode, setLastActiveGridMode] = useState<Exclude<GridMode, "off">>("altaz");
+  const [viewMode, setViewModeState] = useState<SkyViewMode>("sky");
+  const [observationEntries, setObservationEntries] = useState<readonly ObservationEntry[]>([]);
   const [labelsEnabled, setLabelsEnabled] = useState(true);
   const [constellationsEnabled, setConstellationsEnabled] = useState(true);
   const [atmosphereEnabled, setAtmosphereEnabled] = useState(true);
@@ -106,9 +131,14 @@ export function App() {
       telescopeApertureMm: 200,
       telescopeFocalLengthMm: 1200,
       eyepieceFocalLengthMm: 25,
-      eyepieceAfovDeg: 52
+      eyepieceAfovDeg: 52,
+      barlowFactor: 1,
+      telradEnabled: false
     };
   });
+  const [skyCulture, setSkyCultureState] = useState<SkyCultureMode>("western");
+  const [horizonProfile, setHorizonProfileState] = useState<HorizonProfile>("rural");
+  const [hipsBand, setHipsBandState] = useState<HipsSurveyBand>("dss");
   const [shareCopied, setShareCopied] = useState(false);
   const [showPerfOverlay, setShowPerfOverlay] = useState(false);
   const [announcement, setAnnouncement] = useState("");
@@ -124,6 +154,16 @@ export function App() {
     () => (plannerOpen ? selectTonightHighlights(getAllTargets()) : []),
     [getAllTargets, plannerOpen]
   );
+  const upcomingEvents = useMemo(
+    () => (plannerOpen ? getUpcomingEvents() : []),
+    [getUpcomingEvents, plannerOpen]
+  );
+
+  const polarAlignment = useMemo(() => getPolarAlignment(), [getPolarAlignment]);
+
+  useEffect(() => {
+    void loadObservationEntries().then(setObservationEntries);
+  }, []);
 
   useEffect(() => {
     setFramingConfig(framing);
@@ -135,8 +175,17 @@ export function App() {
   }, [nightMode, setEngineNightMode]);
 
   useEffect(() => {
-    setGridVisible(gridEnabled);
-  }, [gridEnabled, setGridVisible]);
+    setGridMode(gridMode);
+    if (gridMode !== "off") setLastActiveGridMode(gridMode);
+  }, [gridMode, setGridMode]);
+
+  useEffect(() => {
+    setViewMode(viewMode);
+  }, [viewMode, setViewMode]);
+
+  useEffect(() => {
+    setHipsSurveyBand(hipsBand);
+  }, [hipsBand, setHipsSurveyBand]);
 
   useEffect(() => {
     setLabelsVisible(labelsEnabled);
@@ -223,7 +272,7 @@ export function App() {
       } else if (e.key === "n" || e.key === "N") {
         setNightMode((prev) => !prev);
       } else if (e.key === "g" || e.key === "G") {
-        setGridEnabled((prev) => !prev);
+        setGridModeState((prev) => (prev === "off" ? lastActiveGridMode : "off"));
       } else if (e.key === "l" || e.key === "L") {
         setLabelsEnabled((prev) => !prev);
       } else if (e.key === "c" || e.key === "C") {
@@ -337,11 +386,28 @@ export function App() {
 
       <p
         aria-label="Camera orientation telemetry"
-        className="pointer-events-none absolute top-14 left-3.5 text-[10px] font-medium tabular-nums tracking-wide text-(--skyra-text-muted) drop-shadow lg:hidden"
+        className={`${plannerOpen ? "hidden" : "block"} pointer-events-none absolute top-14 left-3.5 text-[10px] font-medium tabular-nums tracking-wide text-(--skyra-text-muted) drop-shadow lg:hidden`}
       >
         Alt {formatSignedDeg(telemetry.altitudeDeg)}° · Az {formatSignedDeg(telemetry.azimuthDeg)}° · FOV{" "}
         {telemetry.fovDeg < 1 ? telemetry.fovDeg.toFixed(2) : telemetry.fovDeg.toFixed(1)}°
       </p>
+
+      {(viewMode === "orrery") && (
+        <div className="pointer-events-none absolute inset-x-0 top-16 z-10 flex justify-center px-4 sm:top-18">
+          <HudPanel variant="pill" className="pointer-events-auto flex items-center gap-2 px-3 py-1 text-[11px] text-(--skyra-text-secondary)">
+            <span>3D Heliocentric Orrery · Drag to orbit · Scroll to zoom</span>
+            <HudButton
+              variant="dock"
+              onClick={() => {
+                setViewModeState("sky");
+              }}
+              className="min-h-6 px-2 py-0.5 text-[10px]"
+            >
+              Exit to Sky
+            </HudButton>
+          </HudPanel>
+        </div>
+      )}
 
       {(gyroEnabled || sensorNotice) && (
         <div className="pointer-events-none absolute inset-x-0 top-16 flex justify-center px-4 sm:top-18">
@@ -396,6 +462,9 @@ export function App() {
         <div className="pointer-events-none absolute inset-x-4 top-16 z-20 flex justify-end sm:inset-x-auto sm:top-18 sm:right-5">
           <AstroPlannerPanel
             framing={framing}
+            polarAlignment={polarAlignment}
+            selection={enrichedSelection}
+            observationEntries={observationEntries}
             weatherLoading={weather.loading}
             weatherHours={weather.hours}
             weatherUnavailable={weather.unavailable}
@@ -403,8 +472,51 @@ export function App() {
             moonAltitudeDeg={moonConditions.altitudeDeg}
             stationPasses={stationPasses}
             highlights={tonightHighlights}
+            upcomingEvents={upcomingEvents}
+            skyCulture={skyCulture}
+            horizonProfile={horizonProfile}
+            gridMode={gridMode}
+            viewMode={viewMode}
+            hipsBand={hipsBand}
             alertsActive={passAlertsActive}
-            onSelectHighlight={flyToTarget}
+            onSelectHighlight={(target) => {
+              setViewModeState("sky");
+              flyToTarget(target);
+            }}
+            onChangeSkyCulture={(culture) => {
+              setSkyCultureState(culture);
+              setSkyCulture(culture);
+            }}
+            onChangeHorizonProfile={(profile) => {
+              setHorizonProfileState(profile);
+              setHorizonProfile(profile);
+            }}
+            onChangeGridMode={setGridModeState}
+            onChangeViewMode={setViewModeState}
+            onChangeHipsBand={setHipsBandState}
+            onMountPointerChange={setMountCoordinates}
+            onUpdateObservationNote={(id, note) => {
+              const targetEntry = observationEntries.find((e) => e.id === id);
+              if (!targetEntry) return;
+              void upsertObservationEntry({ ...targetEntry, note }).then(setObservationEntries);
+            }}
+            onDeleteObservation={(id) => {
+              void removeObservationEntry(id).then(setObservationEntries);
+            }}
+            onCenterObservation={(entry) => {
+              setViewModeState("sky");
+              flyToUnitEquatorial(entry.unitPosition, 10);
+            }}
+            onAimAtPole={() => {
+              setViewModeState("sky");
+              aimAtCelestialPole();
+              setAnnouncement("Aimed camera at celestial pole for polar alignment");
+            }}
+            onJumpToEvent={(event) => {
+              setViewModeState("sky");
+              jumpToAstroEvent(event);
+              setAnnouncement(`Jumped to ${event.title}`);
+            }}
             onEnablePassAlerts={async () => {
               if ("Notification" in window && Notification.permission === "default") {
                 await Notification.requestPermission().catch(() => "default");
@@ -449,9 +561,28 @@ export function App() {
             <ObjectInfoCard
               selection={enrichedSelection}
               isTracking={isTracking}
+              isSavedInLog={observationEntries.some((e) => e.id === enrichedSelection.target.id)}
               currentFovDeg={telemetry.fovDeg}
               onZoomIn={zoomToSelected}
               onToggleTrack={toggleTrackSelected}
+              onSaveToLog={() => {
+                const entry: ObservationEntry = {
+                  id: enrichedSelection.target.id,
+                  name: enrichedSelection.target.name,
+                  kind: enrichedSelection.target.kind,
+                  raHours: enrichedSelection.target.raHours,
+                  decDeg: enrichedSelection.target.decDeg,
+                  magnitude: enrichedSelection.target.magnitude,
+                  ...(enrichedSelection.moonSeparationDeg !== undefined
+                    ? { moonSeparationDeg: enrichedSelection.moonSeparationDeg }
+                    : {}),
+                  unitPosition: enrichedSelection.target.unitPosition,
+                  note: "",
+                  savedAtMs: Date.now()
+                };
+                void upsertObservationEntry(entry).then(setObservationEntries);
+                setAnnouncement(`Saved ${enrichedSelection.target.name} to observation log`);
+              }}
               onJumpToNextPass={(noradId) => {
                 const ok = jumpToNextPass(noradId);
                 setAnnouncement(
@@ -469,7 +600,7 @@ export function App() {
         <div className="flex flex-col items-center justify-between gap-3 lg:flex-row lg:items-end lg:gap-4">
           <p
             aria-label="Camera center orientation telemetry"
-            className="hidden shrink-0 whitespace-nowrap pb-1 text-[11px] font-medium tabular-nums tracking-wide text-(--skyra-text-muted) drop-shadow lg:order-1 lg:block"
+            className="hidden shrink-0 whitespace-nowrap rounded-full border border-(--skyra-border) bg-(--skyra-surface-elevated) px-2.5 py-1 text-[11px] font-medium tabular-nums tracking-wide text-(--skyra-text-secondary) backdrop-blur-md lg:order-1 lg:block"
           >
             View Alt {formatSignedDeg(telemetry.altitudeDeg)}° · Az {formatSignedDeg(telemetry.azimuthDeg)}° · FOV{" "}
             {telemetry.fovDeg < 1 ? telemetry.fovDeg.toFixed(2) : telemetry.fovDeg.toFixed(1)}°
@@ -479,7 +610,7 @@ export function App() {
             <ObservatoryDock
               labelsEnabled={labelsEnabled}
               constellationsEnabled={constellationsEnabled}
-              gridEnabled={gridEnabled}
+              gridEnabled={gridMode !== "off"}
               atmosphereEnabled={atmosphereEnabled}
               satellitesEnabled={satellitesEnabled}
               gyroEnabled={gyroEnabled}
@@ -495,7 +626,7 @@ export function App() {
                 setConstellationsEnabled((prev) => !prev);
               }}
               onToggleGrid={() => {
-                setGridEnabled((prev) => !prev);
+                setGridModeState((prev) => (prev === "off" ? lastActiveGridMode : "off"));
               }}
               onToggleAtmosphere={() => {
                 setAtmosphereEnabled((prev) => !prev);

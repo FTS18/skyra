@@ -5,6 +5,21 @@ import {
   GROUND_FRAGMENT_SHADER
 } from "../shaders/atmosphere.ts";
 
+export type HorizonProfile = "rural" | "mountain" | "urban" | "flat";
+
+function horizonProfileCode(profile: HorizonProfile): number {
+  switch (profile) {
+    case "mountain":
+      return 1;
+    case "urban":
+      return 2;
+    case "flat":
+      return 3;
+    default:
+      return 0;
+  }
+}
+
 export class AtmosphereDome {
   public readonly group = new Group();
   public readonly mesh: Mesh<SphereGeometry, ShaderMaterial>;
@@ -19,7 +34,8 @@ export class AtmosphereDome {
       uSunDir: { value: new Vector3(0, -0.5, -0.86) },
       uBortleFactor: { value: 0.35 },
       uNightMode: { value: 0 },
-      uAtmosphereEnabled: { value: 1 }
+      uAtmosphereEnabled: { value: 1 },
+      uHorizonProfile: { value: 0 }
     };
 
     this.geometry = new SphereGeometry(140, 48, 32);
@@ -53,7 +69,8 @@ export class AtmosphereDome {
     sunDirWorld: Vector3,
     bortleFactor: number,
     atmosphereEnabled: boolean,
-    nightMode: boolean
+    nightMode: boolean,
+    horizonProfile: HorizonProfile = "rural"
   ): void {
     this.groundMesh.visible = atmosphereEnabled;
     const sunUniform = this.material.uniforms["uSunDir"];
@@ -68,6 +85,9 @@ export class AtmosphereDome {
     }
     if (this.material.uniforms["uNightMode"]) {
       this.material.uniforms["uNightMode"].value = nightMode ? 1 : 0;
+    }
+    if (this.material.uniforms["uHorizonProfile"]) {
+      this.material.uniforms["uHorizonProfile"].value = horizonProfileCode(horizonProfile);
     }
   }
 

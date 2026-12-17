@@ -152,6 +152,15 @@ export function computeSkyQuaternion(
   );
 }
 
+export function applyAtmosphericRefractionDeg(trueAltitudeDeg: number): number {
+  if (trueAltitudeDeg < -1.5) return trueAltitudeDeg;
+  const h = Math.max(-0.5, trueAltitudeDeg);
+  const argDeg = h + 7.31 / (h + 4.4);
+  const rArcmin = 1.0 / Math.tan(argDeg * DEG_TO_RAD);
+  const fade = trueAltitudeDeg < 0 ? (trueAltitudeDeg + 1.5) / 1.5 : 1;
+  return trueAltitudeDeg + (rArcmin / 60) * fade;
+}
+
 export function rotateVecByQuaternion(
   q: QuaternionTuple,
   v: CartesianVec3

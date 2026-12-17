@@ -1,7 +1,6 @@
 import {
   BufferAttribute,
   BufferGeometry,
-  Color,
   DynamicDrawUsage,
   Group,
   InstancedBufferAttribute,
@@ -75,9 +74,9 @@ export class SatelliteLayer {
     this.group.add(this.mesh);
 
     this.trackMaterial = new LineBasicMaterial({
-      color: new Color(0x34d399),
+      vertexColors: true,
       transparent: true,
-      opacity: 0.82,
+      opacity: 0.86,
       depthWrite: false
     });
     this.group.renderOrder = 3;
@@ -100,7 +99,11 @@ export class SatelliteLayer {
     this.mesh.geometry.instanceCount = clamped;
   }
 
-  public setOrbitalTrack(points: readonly CartesianVec3[]): void {
+  public setOrbitalTrack(
+    points: readonly CartesianVec3[],
+    sunlitFlags: readonly boolean[] = [],
+    nightMode = false
+  ): void {
     if (this.trackLine) {
       this.group.remove(this.trackLine);
       this.trackLine.geometry.dispose();
@@ -109,16 +112,26 @@ export class SatelliteLayer {
     if (points.length < 2) return;
 
     const coords = new Float32Array(points.length * 3);
+    const colors = new Float32Array(points.length * 3);
+    const litRgb = nightMode ? [0.96, 0.28, 0.28] : [0.22, 0.87, 0.65];
+    const shadowRgb = nightMode ? [0.32, 0.06, 0.06] : [0.34, 0.42, 0.54];
+
     for (let i = 0; i < points.length; i += 1) {
       const pt = points[i];
       if (!pt) continue;
       coords[i * 3] = pt.x * PASS_TRACK_RADIUS;
       coords[i * 3 + 1] = pt.y * PASS_TRACK_RADIUS;
       coords[i * 3 + 2] = pt.z * PASS_TRACK_RADIUS;
+      const lit = sunlitFlags[i] ?? true;
+      const rgb = lit ? litRgb : shadowRgb;
+      colors[i * 3] = rgb[0] ?? 0.22;
+      colors[i * 3 + 1] = rgb[1] ?? 0.87;
+      colors[i * 3 + 2] = rgb[2] ?? 0.65;
     }
 
     const geometry = new BufferGeometry();
     geometry.setAttribute("position", new BufferAttribute(coords, 3));
+    geometry.setAttribute("color", new BufferAttribute(colors, 3));
     this.trackLine = new Line(geometry, this.trackMaterial);
     this.group.add(this.trackLine);
   }
@@ -140,7 +153,6 @@ export class SatelliteLayer {
     if (this.material.uniforms["uNightMode"]) {
       this.material.uniforms["uNightMode"].value = nightMode ? 1 : 0;
     }
-    this.trackMaterial.color.setHex(nightMode ? 0xef4444 : 0x34d399);
   }
 
   public dispose(): void {

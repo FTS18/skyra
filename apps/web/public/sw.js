@@ -1,4 +1,4 @@
-const CACHE_NAME = "skyra-offline-v2";
+const CACHE_NAME = "skyra-offline-v3";
 const CORE_SHELL_ASSETS = [
   "/",
   "/manifest.webmanifest",
@@ -7,7 +7,10 @@ const CORE_SHELL_ASSETS = [
   "/data/stars_names.json",
   "/data/stars_meta.json",
   "/data/constellations.json",
-  "/data/dsos.json"
+  "/data/dsos.json",
+  "/data/textures/milkyway.png",
+  "/data/textures/moon.jpg",
+  "/data/textures/saturn_ring.png"
 ];
 
 self.addEventListener("install", (event) => {

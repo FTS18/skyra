@@ -38,6 +38,14 @@ const CELESTRAK_URLS: Readonly<
 const MAX_RECORDS_RETURNED = 3500;
 const cache = new Map<string, CachedGroup>();
 
+export function getCachedTleRecords(): readonly TleRecord[] {
+  const liveAll = cache.get("all")?.records;
+  if (liveAll && liveAll.length > 0) return liveAll;
+  const liveStations = cache.get("stations")?.records;
+  if (liveStations && liveStations.length > 0) return liveStations;
+  return FALLBACK_TLE_RECORDS;
+}
+
 async function fetchCelesTrakGroup(
   group: "stations" | "visual" | "starlink"
 ): Promise<TleRecord[]> {

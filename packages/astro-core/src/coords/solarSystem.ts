@@ -1,4 +1,4 @@
-import { Body, Equator, Illumination } from "astronomy-engine";
+import { Body, Equator, Illumination, JupiterMoons } from "astronomy-engine";
 import { raDecToUnitCartesian, type CartesianVec3 } from "../catalogs/spatialGrid.ts";
 import {
   computeSkyQuaternion,
@@ -19,7 +19,19 @@ export interface SolarSystemTarget {
   readonly magnitude: number;
   readonly colorHex: string;
   readonly phaseFraction: number;
+  readonly ringTiltDeg?: number;
+  readonly distanceKm?: number;
 }
+
+const AU_TO_KM = 149_597_870.7;
+
+export interface GalileanMoonTarget {
+  readonly id: string;
+  readonly name: string;
+  readonly jupiterRadiiOffset: CartesianVec3;
+}
+
+const JUPITER_EQUATORIAL_RADIUS_AU = 0.00047789;
 
 interface BodyPreset {
   readonly id: string;
@@ -35,8 +47,30 @@ const TRACKED_BODIES: readonly BodyPreset[] = [
   { id: "venus", name: "Venus", body: Body.Venus, colorHex: "#fef08a" },
   { id: "mars", name: "Mars", body: Body.Mars, colorHex: "#f97316" },
   { id: "jupiter", name: "Jupiter", body: Body.Jupiter, colorHex: "#fed7aa" },
-  { id: "saturn", name: "Saturn", body: Body.Saturn, colorHex: "#fde047" }
+  { id: "saturn", name: "Saturn", body: Body.Saturn, colorHex: "#fde047" },
+  { id: "uranus", name: "Uranus", body: Body.Uranus, colorHex: "#67e8f9" },
+  { id: "neptune", name: "Neptune", body: Body.Neptune, colorHex: "#60a5fa" }
 ];
+
+export function getGalileanMoons(date: Date): readonly GalileanMoonTarget[] {
+  const moons = JupiterMoons(date);
+  const entries = [
+    { id: "io", name: "Io", vec: moons.io },
+    { id: "europa", name: "Europa", vec: moons.europa },
+    { id: "ganymede", name: "Ganymede", vec: moons.ganymede },
+    { id: "callisto", name: "Callisto", vec: moons.callisto }
+  ] as const;
+
+  return entries.map((entry) => ({
+    id: entry.id,
+    name: entry.name,
+    jupiterRadiiOffset: {
+      x: entry.vec.x / JUPITER_EQUATORIAL_RADIUS_AU,
+      y: entry.vec.z / JUPITER_EQUATORIAL_RADIUS_AU,
+      z: -entry.vec.y / JUPITER_EQUATORIAL_RADIUS_AU
+    }
+  }));
+}
 
 export function getSolarSystemTargets(
   date: Date,
@@ -61,7 +95,9 @@ export function getSolarSystemTargets(
       horizontal,
       magnitude: illum.mag,
       colorHex: preset.colorHex,
-      phaseFraction: illum.phase_fraction
+      phaseFraction: illum.phase_fraction,
+      ...(typeof illum.ring_tilt === "number" ? { ringTiltDeg: illum.ring_tilt } : {}),
+      ...(preset.id === "moon" ? { distanceKm: illum.geo_dist * AU_TO_KM } : {})
     };
   });
 }

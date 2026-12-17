@@ -7,10 +7,13 @@ import {
   LineBasicMaterial,
   LineLoop,
   LineSegments,
+  type Quaternion,
   Sprite,
   SpriteMaterial
 } from "three";
-import { horizontalToUnitCartesian } from "@skyra/astro-core";
+import { horizontalToUnitCartesian, raDecToUnitCartesian } from "@skyra/astro-core";
+
+export type GridMode = "off" | "altaz" | "equatorial" | "both";
 
 const GRID_RADIUS = 98;
 const CIRCLE_SEGMENTS = 128;
@@ -135,10 +138,64 @@ function createCompassSprite(spec: CompassSpec): Sprite {
   return sprite;
 }
 
+function createDecRing(decDeg: number, opacity: number, color: number): LineLoop {
+  const positions = new Float32Array(CIRCLE_SEGMENTS * 3);
+  for (let i = 0; i < CIRCLE_SEGMENTS; i += 1) {
+    const raHours = (i / CIRCLE_SEGMENTS) * 24;
+    const v = raDecToUnitCartesian(raHours, decDeg);
+    positions[i * 3] = v.x * GRID_RADIUS;
+    positions[i * 3 + 1] = v.y * GRID_RADIUS;
+    positions[i * 3 + 2] = v.z * GRID_RADIUS;
+  }
+  const geometry = new BufferGeometry();
+  geometry.setAttribute("position", new BufferAttribute(positions, 3));
+  const material = new LineBasicMaterial({ color, transparent: true, opacity });
+  return new LineLoop(geometry, material);
+}
+
+function createRaHourArc(raHours: number, opacity: number): Line {
+  const steps = 60;
+  const positions = new Float32Array((steps + 1) * 3);
+  for (let i = 0; i <= steps; i += 1) {
+    const decDeg = -80 + (i / steps) * 160;
+    const v = raDecToUnitCartesian(raHours, decDeg);
+    positions[i * 3] = v.x * GRID_RADIUS;
+    positions[i * 3 + 1] = v.y * GRID_RADIUS;
+    positions[i * 3 + 2] = v.z * GRID_RADIUS;
+  }
+  const geometry = new BufferGeometry();
+  geometry.setAttribute("position", new BufferAttribute(positions, 3));
+  const material = new LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity });
+  return new Line(geometry, material);
+}
+
+function createMeridianArc(): Line {
+  const steps = 90;
+  const positions = new Float32Array((steps + 1) * 3);
+  for (let i = 0; i <= steps; i += 1) {
+    const thetaDeg = (i / steps) * 180;
+    const altDeg = 90 - Math.abs(90 - thetaDeg);
+    const azDeg = thetaDeg <= 90 ? 0 : 180;
+    const v = horizontalToUnitCartesian(altDeg, azDeg);
+    positions[i * 3] = v.x * (GRID_RADIUS + 0.15);
+    positions[i * 3 + 1] = v.y * (GRID_RADIUS + 0.15);
+    positions[i * 3 + 2] = v.z * (GRID_RADIUS + 0.15);
+  }
+  const geometry = new BufferGeometry();
+  geometry.setAttribute("position", new BufferAttribute(positions, 3));
+  const material = new LineBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.48 });
+  const line = new Line(geometry, material);
+  line.renderOrder = 11;
+  return line;
+}
+
 export class HorizonOverlay {
   public readonly group = new Group();
   private readonly gridLinesGroup = new Group();
   private readonly fineGridGroup = new Group();
+  private readonly equatorialGroup = new Group();
+  private readonly meridianLine: Line;
+  private readonly eqMaterials: Array<{ mat: LineBasicMaterial; isEquator: boolean }> = [];
   private readonly gridMaterials: Array<{ mat: LineBasicMaterial; isHorizon: boolean }> = [];
   private readonly compassSprites: Array<{ sprite: Sprite; isNorth: boolean }> = [];
   private readonly disposables: Array<() => void> = [];
@@ -215,13 +272,68 @@ export class HorizonOverlay {
       ticksMat.dispose();
     });
 
+    for (const dec of [-60, -30, 0, 30, 60]) {
+      const isEquator = dec === 0;
+      const ring = createDecRing(dec, isEquator ? 0.34 : 0.18, isEquator ? 0x38bdf8 : 0x0284c7);
+      const mat = ring.material as LineBasicMaterial;
+      ring.renderOrder = 10;
+      this.equatorialGroup.add(ring);
+      this.eqMaterials.push({ mat, isEquator });
+      this.disposables.push(() => {
+        ring.geometry.dispose();
+        mat.dispose();
+      });
+    }
+
+    for (let ra = 0; ra < 24; ra += 2) {
+      const arc = createRaHourArc(ra, ra % 6 === 0 ? 0.24 : 0.14);
+      const mat = arc.material as LineBasicMaterial;
+      arc.renderOrder = 10;
+      this.equatorialGroup.add(arc);
+      this.eqMaterials.push({ mat, isEquator: false });
+      this.disposables.push(() => {
+        arc.geometry.dispose();
+        mat.dispose();
+      });
+    }
+
+    this.meridianLine = createMeridianArc();
+    this.disposables.push(() => {
+      this.meridianLine.geometry.dispose();
+      (this.meridianLine.material as LineBasicMaterial).dispose();
+    });
+
+    this.equatorialGroup.visible = false;
+    this.meridianLine.visible = false;
     this.group.add(this.gridLinesGroup);
     this.group.add(this.fineGridGroup);
+    this.group.add(this.equatorialGroup);
+    this.group.add(this.meridianLine);
   }
 
-  public setState(gridVisible: boolean, nightMode: boolean, fovDeg = 70): void {
-    this.gridLinesGroup.visible = gridVisible;
-    this.fineGridGroup.visible = gridVisible && fovDeg < 22;
+  public setState(
+    gridModeOrVisible: GridMode | boolean,
+    nightMode: boolean,
+    fovDeg = 70,
+    skyQuat?: Quaternion
+  ): void {
+    const mode: GridMode =
+      typeof gridModeOrVisible === "boolean"
+        ? gridModeOrVisible
+          ? "altaz"
+          : "off"
+        : gridModeOrVisible;
+    const showAltAz = mode === "altaz" || mode === "both";
+    const showEquatorial = mode === "equatorial" || mode === "both";
+
+    this.gridLinesGroup.visible = showAltAz;
+    this.fineGridGroup.visible = showAltAz && fovDeg < 22;
+    this.equatorialGroup.visible = showEquatorial;
+    this.meridianLine.visible = mode !== "off";
+    if (skyQuat) {
+      this.equatorialGroup.quaternion.copy(skyQuat);
+    }
+
     for (const entry of this.gridMaterials) {
       if (entry.isHorizon) {
         entry.mat.color.setHex(nightMode ? 0xdc2626 : 0x38bdf8);
@@ -230,6 +342,14 @@ export class HorizonOverlay {
         entry.mat.color.setHex(nightMode ? 0x991b1b : 0x64748b);
       }
     }
+    for (const entry of this.eqMaterials) {
+      if (entry.isEquator) {
+        entry.mat.color.setHex(nightMode ? 0xef4444 : 0x38bdf8);
+      } else {
+        entry.mat.color.setHex(nightMode ? 0x7f1d1d : 0x0284c7);
+      }
+    }
+    (this.meridianLine.material as LineBasicMaterial).color.setHex(nightMode ? 0xdc2626 : 0xf59e0b);
     for (const item of this.compassSprites) {
       item.sprite.material.color.setHex(
         nightMode ? (item.isNorth ? 0xf87171 : 0xb91c1c) : 0xffffff

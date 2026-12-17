@@ -109,7 +109,7 @@ void test("localSiderealTimeHours and solar system ephemeris return bounded valu
   assert.ok(lst >= 0 && lst < 24);
 
   const bodies = getSolarSystemTargets(date, { latitudeDeg: 19.076, longitudeDeg: 72.8777 });
-  assert.equal(bodies.length, 7);
+  assert.equal(bodies.length, 9);
   const sun = bodies.find((b) => b.id === "sun");
   assert.ok(sun !== undefined);
   assert.ok(sun.magnitude < -25);

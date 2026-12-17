@@ -27,7 +27,21 @@ interface CachedHipsTile {
   lastUsedFrame: number;
 }
 
-const HIPS_BASE_URL = "https://alasky.cds.unistra.fr/DSS/DSSColor";
+export type HipsSurveyBand = "dss" | "halpha" | "nir" | "mellinger";
+
+interface HipsSurveySpec {
+  readonly baseUrl: string;
+  readonly maxOrder: number;
+  readonly wideFovCutoff: number;
+}
+
+const SURVEY_SPECS: Record<HipsSurveyBand, HipsSurveySpec> = {
+  dss: { baseUrl: "https://alasky.cds.unistra.fr/DSS/DSSColor", maxOrder: 8, wideFovCutoff: 32 },
+  halpha: { baseUrl: "https://alasky.cds.unistra.fr/FinkbeinerHalpha", maxOrder: 3, wideFovCutoff: 88 },
+  nir: { baseUrl: "https://alasky.cds.unistra.fr/2MASS/Color", maxOrder: 8, wideFovCutoff: 38 },
+  mellinger: { baseUrl: "https://alasky.cds.unistra.fr/MellingerRGB", maxOrder: 4, wideFovCutoff: 95 }
+};
+
 const HIPS_RADIUS = 104;
 const TILE_GRID_SEGMENTS = 4;
 const MAX_CONCURRENT_FETCHES = 4;
@@ -89,12 +103,24 @@ export class HipsSurveyLayer {
   private readonly tiles = new Map<string, CachedHipsTile>();
   private readonly failedKeys = new Set<string>();
   private readonly pendingKeys = new Set<string>();
+  private activeBand: HipsSurveyBand = "dss";
   private activeFetches = 0;
   private frameCounter = 0;
   private disposed = false;
 
   public constructor() {
     this.group.renderOrder = -4;
+  }
+
+  public setBand(band: HipsSurveyBand): void {
+    if (this.activeBand === band) return;
+    this.activeBand = band;
+    for (const tile of this.tiles.values()) {
+      this.disposeTile(tile);
+    }
+    this.tiles.clear();
+    this.pendingKeys.clear();
+    this.failedKeys.clear();
   }
 
   public update(
@@ -108,14 +134,15 @@ export class HipsSurveyLayer {
     if (this.disposed) return;
     this.frameCounter += 1;
 
-    const surveyBlend = Math.max(0, Math.min(1, (32 - fovDeg) / 14));
+    const spec = SURVEY_SPECS[this.activeBand];
+    const surveyBlend = Math.max(0, Math.min(1, (spec.wideFovCutoff - fovDeg) / 14));
     if (surveyBlend <= 0.01 || daylightFade > 0.92) {
       this.group.visible = false;
       return;
     }
     this.group.visible = true;
 
-    const targetOrder = selectHipsOrder(fovDeg);
+    const targetOrder = Math.min(spec.maxOrder, selectHipsOrder(fovDeg));
     const visibleIds = queryVisibleHealpixTiles(targetOrder, lookEq, fovDeg, aspect);
     const visibleKeys = new Set<string>();
     const fallbackParentKeys = new Set<string>();
@@ -195,8 +222,9 @@ export class HipsSurveyLayer {
 
     this.pendingKeys.add(key);
     this.activeFetches += 1;
+    const bandSnapshot = this.activeBand;
     const dir = Math.floor(ipix / 10_000) * 10_000;
-    const url = `${HIPS_BASE_URL}/Norder${String(order)}/Dir${String(dir)}/Npix${String(ipix)}.jpg`;
+    const url = `${SURVEY_SPECS[bandSnapshot].baseUrl}/Norder${String(order)}/Dir${String(dir)}/Npix${String(ipix)}.jpg`;
 
     void fetch(url, { mode: "cors", signal: AbortSignal.timeout(8000) })
       .then(async (res) => {
@@ -205,7 +233,7 @@ export class HipsSurveyLayer {
         return createImageBitmap(blob);
       })
       .then((bitmap) => {
-        if (this.disposed) {
+        if (this.disposed || this.activeBand !== bandSnapshot) {
           bitmap.close();
           return;
         }

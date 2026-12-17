@@ -35,6 +35,7 @@ export interface SelectedSkyObject {
   readonly orbitHeightKm?: number;
   readonly speedKmS?: number;
   readonly rangeKm?: number;
+  readonly isSunlit?: boolean;
   readonly satelliteCategory?: SatelliteCategory;
 }
 
@@ -69,6 +70,7 @@ export function buildSelectedSatellite(
     orbitHeightKm: sat.orbitHeightKm,
     speedKmS: sat.speedKmS,
     rangeKm: sat.rangeKm,
+    isSunlit: sat.isSunlit,
     satelliteCategory: sat.category
   };
 }

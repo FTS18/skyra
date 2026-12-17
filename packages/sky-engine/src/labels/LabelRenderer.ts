@@ -1,18 +1,38 @@
 import { Quaternion, Vector3, type PerspectiveCamera } from "three";
 import {
+  CHINESE_MANSIONS,
+  CLASSICAL_GREEK_ASTERISMS,
   computeFramingMetrics,
   computeOcularMetrics,
   horizontalToUnitCartesian,
+  INDIAN_NAKSHATRAS,
   isMeteorShowerActive,
+  LUNAR_FEATURES,
+  selenographicToMoonLocal,
   type CartesianVec3,
   type CometTarget,
   type FramingConfig,
   type MeteorShowerTarget,
+  type PolarScopeAlignment,
+  type SkyCultureMode,
   type SolarSystemTarget
 } from "@skyra/astro-core";
 import type { ConstellationCatalogItem } from "../core/ConstellationLayer.ts";
 import type { DsoCatalogItem } from "../core/DsoLayer.ts";
+import type { OrreryLabelItem } from "../core/OrreryLayer.ts";
 import type { SatelliteVisibleEntry } from "../workers/satelliteProtocol.ts";
+
+export interface MoonSurfaceProjectionState {
+  readonly visible: boolean;
+  readonly centerEq: CartesianVec3;
+  readonly quaternion: Quaternion;
+  readonly radius: number;
+}
+
+export interface GalileanMoonLabelEntry {
+  readonly name: string;
+  readonly unitEq: CartesianVec3;
+}
 
 export interface NamedStarEntry {
   readonly id: number;
@@ -36,7 +56,7 @@ interface PlacedBox {
   y2: number;
 }
 
-const MAX_PLACED_LABELS = 92;
+const MAX_PLACED_LABELS = 112;
 const SKY_RADIUS = 100;
 const RETICLE_RADIUS = 14;
 const RETICLE_PADDING = 20;
@@ -72,7 +92,13 @@ export class LabelRenderer {
   private selectedLabel = "";
   private selectedIsWorldSpace = false;
   private framingConfig: FramingConfig | null = null;
+  private mountUnitEq: CartesianVec3 | null = null;
+  private mountLabel = "MOUNT";
+  private polarAlignment: PolarScopeAlignment | null = null;
+  private moonProjection: MoonSurfaceProjectionState | null = null;
+  private galileanMoons: readonly GalileanMoonLabelEntry[] = [];
   private selectedConstellationName = "";
+  private skyCulture: SkyCultureMode = "western";
   private enabled = true;
 
   public constructor(canvas: HTMLCanvasElement) {
@@ -128,6 +154,10 @@ export class LabelRenderer {
     this.selectedConstellationName = name ?? "";
   }
 
+  public setSkyCulture(culture: SkyCultureMode): void {
+    this.skyCulture = culture;
+  }
+
   public pickConstellationAtNdc(ndcX: number, ndcY: number): string | null {
     if (!this.enabled || this.width <= 0 || this.height <= 0) return null;
     const px = (ndcX * 0.5 + 0.5) * this.width;
@@ -142,6 +172,59 @@ export class LabelRenderer {
 
   public setFramingConfig(config: FramingConfig | null): void {
     this.framingConfig = config;
+  }
+
+  public setMountPointer(unitEq: CartesianVec3 | null, label = "MOUNT"): void {
+    this.mountUnitEq = unitEq;
+    this.mountLabel = label;
+  }
+
+  public setPolarAlignment(alignment: PolarScopeAlignment | null): void {
+    this.polarAlignment = alignment;
+  }
+
+  public setMoonProjectionState(state: MoonSurfaceProjectionState | null): void {
+    this.moonProjection = state;
+  }
+
+  public setGalileanMoons(entries: readonly GalileanMoonLabelEntry[]): void {
+    this.galileanMoons = entries;
+  }
+
+  public renderOrreryLabels(
+    camera: PerspectiveCamera,
+    items: readonly OrreryLabelItem[],
+    nightMode: boolean
+  ): void {
+    const ctx = this.ctx;
+    if (!ctx || this.width <= 0 || this.height <= 0) return;
+    ctx.setTransform(this.pixelRatio, 0, 0, this.pixelRatio, 0, 0);
+    ctx.clearRect(0, 0, this.width, this.height);
+    if (!this.enabled) return;
+
+    ctx.font = `500 11px ${this.fontSans}`;
+    ctx.textBaseline = "middle";
+    const occupied: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
+    for (const item of items) {
+      this.scratchVec.copy(item.worldPos).project(camera);
+      if (this.scratchVec.z > 1) continue;
+      const sx = (this.scratchVec.x * 0.5 + 0.5) * this.width;
+      let sy = (-this.scratchVec.y * 0.5 + 0.5) * this.height;
+      const w = ctx.measureText(item.name).width;
+      for (const box of occupied) {
+        if (sx + 9 < box.x2 && sx + 14 + w > box.x1 && sy - 14 < box.y2 && sy + 2 > box.y1) {
+          sy = box.y2 + 12;
+        }
+      }
+      if (sx < 24 || sx + w > this.width - 24 || sy < 68 || sy > this.height - 80) continue;
+      occupied.push({ x1: sx + 7, y1: sy - 14, x2: sx + 14 + w, y2: sy + 2 });
+      ctx.lineJoin = "round";
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = nightMode ? "rgba(10, 2, 4, 0.85)" : "rgba(4, 7, 15, 0.85)";
+      ctx.strokeText(item.name, sx + 9, sy - 6);
+      ctx.fillStyle = item.colorHex;
+      ctx.fillText(item.name, sx + 9, sy - 6);
+    }
   }
 
   public resize(width: number, height: number, pixelRatio: number): void {
@@ -181,6 +264,10 @@ export class LabelRenderer {
 
     if (this.framingConfig?.enabled) {
       this.drawFramingReticle(ctx, camera, this.framingConfig, nightMode);
+    }
+
+    if (this.mountUnitEq) {
+      this.drawMountCrosshair(ctx, camera, skyQuat, this.mountUnitEq, nightMode);
     }
 
     if (this.selectedPosition) {
@@ -226,6 +313,62 @@ export class LabelRenderer {
       ) {
         placedCount += 1;
       }
+    }
+
+    if (camera.fov < 10.5 && this.galileanMoons.length > 0) {
+      ctx.font = `500 10px ${this.fontSans}`;
+      const moonColor = nightMode ? "#fca5a5" : "#fef3c7";
+      for (const gm of this.galileanMoons) {
+        if (placedCount >= MAX_PLACED_LABELS) break;
+        if (this.tryDrawLabel(ctx, camera, skyQuat, gm.unitEq, gm.name, moonColor, placedCount, true)) {
+          placedCount += 1;
+        }
+      }
+      ctx.font = `500 11px ${this.fontSans}`;
+    }
+
+    if (camera.fov < 2.6 && this.moonProjection?.visible) {
+      const mProj = this.moonProjection;
+      const mLen = Math.hypot(mProj.centerEq.x, mProj.centerEq.y, mProj.centerEq.z) || 1;
+      const toEarthX = -mProj.centerEq.x / mLen;
+      const toEarthY = -mProj.centerEq.y / mLen;
+      const toEarthZ = -mProj.centerEq.z / mLen;
+      ctx.font = `500 9.5px ${this.fontSans}`;
+      for (const feat of LUNAR_FEATURES) {
+        if (placedCount >= MAX_PLACED_LABELS) break;
+        const local = selenographicToMoonLocal(feat.latDeg, feat.lonDeg);
+        this.scratchVec.set(local.x, local.y, local.z).applyQuaternion(mProj.quaternion);
+        const dotEarth =
+          this.scratchVec.x * toEarthX + this.scratchVec.y * toEarthY + this.scratchVec.z * toEarthZ;
+        if (dotEarth < 0.24) continue;
+
+        const wx = mProj.centerEq.x + this.scratchVec.x * mProj.radius;
+        const wy = mProj.centerEq.y + this.scratchVec.y * mProj.radius;
+        const wz = mProj.centerEq.z + this.scratchVec.z * mProj.radius;
+        const wLen = Math.hypot(wx, wy, wz) || 1;
+        const featColor = nightMode
+          ? "#fca5a5"
+          : feat.kind === "landing"
+            ? "#fcd34d"
+            : feat.kind === "crater"
+              ? "#e0f2fe"
+              : "#93c5fd";
+        if (
+          this.tryDrawLabel(
+            ctx,
+            camera,
+            skyQuat,
+            { x: wx / wLen, y: wy / wLen, z: wz / wLen },
+            feat.name,
+            featColor,
+            placedCount,
+            true
+          )
+        ) {
+          placedCount += 1;
+        }
+      }
+      ctx.font = `500 11px ${this.fontSans}`;
     }
 
     if (daylightFade < 0.7) {
@@ -339,43 +482,79 @@ export class LabelRenderer {
     }
 
     if ((showConstellations || this.selectedConstellationName.length > 0) && daylightFade < 0.75) {
-      const baseColor = nightMode ? "rgba(239, 68, 68, 0.52)" : "rgba(125, 211, 252, 0.56)";
-      const selColor = nightMode ? "#fecaca" : "#f8fafc";
-      for (const c of this.constellations) {
-        if (placedCount >= MAX_PLACED_LABELS) break;
-        const isSelectedConstellation =
-          this.selectedConstellationName.length > 0 &&
-          c.name.toLowerCase() === this.selectedConstellationName.toLowerCase();
-        if (!showConstellations && !isSelectedConstellation) continue;
-        ctx.font = isSelectedConstellation
-          ? `600 12px ${this.fontSans}`
-          : `500 10px ${this.fontSans}`;
-        const label = isSelectedConstellation
-          ? c.name.toUpperCase().split("").join(" ")
-          : c.name.toUpperCase();
-        if (
-          this.tryDrawLabel(
-            ctx,
-            camera,
-            skyQuat,
-            c.center,
-            label,
-            isSelectedConstellation ? selColor : baseColor,
-            placedCount,
-            true
-          )
-        ) {
-          const placed = this.placedBoxes[placedCount];
-          if (placed) {
-            this.constellationHitBoxes.push({
-              name: c.name,
-              x1: placed.x1 - 4,
-              y1: placed.y1 - 4,
-              x2: placed.x2 + 4,
-              y2: placed.y2 + 4
-            });
+      const showWestern = this.skyCulture === "western" || this.skyCulture === "both";
+      if (showWestern) {
+        const baseColor = nightMode ? "rgba(239, 68, 68, 0.52)" : "rgba(125, 211, 252, 0.56)";
+        const selColor = nightMode ? "#fecaca" : "#f8fafc";
+        for (const c of this.constellations) {
+          if (placedCount >= MAX_PLACED_LABELS) break;
+          const isSelectedConstellation =
+            this.selectedConstellationName.length > 0 &&
+            c.name.toLowerCase() === this.selectedConstellationName.toLowerCase();
+          if (!showConstellations && !isSelectedConstellation) continue;
+          ctx.font = isSelectedConstellation
+            ? `600 12px ${this.fontSans}`
+            : `500 10px ${this.fontSans}`;
+          const label = isSelectedConstellation
+            ? c.name.toUpperCase().split("").join(" ")
+            : c.name.toUpperCase();
+          if (
+            this.tryDrawLabel(
+              ctx,
+              camera,
+              skyQuat,
+              c.center,
+              label,
+              isSelectedConstellation ? selColor : baseColor,
+              placedCount,
+              true
+            )
+          ) {
+            const placed = this.placedBoxes[placedCount];
+            if (placed) {
+              this.constellationHitBoxes.push({
+                name: c.name,
+                x1: placed.x1 - 4,
+                y1: placed.y1 - 4,
+                x2: placed.x2 + 4,
+                y2: placed.y2 + 4
+              });
+            }
+            placedCount += 1;
           }
-          placedCount += 1;
+        }
+      }
+
+      if (showConstellations && (this.skyCulture === "nakshatras" || this.skyCulture === "both")) {
+        const nakColor = nightMode ? "rgba(248, 113, 113, 0.74)" : "rgba(252, 211, 77, 0.80)";
+        ctx.font = `500 10px ${this.fontSans}`;
+        for (const nak of INDIAN_NAKSHATRAS) {
+          if (placedCount >= MAX_PLACED_LABELS) break;
+          if (this.tryDrawLabel(ctx, camera, skyQuat, nak.center, nak.name, nakColor, placedCount)) {
+            placedCount += 1;
+          }
+        }
+      }
+
+      if (showConstellations && this.skyCulture === "chinese") {
+        const xiuColor = nightMode ? "rgba(248, 113, 113, 0.76)" : "rgba(45, 212, 191, 0.84)";
+        ctx.font = `500 10px ${this.fontSans}`;
+        for (const xiu of CHINESE_MANSIONS) {
+          if (placedCount >= MAX_PLACED_LABELS) break;
+          if (this.tryDrawLabel(ctx, camera, skyQuat, xiu.center, xiu.name, xiuColor, placedCount)) {
+            placedCount += 1;
+          }
+        }
+      }
+
+      if (showConstellations && this.skyCulture === "classical") {
+        const greekColor = nightMode ? "rgba(248, 113, 113, 0.76)" : "rgba(196, 181, 253, 0.84)";
+        ctx.font = `500 10px ${this.fontSans}`;
+        for (const grk of CLASSICAL_GREEK_ASTERISMS) {
+          if (placedCount >= MAX_PLACED_LABELS) break;
+          if (this.tryDrawLabel(ctx, camera, skyQuat, grk.center, grk.name, greekColor, placedCount)) {
+            placedCount += 1;
+          }
         }
       }
     }
@@ -711,12 +890,23 @@ export class LabelRenderer {
     const cx = this.width * 0.5;
     const cy = this.height * 0.5;
 
+    if (config.mode === "polar") {
+      this.drawPolarScopeReticle(ctx, cx, cy, halfFovTan, nightMode);
+      return;
+    }
+
+    if (config.mode === "telrad" || config.telradEnabled) {
+      this.drawTelradRings(ctx, cx, cy, halfFovTan);
+      if (config.mode === "telrad") return;
+    }
+
     if (config.mode === "eyepiece") {
       const apertureMm = config.telescopeApertureMm ?? 200;
       const scopeFocalMm = config.telescopeFocalLengthMm ?? 1200;
       const eyepieceMm = config.eyepieceFocalLengthMm ?? 25;
       const afovDeg = config.eyepieceAfovDeg ?? 52;
-      const ocular = computeOcularMetrics(apertureMm, scopeFocalMm, eyepieceMm, afovDeg);
+      const barlow = config.barlowFactor ?? 1;
+      const ocular = computeOcularMetrics(apertureMm, scopeFocalMm, eyepieceMm, afovDeg, barlow);
       const diamPx =
         (this.height * Math.tan((ocular.trueFovDeg * Math.PI) / 360)) / halfFovTan;
       const radiusPx = Math.max(18, diamPx * 0.5);
@@ -774,42 +964,229 @@ export class LabelRenderer {
       (this.height * Math.tan((metrics.fovWidthDeg * Math.PI) / 360)) / halfFovTan;
     const rectH =
       (this.height * Math.tan((metrics.fovHeightDeg * Math.PI) / 360)) / halfFovTan;
-    if (rectW < 10 || rectH < 10 || rectW > this.width * 2.5) return;
+    const cols = Math.max(1, Math.min(4, config.mosaicCols ?? 1));
+    const rows = Math.max(1, Math.min(4, config.mosaicRows ?? 1));
+    const overlapFrac = Math.max(0, Math.min(0.45, (config.mosaicOverlapPct ?? 15) / 100));
+    if (rectW < 8 || rectH < 8 || rectW * cols > this.width * 2.5) return;
+
+    const stepW = rectW * (1 - overlapFrac);
+    const stepH = rectH * (1 - overlapFrac);
+    const totalW = rectW + (cols - 1) * stepW;
+    const totalH = rectH + (rows - 1) * stepH;
+    const totalFovW = metrics.fovWidthDeg * (1 + (cols - 1) * (1 - overlapFrac));
+    const totalFovH = metrics.fovHeightDeg * (1 + (rows - 1) * (1 - overlapFrac));
 
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate((config.rotationDeg * Math.PI) / 180);
 
-    const hw = rectW * 0.5;
-    const hh = rectH * 0.5;
-    ctx.strokeStyle = nightMode ? "rgba(248, 113, 113, 0.85)" : "rgba(56, 189, 248, 0.82)";
-    ctx.lineWidth = 1.4;
-    ctx.strokeRect(-hw, -hh, rectW, rectH);
+    for (let r = 0; r < rows; r += 1) {
+      for (let c = 0; c < cols; c += 1) {
+        const px = (c - (cols - 1) * 0.5) * stepW;
+        const py = (r - (rows - 1) * 0.5) * stepH;
+        const hw = rectW * 0.5;
+        const hh = rectH * 0.5;
 
-    // Subtle rule-of-thirds composition guides when rectangle is large enough to inspect.
-    if (rectW > 72 && rectH > 54) {
-      ctx.strokeStyle = nightMode ? "rgba(248, 113, 113, 0.22)" : "rgba(56, 189, 248, 0.2)";
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(-hw + rectW / 3, -hh);
-      ctx.lineTo(-hw + rectW / 3, hh);
-      ctx.moveTo(-hw + (rectW * 2) / 3, -hh);
-      ctx.lineTo(-hw + (rectW * 2) / 3, hh);
-      ctx.moveTo(-hw, -hh + rectH / 3);
-      ctx.lineTo(hw, -hh + rectH / 3);
-      ctx.moveTo(-hw, -hh + (rectH * 2) / 3);
-      ctx.lineTo(hw, -hh + (rectH * 2) / 3);
-      ctx.stroke();
+        ctx.strokeStyle = nightMode ? "rgba(248, 113, 113, 0.82)" : "rgba(56, 189, 248, 0.82)";
+        ctx.lineWidth = cols > 1 || rows > 1 ? 1.2 : 1.4;
+        ctx.strokeRect(px - hw, py - hh, rectW, rectH);
+
+        if ((cols > 1 || rows > 1) && rectW > 34 && rectH > 24) {
+          ctx.font = `500 9.5px ${this.fontSans}`;
+          ctx.fillStyle = nightMode ? "rgba(252, 165, 165, 0.8)" : "rgba(186, 230, 253, 0.8)";
+          ctx.textBaseline = "top";
+          ctx.textAlign = "left";
+          ctx.fillText(`R${String(r + 1)}C${String(c + 1)}`, px - hw + 4, py - hh + 4);
+        }
+
+        if (cols === 1 && rows === 1 && rectW > 72 && rectH > 54) {
+          ctx.strokeStyle = nightMode ? "rgba(248, 113, 113, 0.22)" : "rgba(56, 189, 248, 0.2)";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(px - hw + rectW / 3, py - hh);
+          ctx.lineTo(px - hw + rectW / 3, py + hh);
+          ctx.moveTo(px - hw + (rectW * 2) / 3, py - hh);
+          ctx.lineTo(px - hw + (rectW * 2) / 3, py + hh);
+          ctx.moveTo(px - hw, py - hh + rectH / 3);
+          ctx.lineTo(px + hw, py - hh + rectH / 3);
+          ctx.moveTo(px - hw, py - hh + (rectH * 2) / 3);
+          ctx.lineTo(px + hw, py - hh + (rectH * 2) / 3);
+          ctx.stroke();
+        }
+      }
     }
 
     ctx.font = `500 10px ${this.fontSans}`;
     ctx.fillStyle = nightMode ? "#fca5a5" : "#bae6fd";
+    const topClipped = cy - totalH * 0.5 < 82;
+    ctx.textBaseline = topClipped ? "top" : "bottom";
+    ctx.textAlign = "left";
+    const header =
+      cols > 1 || rows > 1
+        ? `${String(cols)}×${String(rows)} Mosaic (${String(Math.round(overlapFrac * 100))}% ovl) · ${totalFovW.toFixed(1)}° × ${totalFovH.toFixed(1)}°`
+        : `${metrics.fovWidthDeg.toFixed(1)}° × ${metrics.fovHeightDeg.toFixed(1)}° · ${String(config.focalLengthMm)} mm`;
+    ctx.fillText(header, -totalW * 0.5 + 4, topClipped ? -totalH * 0.5 + 16 : -totalH * 0.5 - 5);
+    ctx.restore();
+  }
+
+  private drawMountCrosshair(
+    ctx: CanvasRenderingContext2D,
+    camera: PerspectiveCamera,
+    skyQuat: Quaternion,
+    unitEq: CartesianVec3,
+    nightMode: boolean
+  ): void {
+    const worldDir = this.scratchVec.set(unitEq.x, unitEq.y, unitEq.z).applyQuaternion(skyQuat).normalize();
+    const viewDir = worldDir.clone().transformDirection(camera.matrixWorldInverse);
+    if (viewDir.z >= 0) return;
+    const proj = worldDir.clone().multiplyScalar(SKY_RADIUS).project(camera);
+    if (proj.z > 1) return;
+    const sx = (proj.x * 0.5 + 0.5) * this.width;
+    const sy = (-proj.y * 0.5 + 0.5) * this.height;
+    if (sx < 16 || sx > this.width - 16 || sy < 60 || sy > this.height - 76) return;
+
+    ctx.save();
+    ctx.strokeStyle = nightMode ? "#f87171" : "#fbbf24";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(sx, sy, 12, 0, Math.PI * 2);
+    ctx.moveTo(sx - 18, sy);
+    ctx.lineTo(sx - 6, sy);
+    ctx.moveTo(sx + 6, sy);
+    ctx.lineTo(sx + 18, sy);
+    ctx.moveTo(sx, sy - 18);
+    ctx.lineTo(sx, sy - 6);
+    ctx.moveTo(sx, sy + 6);
+    ctx.lineTo(sx, sy + 18);
+    ctx.stroke();
+
+    ctx.font = `600 9.5px ${this.fontSans}`;
+    ctx.fillStyle = nightMode ? "#fecaca" : "#fef08a";
     ctx.textBaseline = "bottom";
-    ctx.fillText(
-      `${metrics.fovWidthDeg.toFixed(1)}° × ${metrics.fovHeightDeg.toFixed(1)}° · ${String(config.focalLengthMm)} mm`,
-      -hw + 4,
-      -hh - 5
-    );
+    ctx.textAlign = "center";
+    ctx.fillText(this.mountLabel, sx, sy - 15);
+    ctx.restore();
+  }
+
+  private drawTelradRings(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    halfFovTan: number
+  ): void {
+    const ringsDeg = [0.5, 2.0, 4.0] as const;
+    ctx.save();
+    ctx.strokeStyle = "rgba(239, 68, 68, 0.82)";
+    ctx.lineWidth = 1.25;
+    let outerRadius = 0;
+
+    for (const diamDeg of ringsDeg) {
+      const radiusPx = ((this.height * Math.tan((diamDeg * Math.PI) / 360)) / halfFovTan) * 0.5;
+      if (radiusPx < 4 || radiusPx > Math.max(this.width, this.height) * 1.4) continue;
+      outerRadius = Math.max(outerRadius, radiusPx);
+      ctx.beginPath();
+      ctx.arc(cx, cy, radiusPx, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    if (outerRadius > 20) {
+      const innerGap = Math.max(6, outerRadius * 0.14);
+      ctx.beginPath();
+      ctx.moveTo(cx - outerRadius * 1.15, cy);
+      ctx.lineTo(cx - innerGap, cy);
+      ctx.moveTo(cx + innerGap, cy);
+      ctx.lineTo(cx + outerRadius * 1.15, cy);
+      ctx.moveTo(cx, cy - outerRadius * 1.15);
+      ctx.lineTo(cx, cy - innerGap);
+      ctx.moveTo(cx, cy + innerGap);
+      ctx.lineTo(cx, cy + outerRadius * 1.15);
+      ctx.stroke();
+
+      ctx.font = `500 10px ${this.fontSans}`;
+      ctx.fillStyle = "rgba(252, 165, 165, 0.9)";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "bottom";
+      ctx.fillText("Telrad 0.5° · 2° · 4°", cx, Math.max(78, cy - outerRadius - 8));
+    }
+    ctx.restore();
+  }
+
+  private drawPolarScopeReticle(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    halfFovTan: number,
+    nightMode: boolean
+  ): void {
+    const outerRadius = Math.max(74, Math.min(this.width, this.height) * 0.28);
+    const polarisScale = (this.height * Math.tan((0.735 * Math.PI) / 180)) / halfFovTan;
+    const polarRadius = Math.max(outerRadius * 0.52, Math.min(outerRadius * 0.82, polarisScale * 0.5));
+
+    ctx.save();
+    ctx.strokeStyle = nightMode ? "rgba(248, 113, 113, 0.72)" : "rgba(56, 189, 248, 0.76)";
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.arc(cx, cy, outerRadius, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = nightMode ? "rgba(248, 113, 113, 0.42)" : "rgba(148, 163, 184, 0.48)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(cx, cy, polarRadius, 0, Math.PI * 2);
+    ctx.moveTo(cx - outerRadius * 1.06, cy);
+    ctx.lineTo(cx + outerRadius * 1.06, cy);
+    ctx.moveTo(cx, cy - outerRadius * 1.06);
+    ctx.lineTo(cx, cy + outerRadius * 1.06);
+    ctx.stroke();
+
+    for (let h = 0; h < 12; h += 1) {
+      const a = (h / 12) * Math.PI * 2;
+      const tickIn = h % 3 === 0 ? outerRadius - 10 : outerRadius - 5;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.sin(a) * tickIn, cy - Math.cos(a) * tickIn);
+      ctx.lineTo(cx + Math.sin(a) * outerRadius, cy - Math.cos(a) * outerRadius);
+      ctx.stroke();
+    }
+
+    ctx.font = `500 10px ${this.fontSans}`;
+    ctx.fillStyle = nightMode ? "rgba(252, 165, 165, 0.86)" : "rgba(203, 213, 225, 0.86)";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("12", cx, cy - outerRadius - 11);
+    ctx.fillText("6", cx, cy + outerRadius + 11);
+    ctx.fillText("3", cx + outerRadius + 11, cy);
+    ctx.fillText("9", cx - outerRadius - 11, cy);
+
+    if (this.polarAlignment) {
+      const rad = (this.polarAlignment.clockAngleDeg * Math.PI) / 180;
+      const px = cx + Math.sin(rad) * polarRadius;
+      const py = cy - Math.cos(rad) * polarRadius;
+      ctx.fillStyle = nightMode ? "#f87171" : "#fbbf24";
+      ctx.beginPath();
+      ctx.arc(px, py, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = nightMode ? "#fecaca" : "#fef08a";
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(px, py, 9, 0, Math.PI * 2);
+      ctx.stroke();
+
+      const kRad = (this.polarAlignment.kochabAngleDeg * Math.PI) / 180;
+      const kx = cx + Math.sin(kRad) * outerRadius;
+      const ky = cy - Math.cos(kRad) * outerRadius;
+      ctx.fillStyle = nightMode ? "#fca5a5" : "#38bdf8";
+      ctx.beginPath();
+      ctx.arc(kx, ky, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = nightMode ? "#fca5a5" : "#bae6fd";
+      ctx.textBaseline = "bottom";
+      ctx.fillText(
+        `${this.polarAlignment.poleName} HA ${this.polarAlignment.starHourAngleHours.toFixed(2)}h · Clock ${this.polarAlignment.clockHours.toFixed(1)}h · Pole Alt ${this.polarAlignment.poleAltitudeDeg.toFixed(1)}°`,
+        cx,
+        Math.max(82, cy - outerRadius - 24)
+      );
+    }
     ctx.restore();
   }
 }

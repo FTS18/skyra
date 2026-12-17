@@ -71,6 +71,8 @@ export function SearchPanel({ getTargets, onSelectTarget }: SearchPanelProps) {
         className="pointer-events-none absolute top-1/2 left-3 z-10 -translate-y-1/2 text-(--skyra-text-muted)"
       />
       <HudInput
+        id="skyra-sky-search"
+        name="skySearch"
         ref={inputRef}
         type="text"
         role="combobox"

@@ -1,7 +1,9 @@
 export const CATALOG_MAGIC = 0x534b5952;
-export const CATALOG_VERSION = 1;
+export const CATALOG_VERSION = 2;
+export const CATALOG_VERSION_V1 = 1;
 export const CATALOG_HEADER_BYTES = 16;
-export const STAR_RECORD_STRIDE_BYTES = 24;
+export const STAR_RECORD_STRIDE_V1 = 24;
+export const STAR_RECORD_STRIDE_BYTES = 36;
 
 export interface StarRecord {
   readonly id: number;
@@ -10,11 +12,15 @@ export interface StarRecord {
   readonly z: number;
   readonly magnitude: number;
   readonly bvColor: number;
+  readonly pmx?: number;
+  readonly pmy?: number;
+  readonly pmz?: number;
 }
 
 export interface DecodedStarCatalog {
   readonly count: number;
   readonly positions: Float32Array;
+  readonly velocities: Float32Array;
   readonly magnitudes: Float32Array;
   readonly bvColors: Float32Array;
   readonly ids: Uint32Array;
@@ -42,6 +48,9 @@ export function encodeStarCatalog(stars: readonly StarRecord[]): ArrayBuffer {
     view.setFloat32(offset + 12, star.magnitude, true);
     view.setFloat32(offset + 16, star.bvColor, true);
     view.setUint32(offset + 20, star.id, true);
+    view.setFloat32(offset + 24, star.pmx ?? 0, true);
+    view.setFloat32(offset + 28, star.pmy ?? 0, true);
+    view.setFloat32(offset + 32, star.pmz ?? 0, true);
     offset += STAR_RECORD_STRIDE_BYTES;
   }
 
@@ -60,18 +69,20 @@ export function decodeStarCatalog(buffer: ArrayBuffer): DecodedStarCatalog {
   }
 
   const version = view.getUint32(4, true);
-  if (version !== CATALOG_VERSION) {
+  if (version !== CATALOG_VERSION && version !== CATALOG_VERSION_V1) {
     throw new Error(`Unsupported star catalog version: ${String(version)}`);
   }
 
   const count = view.getUint32(8, true);
   const stride = view.getUint32(12, true);
+  const expectedStride = version === CATALOG_VERSION_V1 ? STAR_RECORD_STRIDE_V1 : STAR_RECORD_STRIDE_BYTES;
   const expectedBytes = CATALOG_HEADER_BYTES + count * stride;
-  if (stride !== STAR_RECORD_STRIDE_BYTES || buffer.byteLength < expectedBytes) {
+  if (stride !== expectedStride || buffer.byteLength < expectedBytes) {
     throw new Error("Corrupted star catalog dimensions");
   }
 
   const positions = new Float32Array(count * 3);
+  const velocities = new Float32Array(count * 3);
   const magnitudes = new Float32Array(count);
   const bvColors = new Float32Array(count);
   const ids = new Uint32Array(count);
@@ -85,8 +96,13 @@ export function decodeStarCatalog(buffer: ArrayBuffer): DecodedStarCatalog {
     magnitudes[i] = view.getFloat32(offset + 12, true);
     bvColors[i] = view.getFloat32(offset + 16, true);
     ids[i] = view.getUint32(offset + 20, true);
+    if (version === CATALOG_VERSION) {
+      velocities[posBase] = view.getFloat32(offset + 24, true);
+      velocities[posBase + 1] = view.getFloat32(offset + 28, true);
+      velocities[posBase + 2] = view.getFloat32(offset + 32, true);
+    }
     offset += stride;
   }
 
-  return { count, positions, magnitudes, bvColors, ids };
+  return { count, positions, velocities, magnitudes, bvColors, ids };
 }

@@ -13,10 +13,81 @@ export interface CompiledDso {
   readonly name: string;
   readonly dsoType: string;
   readonly dim: string;
+  readonly majArcmin?: number;
+  readonly minArcmin?: number;
+  readonly paDeg?: number;
   readonly magnitude: number;
   readonly raHours: number;
   readonly decDeg: number;
   readonly unitPosition: CartesianVec3;
+}
+
+interface OpenNgcGeometry {
+  readonly majArcmin: number;
+  readonly minArcmin: number;
+  readonly paDeg?: number;
+}
+
+function normalizeCatalogKey(raw: string): string {
+  return raw
+    .trim()
+    .toUpperCase()
+    .replace(/^(M|NGC|IC)\s*0*(\d+)/, "$1 $2");
+}
+
+function parseOpenNgcGeometry(openNgcCsv: string): Map<string, OpenNgcGeometry> {
+  const map = new Map<string, OpenNgcGeometry>();
+  const lines = openNgcCsv.split(/\r?\n/);
+  const header = lines[0]?.split(";") ?? [];
+  const idx = {
+    name: header.indexOf("Name"),
+    maj: header.indexOf("MajAx"),
+    min: header.indexOf("MinAx"),
+    pa: header.indexOf("PosAng"),
+    messier: header.indexOf("M"),
+    ngc: header.indexOf("NGC"),
+    ic: header.indexOf("IC"),
+    identifiers: header.indexOf("Identifiers")
+  };
+  if (idx.name < 0 || idx.maj < 0) return map;
+
+  for (let i = 1; i < lines.length; i += 1) {
+    const line = lines[i]?.trim();
+    if (!line) continue;
+    const cols = line.split(";");
+    const maj = Number.parseFloat(cols[idx.maj] ?? "");
+    if (!Number.isFinite(maj) || maj <= 0) continue;
+    const rawMin = idx.min >= 0 ? Number.parseFloat(cols[idx.min] ?? "") : Number.NaN;
+    const min = Number.isFinite(rawMin) && rawMin > 0 ? rawMin : maj;
+    const rawPa = idx.pa >= 0 ? Number.parseFloat(cols[idx.pa] ?? "") : Number.NaN;
+    const geom: OpenNgcGeometry = {
+      majArcmin: maj,
+      minArcmin: Math.min(maj, min),
+      ...(Number.isFinite(rawPa) ? { paDeg: rawPa } : {})
+    };
+
+    const nameKey = normalizeCatalogKey(cols[idx.name] ?? "");
+    if (nameKey) map.set(nameKey, geom);
+
+    const messierNum = idx.messier >= 0 ? cols[idx.messier]?.trim() : "";
+    if (messierNum && /^\d+$/.test(messierNum)) {
+      map.set(`M ${String(Number(messierNum))}`, geom);
+    }
+    const ngcNum = idx.ngc >= 0 ? cols[idx.ngc]?.trim() : "";
+    if (ngcNum && /^\d+$/.test(ngcNum)) {
+      map.set(`NGC ${String(Number(ngcNum))}`, geom);
+    }
+    const icNum = idx.ic >= 0 ? cols[idx.ic]?.trim() : "";
+    if (icNum && /^\d+$/.test(icNum)) {
+      map.set(`IC ${String(Number(icNum))}`, geom);
+    }
+    const idents = idx.identifiers >= 0 ? cols[idx.identifiers]?.split(",") ?? [] : [];
+    for (const ident of idents) {
+      const k = normalizeCatalogKey(ident);
+      if (k) map.set(k, geom);
+    }
+  }
+  return map;
 }
 
 interface GeoJsonCollection {
@@ -163,8 +234,13 @@ export function compileConstellations(
   return compiled;
 }
 
-export function compileDsos(brightJson: string, catalogJson: string): CompiledDso[] {
+export function compileDsos(
+  brightJson: string,
+  catalogJson: string,
+  openNgcCsv?: string
+): CompiledDso[] {
   const byId = new Map<string, CompiledDso>();
+  const ngcGeom = openNgcCsv ? parseOpenNgcGeometry(openNgcCsv) : new Map<string, OpenNgcGeometry>();
 
   const ingest = (raw: string) => {
     const col = JSON.parse(raw) as GeoJsonCollection;
@@ -189,12 +265,21 @@ export function compileDsos(brightJson: string, catalogJson: string): CompiledDs
       const commonName = rawName || MESSIER_COMMON_NAMES[desig] || "";
       const displayName = commonName && commonName !== desig ? `${desig} (${commonName})` : desig;
       const dim = typeof props["dim"] === "string" ? props["dim"].trim() : "";
+      const geom =
+        ngcGeom.get(normalizeCatalogKey(desig)) ?? ngcGeom.get(normalizeCatalogKey(id));
 
       byId.set(id, {
         id,
         name: displayName,
         dsoType,
         dim,
+        ...(geom
+          ? {
+              majArcmin: geom.majArcmin,
+              minArcmin: geom.minArcmin,
+              ...(geom.paDeg !== undefined ? { paDeg: geom.paDeg } : {})
+            }
+          : {}),
         magnitude: mag,
         raHours,
         decDeg,

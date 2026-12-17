@@ -11,6 +11,8 @@ void main() {
 `;
 
 export const MILKY_WAY_FRAGMENT_SHADER = `
+uniform sampler2D uMilkyWayMap;
+uniform float uHasMap;
 uniform float uVisibility;
 uniform float uNightMode;
 uniform float uHorizonClip;
@@ -40,7 +42,7 @@ float noise3(vec3 x) {
 float fbm(vec3 p) {
   float v = 0.0;
   float a = 0.5;
-  for (int i = 0; i < 6; i++) {
+  for (int i = 0; i < 4; i++) {
     v += a * noise3(p);
     p *= 2.08;
     a *= 0.5;
@@ -54,33 +56,38 @@ void main() {
   if (horizonFade <= 0.01) discard;
 
   vec3 eq = normalize(vEqDir);
-  vec3 galacticPole = normalize(vec3(-0.8676, 0.4559, 0.1980));
-  vec3 galacticCenter = normalize(vec3(-0.0548, -0.4849, 0.8728));
+  vec3 col = vec3(0.0);
+  float alpha = 0.0;
 
-  float b = dot(eq, galacticPole);
-  float band = exp(-b * b * 36.0);
-  float coreDot = max(dot(eq, galacticCenter), 0.0);
-  float coreBulge = pow(coreDot, 5.5) * 1.1;
-
-  float macroCloud = fbm(eq * 4.5);
-  float fineGrain = noise3(eq * 44.0) * 0.22 + noise3(eq * 92.0) * 0.12;
-  float riftMask = smoothstep(0.42, 0.64, fbm(eq * 11.5 + vec3(2.4, 1.1, 0.7)));
-  float greatRift = riftMask * exp(-b * b * 170.0);
-
-  float cloudIntensity = band * (0.48 + macroCloud * 0.92 + fineGrain) + coreBulge * 1.05;
-  float intensity = cloudIntensity * (1.0 - greatRift * 0.80);
-
-  vec3 outerArm = vec3(0.24, 0.35, 0.64);
-  vec3 warmCore = vec3(0.72, 0.52, 0.34);
-  vec3 col = mix(outerArm, warmCore, clamp(coreBulge * 0.85, 0.0, 1.0));
-  col *= 0.92 + fineGrain * 0.45;
+  if (uHasMap > 0.5) {
+    float raRad = atan(-eq.z, eq.x);
+    float decRad = asin(clamp(eq.y, -1.0, 1.0));
+    vec2 texUv = vec2(
+      fract(0.25 - raRad / 6.28318530718),
+      clamp(0.5 + decRad / 3.14159265359, 0.002, 0.998)
+    );
+    vec3 texSample = texture2D(uMilkyWayMap, texUv).rgb;
+    float lum = dot(texSample, vec3(0.299, 0.587, 0.114));
+    col = pow(texSample, vec3(0.92)) * vec3(0.94, 0.96, 1.06);
+    alpha = clamp(smoothstep(0.012, 0.55, lum) * uVisibility * horizonFade * 0.88, 0.0, 0.9);
+  } else {
+    vec3 galacticPole = normalize(vec3(-0.8676, 0.4559, 0.1980));
+    vec3 galacticCenter = normalize(vec3(-0.0548, -0.4849, 0.8728));
+    float b = dot(eq, galacticPole);
+    float band = exp(-b * b * 24.0);
+    float coreBulge = pow(max(dot(eq, galacticCenter), 0.0), 5.2) * 1.1;
+    float cloud = fbm(eq * 5.0);
+    float intensity = band * (0.4 + cloud * 0.8) + coreBulge;
+    col = mix(vec3(0.22, 0.34, 0.64), vec3(0.76, 0.56, 0.36), clamp(coreBulge, 0.0, 1.0));
+    alpha = clamp(intensity * uVisibility * horizonFade * 0.72, 0.0, 0.82);
+  }
 
   if (uNightMode > 0.5) {
     float lum = dot(col, vec3(0.299, 0.587, 0.114));
     col = vec3(lum * 1.35, lum * 0.08, lum * 0.05);
   }
 
-  float alpha = clamp(intensity * uVisibility * horizonFade * 0.78, 0.0, 0.85);
+  if (alpha <= 0.005) discard;
   gl_FragColor = vec4(col, alpha);
 }
 `;

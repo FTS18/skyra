@@ -83,6 +83,7 @@ function handlePropagate(simTimeMs: number, observer: ObserverLocation): void {
       rangeKm: state.rangeKm,
       orbitHeightKm: state.orbitHeightKm,
       speedKmS: state.speedKmS,
+      isSunlit: state.isSunlit,
       unitHorizontal: state.unitHorizontal
     });
   }

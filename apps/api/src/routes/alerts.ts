@@ -1,6 +1,7 @@
-import { FALLBACK_TLE_RECORDS, findNextPass, type ObserverLocation } from "@skyra/astro-core";
+import { findNextPass, type ObserverLocation } from "@skyra/astro-core";
 import { Hono } from "hono";
 import { z } from "zod";
+import { getCachedTleRecords } from "./tle.ts";
 
 export interface PassAlertWindow {
   readonly noradId: number;
@@ -43,7 +44,7 @@ function computeUpcomingAlerts(
   filterNoradIds?: readonly number[]
 ): PassAlertWindow[] {
   const from = new Date();
-  const candidates = FALLBACK_TLE_RECORDS.filter((tle) =>
+  const candidates = getCachedTleRecords().filter((tle) =>
     filterNoradIds ? filterNoradIds.includes(tle.noradId) : tle.category === "station"
   );
 
