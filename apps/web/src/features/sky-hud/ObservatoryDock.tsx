@@ -210,7 +210,7 @@ export function ObservatoryDock({
           onScroll={updateScrollEdges}
           onWheel={handleHorizontalWheel}
           style={scrollMaskStyle}
-          className="order-2 flex w-full min-w-0 items-center justify-around gap-1 overflow-x-auto overscroll-x-contain pt-1 touch-pan-x [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:order-1 md:w-auto md:max-w-44 md:snap-x md:snap-proximity md:[&>button]:snap-start md:justify-start md:pt-0 lg:max-w-84 xl:max-w-none"
+          className="order-2 flex w-full min-w-0 items-center justify-around gap-1 overflow-x-auto overscroll-x-contain pt-1 touch-pan-x [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:order-1 md:w-auto md:max-w-44 md:snap-x md:snap-proximity md:[&>button]:snap-start md:justify-start md:pt-0 lg:max-w-84 xl:max-w-84 2xl:max-w-84"
         >
           <HudButton
             variant="dock"
