@@ -32,12 +32,12 @@ const GALILEAN_MOON_COUNT = 4;
 const DEG_TO_RAD = Math.PI / 180;
 
 const PLANET_TEXTURES: readonly [string, number, string][] = [
-  ["jupiter", 0, "/data/textures/jupiter.jpg"],
-  ["mars", 1, "/data/textures/mars.jpg"],
-  ["venus", 2, "/data/textures/venus.jpg"],
-  ["uranus", 4, "/data/textures/uranus.jpg"],
-  ["neptune", 5, "/data/textures/neptune.jpg"],
-  ["mercury", 6, "/data/textures/mercury.jpg"]
+  ["jupiter", 0, "./data/textures/jupiter.jpg"],
+  ["mars", 1, "./data/textures/mars.jpg"],
+  ["venus", 2, "./data/textures/venus.jpg"],
+  ["uranus", 4, "./data/textures/uranus.jpg"],
+  ["neptune", 5, "./data/textures/neptune.jpg"],
+  ["mercury", 6, "./data/textures/mercury.jpg"]
 ];
 
 function createGlowTexture(): CanvasTexture {
@@ -153,7 +153,7 @@ export class SolarSystemLayer {
     this.moonMesh = new Mesh(new SphereGeometry(0.45, 48, 48), moonMat);
     this.moonMesh.renderOrder = 2;
     this.group.add(this.moonMesh);
-    this.attachTexture(loader, "/data/textures/moon.jpg", (tex) => {
+    this.attachTexture(loader, "./data/textures/moon.jpg", (tex) => {
       if (moonMat.uniforms["uMoonMap"]) moonMat.uniforms["uMoonMap"].value = tex;
       if (moonMat.uniforms["uHasMap"]) moonMat.uniforms["uHasMap"].value = 1;
     });
@@ -174,7 +174,7 @@ export class SolarSystemLayer {
     const saturnMesh = new Mesh(this.planetGeo, saturnMat);
     saturnMesh.scale.set(1, 0.9, 1);
     this.planetMeshes.set("saturn", saturnMesh);
-    this.attachTexture(loader, "/data/textures/saturn.jpg", (tex) => {
+    this.attachTexture(loader, "./data/textures/saturn.jpg", (tex) => {
       if (saturnMat.uniforms["uPlanetMap"]) saturnMat.uniforms["uPlanetMap"].value = tex;
       if (saturnMat.uniforms["uHasMap"]) saturnMat.uniforms["uHasMap"].value = 1;
     });
@@ -190,7 +190,7 @@ export class SolarSystemLayer {
     this.saturnRing = new Mesh(ringGeo, ringMat);
     this.saturnGroup.add(saturnMesh, this.saturnRing);
     this.group.add(this.saturnGroup);
-    this.attachTexture(loader, "/data/textures/saturn_ring.png", (tex) => {
+    this.attachTexture(loader, "./data/textures/saturn_ring.png", (tex) => {
       ringMat.map = tex;
       ringMat.needsUpdate = true;
     });

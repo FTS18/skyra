@@ -1,16 +1,16 @@
-const CACHE_NAME = "skyra-offline-v3";
+const CACHE_NAME = "skyra-offline-v4";
 const CORE_SHELL_ASSETS = [
-  "/",
-  "/manifest.webmanifest",
-  "/icons/skyra-icon.svg",
-  "/data/stars_base.bin",
-  "/data/stars_names.json",
-  "/data/stars_meta.json",
-  "/data/constellations.json",
-  "/data/dsos.json",
-  "/data/textures/milkyway.png",
-  "/data/textures/moon.jpg",
-  "/data/textures/saturn_ring.png"
+  "./",
+  "./manifest.webmanifest",
+  "./icons/skyra-icon.svg",
+  "./data/stars_base.bin",
+  "./data/stars_names.json",
+  "./data/stars_meta.json",
+  "./data/constellations.json",
+  "./data/dsos.json",
+  "./data/textures/milkyway.png",
+  "./data/textures/moon.jpg",
+  "./data/textures/saturn_ring.png"
 ];
 
 self.addEventListener("install", (event) => {
@@ -37,9 +37,9 @@ self.addEventListener("fetch", (event) => {
   if (url.pathname.startsWith("/api/")) return;
 
   const isStaticDataOrAsset =
-    url.pathname.startsWith("/data/") ||
-    url.pathname.startsWith("/assets/") ||
-    url.pathname.startsWith("/icons/");
+    url.pathname.includes("/data/") ||
+    url.pathname.includes("/assets/") ||
+    url.pathname.includes("/icons/");
 
   if (isStaticDataOrAsset) {
     event.respondWith(
@@ -67,7 +67,7 @@ self.addEventListener("fetch", (event) => {
           }
           return res;
         })
-        .catch(() => caches.match("/") || caches.match(request))
+        .catch(() => caches.match("./") || caches.match(request))
     );
   }
 });

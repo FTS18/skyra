@@ -113,11 +113,11 @@ export interface EnrichedSelection {
   readonly schedule: VisibilitySchedule;
 }
 
-const BASE_CATALOG_URL = "/data/stars_base.bin";
-const NAMES_URL = "/data/stars_names.json";
-const META_URL = "/data/stars_meta.json";
-const CONSTELLATIONS_URL = "/data/constellations.json";
-const DSOS_URL = "/data/dsos.json";
+const BASE_CATALOG_URL = "./data/stars_base.bin";
+const NAMES_URL = "./data/stars_names.json";
+const META_URL = "./data/stars_meta.json";
+const CONSTELLATIONS_URL = "./data/constellations.json";
+const DSOS_URL = "./data/dsos.json";
 const TLE_FEED_URL = apiUrl("/api/tle?group=all");
 const COMETS_FEED_URL = apiUrl("/api/comets");
 const DEFAULT_OBSERVER: ObserverLocation = { latitudeDeg: 19.076, longitudeDeg: 72.8777 };

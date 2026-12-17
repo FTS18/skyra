@@ -26,7 +26,7 @@ const subscribeSchema = z.object({
   longitudeDeg: z.number().min(-180).max(180),
   minAltitudeDeg: z.number().min(5).max(85).default(15),
   noradIds: z.array(z.number().int().positive()).max(12).optional(),
-  endpoint: z.string().url().optional()
+  endpoint: z.url().optional()
 });
 
 const upcomingQuerySchema = z.object({

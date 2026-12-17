@@ -2,7 +2,7 @@
   "name": "Skyra — 3D Interactive Planetarium",
   "short_name": "Skyra",
   "description": "High-precision 3D WebGL planetarium with real star catalogs, DSS2 photography, live satellites, and AR sky pointing.",
-  "start_url": "/",
+  "start_url": ".",
   "display": "standalone",
   "orientation": "any",
   "categories": ["education", "utilities"],
@@ -10,7 +10,7 @@
   "theme_color": "#050811",
   "icons": [
     {
-      "src": "/icons/skyra-icon.svg",
+      "src": "./icons/skyra-icon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any maskable"

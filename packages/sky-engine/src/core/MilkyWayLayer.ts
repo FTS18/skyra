@@ -15,7 +15,7 @@ import {
   MILKY_WAY_VERTEX_SHADER
 } from "../shaders/milkyWay.ts";
 
-const MILKY_WAY_TEXTURE_URL = "/data/textures/milkyway.png";
+const MILKY_WAY_TEXTURE_URL = "./data/textures/milkyway.png";
 
 export class MilkyWayLayer {
   public readonly mesh: Mesh<SphereGeometry, ShaderMaterial>;

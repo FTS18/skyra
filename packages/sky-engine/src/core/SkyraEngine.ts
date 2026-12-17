@@ -141,7 +141,9 @@ export class SkyraEngine {
 
   public constructor(options: SkyraEngineOptions) {
     this.observer = options.initialObserver ?? DEFAULT_OBSERVER;
-    this.tileBaseUrl = options.tileBaseUrl ?? "/data/tiles";
+    this.tileBaseUrl =
+      options.tileBaseUrl ??
+      (typeof window !== "undefined" ? new URL("./data/tiles", window.location.href).href : "./data/tiles");
     this.onTelemetry = options.onTelemetry;
     this.onSelectObject = options.onSelectObject;
     this.onTrackingChange = options.onTrackingChange;
