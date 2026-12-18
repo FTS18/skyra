@@ -12,11 +12,11 @@
   },
   "dependencies": {
     "@skyra/astro-core": "workspace:*",
-    "three": "^0.176.0"
+    "three": "^0.187.0"
   },
   "devDependencies": {
     "@skyra/config": "workspace:*",
-    "@types/three": "^0.176.0",
+    "@types/three": "^0.187.0",
     "eslint": "^9.25.1",
     "typescript": "^5.8.3"
   }

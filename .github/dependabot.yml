@@ -5,13 +5,46 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    groups:
+      capacitor:
+        patterns:
+          - "@capacitor/*"
+      three:
+        patterns:
+          - "three"
+          - "@types/three"
+      minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
+    ignore:
+      # Capacitor 9 requires Node.js >=24, incompatible with our Node 22 baseline.
+      - dependency-name: "@capacitor/*"
+        update-types: ["version-update:semver-major"]
+      # Keep Vite 6 until intentionally migrating build/Rolldown pipeline.
+      - dependency-name: "vite"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
+    groups:
+      github-actions:
+        patterns:
+          - "*"
 
   - package-ecosystem: "gradle"
     directory: "/apps/mobile/android"
     schedule:
       interval: "weekly"
+    groups:
+      android-gradle:
+        patterns:
+          - "*"
+    ignore:
+      # Keep Gradle 8.11.x and Kotlin 2.0.x aligned with AGP 8.7.2 / Capacitor 7.
+      - dependency-name: "gradle-wrapper"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "org.jetbrains.kotlin:kotlin-gradle-plugin"
+        versions: [">=2.1.0"]
