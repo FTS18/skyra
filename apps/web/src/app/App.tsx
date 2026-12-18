@@ -25,6 +25,7 @@ import { useDeviceSensors } from "../hooks/useDeviceSensors.ts";
 import { useSkyraEngine } from "../hooks/useSkyraEngine.ts";
 import { useWakeLockAndImmersive } from "../hooks/useWakeLockAndImmersive.ts";
 import { apiUrl } from "../lib/apiClient.ts";
+import { triggerHaptic } from "../lib/haptics.ts";
 import {
   loadObservationEntries,
   removeObservationEntry,
@@ -45,6 +46,17 @@ function formatSignedDeg(value: number): string {
 
 function formatWholeDeg(value: number): string {
   return String(Math.round(Math.abs(value) < 0.5 ? 0 : value));
+}
+
+function formatOpticsEquiv(fovDeg: number): string {
+  if (fovDeg < 2.2) return "~1200mm";
+  if (fovDeg < 5.5) return "~400mm";
+  if (fovDeg < 12) return "~200mm";
+  return "~10x binos";
+}
+
+interface BackBridgeWindow extends Window {
+  __skyraOnBack?: () => boolean;
 }
 
 export function App() {
@@ -120,16 +132,18 @@ export function App() {
 
   const { immersiveHudHidden, toggleImmersiveHud } = useWakeLockAndImmersive(true, true);
 
-  const [nightMode, setNightMode] = useState(false);
-  const [gridMode, setGridModeState] = useState<GridMode>("off");
-  const [lastActiveGridMode, setLastActiveGridMode] = useState<Exclude<GridMode, "off">>("altaz");
+  const [nightMode, setNightMode] = useState(initialPrefs.nightMode);
+  const [gridMode, setGridModeState] = useState<GridMode>(initialPrefs.gridMode);
+  const [lastActiveGridMode, setLastActiveGridMode] = useState<Exclude<GridMode, "off">>(
+    initialPrefs.gridMode === "off" ? "altaz" : initialPrefs.gridMode
+  );
   const [viewMode, setViewModeState] = useState<SkyViewMode>("sky");
   const [observationEntries, setObservationEntries] = useState<readonly ObservationEntry[]>([]);
-  const [labelsEnabled, setLabelsEnabled] = useState(true);
-  const [constellationsEnabled, setConstellationsEnabled] = useState(true);
-  const [constellationArtEnabled, setConstellationArtEnabled] = useState(false);
-  const [atmosphereEnabled, setAtmosphereEnabled] = useState(true);
-  const [satellitesEnabled, setSatellitesEnabled] = useState(true);
+  const [labelsEnabled, setLabelsEnabled] = useState(initialPrefs.labelsEnabled);
+  const [constellationsEnabled, setConstellationsEnabled] = useState(initialPrefs.constellationsEnabled);
+  const [constellationArtEnabled, setConstellationArtEnabled] = useState(initialPrefs.constellationArtEnabled);
+  const [atmosphereEnabled, setAtmosphereEnabled] = useState(initialPrefs.atmosphereEnabled);
+  const [satellitesEnabled, setSatellitesEnabled] = useState(initialPrefs.satellitesEnabled);
   const [bortleClass, setBortleState] = useState(initialPrefs.bortleClass);
   const [wizardEquipment, setWizardEquipment] = useState<ObservingEquipment>("all");
   const [observerState, setObserverState] = useState<ObserverLocation>(initialPrefs.observer);
@@ -187,9 +201,9 @@ export function App() {
       telradEnabled: false
     };
   });
-  const [skyCulture, setSkyCultureState] = useState<SkyCultureMode>("western");
-  const [horizonProfile, setHorizonProfileState] = useState<HorizonProfile>("rural");
-  const [hipsBand, setHipsBandState] = useState<HipsSurveyBand>("dss");
+  const [skyCulture, setSkyCultureState] = useState<SkyCultureMode>(initialPrefs.skyCulture);
+  const [horizonProfile, setHorizonProfileState] = useState<HorizonProfile>(initialPrefs.horizonProfile);
+  const [hipsBand, setHipsBandState] = useState<HipsSurveyBand>(initialPrefs.hipsBand);
   const [shareCopied, setShareCopied] = useState(false);
   const [showPerfOverlay, setShowPerfOverlay] = useState(false);
   const [announcement, setAnnouncement] = useState("");
@@ -258,6 +272,14 @@ export function App() {
   }, [hipsBand, setHipsSurveyBand]);
 
   useEffect(() => {
+    setSkyCulture(skyCulture);
+  }, [setSkyCulture, skyCulture]);
+
+  useEffect(() => {
+    setHorizonProfile(horizonProfile);
+  }, [horizonProfile, setHorizonProfile]);
+
+  useEffect(() => {
     setLabelsVisible(labelsEnabled);
   }, [labelsEnabled, setLabelsVisible]);
 
@@ -294,9 +316,32 @@ export function App() {
       lon: observerState.longitudeDeg,
       label: locationLabel,
       bortle: bortleClass,
-      night: nightMode
+      night: nightMode,
+      labels: labelsEnabled,
+      constellations: constellationsEnabled,
+      constellationArt: constellationArtEnabled,
+      atmosphere: atmosphereEnabled,
+      satellites: satellitesEnabled,
+      gridMode,
+      skyCulture,
+      horizonProfile,
+      hipsBand
     });
-  }, [bortleClass, locationLabel, nightMode, observerState]);
+  }, [
+    atmosphereEnabled,
+    bortleClass,
+    constellationArtEnabled,
+    constellationsEnabled,
+    gridMode,
+    hipsBand,
+    horizonProfile,
+    labelsEnabled,
+    locationLabel,
+    nightMode,
+    observerState,
+    satellitesEnabled,
+    skyCulture
+  ]);
 
   useEffect(() => {
     if (appliedDeepTargetRef.current) return;
@@ -337,6 +382,7 @@ export function App() {
 
   useEffect(() => {
     if (selectedObject) {
+      triggerHaptic("light");
       document.title = `${selectedObject.name} — Skyra`;
       setAnnouncement(
         `Selected ${selectedObject.name}, magnitude ${selectedObject.magnitude.toFixed(1)}`
@@ -346,6 +392,41 @@ export function App() {
       setAnnouncement("");
     }
   }, [selectedObject]);
+
+  useEffect(() => {
+    const win = window as BackBridgeWindow;
+    win.__skyraOnBack = () => {
+      if (mobileSearchOpen) {
+        triggerHaptic("light");
+        setMobileSearchOpen(false);
+        return true;
+      }
+      if (plannerOpen) {
+        triggerHaptic("light");
+        setPlannerOpen(false);
+        return true;
+      }
+      if (selectedObject) {
+        triggerHaptic("light");
+        clearSelection();
+        return true;
+      }
+      if (viewMode === "orrery") {
+        triggerHaptic("light");
+        setViewModeState("sky");
+        return true;
+      }
+      if (immersiveHudHidden) {
+        triggerHaptic("light");
+        toggleImmersiveHud();
+        return true;
+      }
+      return false;
+    };
+    return () => {
+      delete win.__skyraOnBack;
+    };
+  }, [clearSelection, immersiveHudHidden, mobileSearchOpen, plannerOpen, selectedObject, toggleImmersiveHud, viewMode]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -398,6 +479,7 @@ export function App() {
         detail.direction === "in"
           ? Math.max(0.25, telemetry.fovDeg * 0.72)
           : Math.min(120, telemetry.fovDeg * 1.38);
+      triggerHaptic("light");
       setFovDeg(next);
       showToast(`FOV ${next < 1 ? next.toFixed(2) : next.toFixed(0)}°`);
     };
@@ -432,6 +514,24 @@ export function App() {
         className="pointer-events-none absolute inset-0 h-full w-full"
       />
 
+      {viewMode === "sky" && telemetry.fovDeg < 18 && !framing.enabled && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 flex items-center justify-center"
+        >
+          <svg
+            width="28"
+            height="28"
+            viewBox="0 0 28 28"
+            fill="none"
+            className="text-sky-300/45"
+          >
+            <circle cx="14" cy="14" r="7" stroke="currentColor" strokeWidth="1" />
+            <path d="M14 2V7M14 21V26M2 14H7M21 14H26" stroke="currentColor" strokeWidth="1" />
+          </svg>
+        </div>
+      )}
+
       <div className="sr-only" aria-live="polite">
         {announcement}
       </div>
@@ -453,12 +553,13 @@ export function App() {
               variant="surface"
               shape="pill"
               onClick={() => {
+                triggerHaptic("light");
                 const next =
                   QUICK_FOV_STOPS.find((stop) => stop < telemetry.fovDeg - 2) ?? QUICK_FOV_STOPS[0];
                 setFovDeg(next);
               }}
               aria-label={`Field of view ${telemetry.fovDeg.toFixed(1)} degrees, tap to zoom`}
-              title="Tap to cycle FOV"
+              title={`Tap to cycle FOV${telemetry.fovDeg < 18 ? ` (${formatOpticsEquiv(telemetry.fovDeg)})` : ""}`}
               className="h-9 min-h-0 shrink-0 gap-1 whitespace-nowrap px-2.5 text-[10px] tabular-nums transition-transform active:scale-95"
             >
               <ZoomIn size={11} strokeWidth={1.5} className="shrink-0 text-(--skyra-accent)" aria-hidden="true" />
@@ -513,6 +614,7 @@ export function App() {
                 void clipboard.writeText(url).catch(() => undefined);
               }
               setShareCopied(true);
+              triggerHaptic("success");
               setAnnouncement("Shareable sky link copied to clipboard");
               showToast("Share link copied");
               window.setTimeout(() => {
@@ -588,6 +690,7 @@ export function App() {
                       rotateVecByQuaternion(q, calibrationTarget.unitPosition)
                     );
                     alignAzimuthToTarget(hor.azimuthDeg, telemetry.azimuthDeg);
+                    triggerHaptic("success");
                     showToast(`Compass aligned to ${calibrationTarget.name}`);
                   }}
                   aria-label={`Align compass to ${calibrationTarget.name}`}
@@ -765,7 +868,10 @@ export function App() {
           <HudButton
             variant="surface"
             shape="pill"
-            onClick={toggleImmersiveHud}
+            onClick={() => {
+              triggerHaptic("light");
+              toggleImmersiveHud();
+            }}
             aria-label="Restore sky HUD controls"
             className="min-h-10 gap-1.5 px-3 text-xs opacity-75 hover:opacity-100"
           >
@@ -812,6 +918,8 @@ export function App() {
                   savedAtMs: Date.now()
                 };
                 void upsertObservationEntry(entry).then(setObservationEntries);
+                triggerHaptic("success");
+                showToast(`Saved ${displaySelection.target.name} to log`);
                 setAnnouncement(`Saved ${displaySelection.target.name} to observation log`);
               }}
               onJumpToNextPass={(noradId) => {
@@ -837,6 +945,7 @@ export function App() {
           >
             View Alt {formatSignedDeg(telemetry.altitudeDeg)}° · Az {formatSignedDeg(telemetry.azimuthDeg)}° · FOV{" "}
             {telemetry.fovDeg < 1 ? telemetry.fovDeg.toFixed(2) : telemetry.fovDeg.toFixed(1)}°
+            {telemetry.fovDeg < 18 ? ` · ${formatOpticsEquiv(telemetry.fovDeg)}` : ""}
           </p>
 
           <div className="order-1 flex w-full min-w-0 max-w-full justify-center lg:order-2 lg:flex-1 lg:justify-center">
@@ -856,47 +965,59 @@ export function App() {
               simulationTimeMs={telemetry.simulationTimeMs}
               lstHours={telemetry.lstHours}
               onOpenSearch={() => {
+                triggerHaptic("light");
                 setMobileSearchOpen(true);
               }}
               onResetToNow={() => {
                 showToast("Reset to live time");
               }}
               onToggleLabels={() => {
+                triggerHaptic("light");
                 setLabelsEnabled((prev) => !prev);
               }}
               onToggleConstellations={() => {
+                triggerHaptic("light");
                 setConstellationsEnabled((prev) => !prev);
               }}
               onToggleConstellationArt={() => {
+                triggerHaptic("light");
                 const next = !constellationArtEnabled;
                 setConstellationArtEnabled(next);
                 showToast(next ? "Constellation artwork on" : "Constellation artwork off");
               }}
               onToggleGrid={() => {
+                triggerHaptic("light");
                 const next = gridMode === "off" ? lastActiveGridMode : "off";
                 setGridModeState(next);
                 showToast(next === "off" ? "Grid hidden" : "Coordinate grid shown");
               }}
               onToggleAtmosphere={() => {
+                triggerHaptic("light");
                 setAtmosphereEnabled((prev) => !prev);
               }}
               onToggleSatellites={() => {
+                triggerHaptic("light");
                 setSatellitesEnabled((prev) => !prev);
               }}
               onToggleGyro={() => {
+                triggerHaptic("medium");
                 void toggleGyro();
               }}
               onToggleAr={() => {
+                triggerHaptic("medium");
                 void toggleAr();
               }}
               onToggleImmersiveHud={() => {
+                triggerHaptic("light");
                 toggleImmersiveHud();
                 showToast("Tap Show HUD to restore controls");
               }}
               onTogglePlanner={() => {
+                triggerHaptic("light");
                 setPlannerOpen((prev) => !prev);
               }}
               onToggleNightMode={() => {
+                triggerHaptic("light");
                 const next = !nightMode;
                 setNightMode(next);
                 showToast(next ? "Normal night sky preview" : "Daylight sky restored");

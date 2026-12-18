@@ -1,10 +1,20 @@
-import type { ObserverLocation } from "@skyra/astro-core";
+import type { ObserverLocation, SkyCultureMode } from "@skyra/astro-core";
+import type { GridMode, HipsSurveyBand, HorizonProfile } from "@skyra/sky-engine";
 
 export interface InitialViewPreferences {
   readonly observer: ObserverLocation;
   readonly locationLabel: string;
   readonly bortleClass: number;
   readonly nightMode: boolean;
+  readonly labelsEnabled: boolean;
+  readonly constellationsEnabled: boolean;
+  readonly constellationArtEnabled: boolean;
+  readonly atmosphereEnabled: boolean;
+  readonly satellitesEnabled: boolean;
+  readonly gridMode: GridMode;
+  readonly skyCulture: SkyCultureMode;
+  readonly horizonProfile: HorizonProfile;
+  readonly hipsBand: HipsSurveyBand;
   readonly fovDeg?: number;
   readonly simulationTimeMs?: number;
   readonly targetName?: string;
@@ -16,7 +26,21 @@ export interface PersistedPreferences {
   readonly label: string;
   readonly bortle: number;
   readonly night: boolean;
+  readonly labels?: boolean;
+  readonly constellations?: boolean;
+  readonly constellationArt?: boolean;
+  readonly atmosphere?: boolean;
+  readonly satellites?: boolean;
+  readonly gridMode?: GridMode;
+  readonly skyCulture?: SkyCultureMode;
+  readonly horizonProfile?: HorizonProfile;
+  readonly hipsBand?: HipsSurveyBand;
 }
+
+const VALID_GRID_MODES = new Set<GridMode>(["off", "altaz", "equatorial"]);
+const VALID_CULTURES = new Set<SkyCultureMode>(["western", "nakshatras", "chinese", "classical", "both"]);
+const VALID_HORIZONS = new Set<HorizonProfile>(["rural", "mountain", "urban", "flat"]);
+const VALID_HIPS_BANDS = new Set<HipsSurveyBand>(["dss", "halpha", "nir", "mellinger"]);
 
 const STORAGE_KEY = "skyra.prefs.v1";
 const DEFAULT_LOCATION: ObserverLocation = { latitudeDeg: 19.076, longitudeDeg: 72.8777 };
@@ -53,7 +77,16 @@ function readStoredPreferences(): PersistedPreferences | null {
         typeof parsed.bortle === "number" && parsed.bortle >= 1 && parsed.bortle <= 9
           ? parsed.bortle
           : 2,
-      night: parsed.night === true
+      night: parsed.night === true,
+      ...(typeof parsed.labels === "boolean" ? { labels: parsed.labels } : {}),
+      ...(typeof parsed.constellations === "boolean" ? { constellations: parsed.constellations } : {}),
+      ...(typeof parsed.constellationArt === "boolean" ? { constellationArt: parsed.constellationArt } : {}),
+      ...(typeof parsed.atmosphere === "boolean" ? { atmosphere: parsed.atmosphere } : {}),
+      ...(typeof parsed.satellites === "boolean" ? { satellites: parsed.satellites } : {}),
+      ...(parsed.gridMode && VALID_GRID_MODES.has(parsed.gridMode) ? { gridMode: parsed.gridMode } : {}),
+      ...(parsed.skyCulture && VALID_CULTURES.has(parsed.skyCulture) ? { skyCulture: parsed.skyCulture } : {}),
+      ...(parsed.horizonProfile && VALID_HORIZONS.has(parsed.horizonProfile) ? { horizonProfile: parsed.horizonProfile } : {}),
+      ...(parsed.hipsBand && VALID_HIPS_BANDS.has(parsed.hipsBand) ? { hipsBand: parsed.hipsBand } : {})
     };
   } catch {
     return null;
@@ -115,6 +148,15 @@ export function loadInitialViewPreferences(): InitialViewPreferences {
     locationLabel,
     bortleClass,
     nightMode,
+    labelsEnabled: stored?.labels ?? true,
+    constellationsEnabled: stored?.constellations ?? true,
+    constellationArtEnabled: stored?.constellationArt ?? false,
+    atmosphereEnabled: stored?.atmosphere ?? true,
+    satellitesEnabled: stored?.satellites ?? true,
+    gridMode: stored?.gridMode ?? "off",
+    skyCulture: stored?.skyCulture ?? "western",
+    horizonProfile: stored?.horizonProfile ?? "rural",
+    hipsBand: stored?.hipsBand ?? "dss",
     ...(fovDeg !== undefined ? { fovDeg } : {}),
     ...(simulationTimeMs !== undefined ? { simulationTimeMs } : {}),
     ...(targetName ? { targetName } : {})

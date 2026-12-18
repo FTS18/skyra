@@ -1,10 +1,13 @@
 package app.skyra.planetarium;
 
+import android.os.Build;
 import android.os.Bundle;
+import android.view.HapticFeedbackConstants;
 import android.view.KeyEvent;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
+import androidx.activity.OnBackPressedCallback;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
@@ -26,6 +29,28 @@ public class MainActivity extends BridgeActivity {
     if (webView != null) {
       webView.addJavascriptInterface(new SkyraNativeBridge(), "SkyraNative");
     }
+
+    getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+      @Override
+      public void handleOnBackPressed() {
+        WebView wv = getBridge() != null ? getBridge().getWebView() : null;
+        if (wv == null) {
+          setEnabled(false);
+          getOnBackPressedDispatcher().onBackPressed();
+          setEnabled(true);
+          return;
+        }
+        wv.evaluateJavascript("Boolean(window.__skyraOnBack && window.__skyraOnBack())", value -> {
+          if (!"true".equals(value)) {
+            runOnUiThread(() -> {
+              setEnabled(false);
+              getOnBackPressedDispatcher().onBackPressed();
+              setEnabled(true);
+            });
+          }
+        });
+      }
+    });
   }
 
   @Override
@@ -90,6 +115,21 @@ public class MainActivity extends BridgeActivity {
     @JavascriptInterface
     public void setVolumeZoomEnabled(boolean enabled) {
       hardwareVolumeZoomEnabled = enabled;
+    }
+
+    @JavascriptInterface
+    public void triggerHaptic(String kind) {
+      runOnUiThread(() -> {
+        WebView webView = getBridge() != null ? getBridge().getWebView() : null;
+        if (webView == null) return;
+        int code = HapticFeedbackConstants.CLOCK_TICK;
+        if ("success".equals(kind) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+          code = HapticFeedbackConstants.CONFIRM;
+        } else if ("medium".equals(kind) || "success".equals(kind)) {
+          code = HapticFeedbackConstants.CONTEXT_CLICK;
+        }
+        webView.performHapticFeedback(code);
+      });
     }
   }
 }

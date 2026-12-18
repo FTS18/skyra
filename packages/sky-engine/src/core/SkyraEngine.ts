@@ -204,6 +204,10 @@ export class SkyraEngine {
       onPick: (ndcX, ndcY, isTouch) => {
         if (this.viewMode === "orrery") return;
         void this.handlePick(ndcX, ndcY, isTouch);
+      },
+      onDoubleTap: (ndcX, ndcY, isTouch) => {
+        if (this.viewMode === "orrery") return;
+        void this.handleDoubleTap(ndcX, ndcY, isTouch);
       }
     });
 
@@ -635,6 +639,56 @@ export class SkyraEngine {
       return;
     }
     this.onSelectObject?.(hit);
+  }
+
+  private async handleDoubleTap(ndcX: number, ndcY: number, isTouch: boolean): Promise<void> {
+    const view = this.skyCamera.getViewState();
+    const daylightFade = this.computeEffectiveDaylightFade();
+    const maxMag = computeStarLimitingMagnitude(
+      this.skyCamera.threeCamera.fov,
+      this.bortleFactor,
+      daylightFade
+    );
+    const refractionActive = this.atmosphereVisible && !this.arMode;
+    const pickResult = await pickSkyObjectAtNdc(
+      ndcX,
+      ndcY,
+      this.skyCamera.threeCamera,
+      this.skyGroup.quaternion,
+      this.cachedTargets,
+      this.cachedDsos,
+      this.satelliteController.getVisibleSatellites(),
+      this.namesById,
+      this.workerClient,
+      maxMag,
+      this.cachedComets,
+      METEOR_SHOWERS,
+      {
+        isTouch,
+        viewportHeightPx: this.renderer.domElement.clientHeight,
+        refractionActive
+      }
+    );
+    if (this.disposed) return;
+
+    const hit = pickResult.object;
+    if (hit) {
+      const alt = refractionActive
+        ? applyAtmosphericRefractionDeg(hit.horizontal.altitudeDeg)
+        : hit.horizontal.altitudeDeg;
+      const targetFov = Math.max(1.2, Math.min(view.fovDeg * 0.45, 8));
+      this.selectedPlanetId = hit.kind === "planet" ? hit.id : null;
+      this.labelRenderer?.setSelectedTarget(hit.unitPosition, hit.name, hit.kind === "satellite");
+      this.skyCamera.flyToHorizontal(alt, hit.horizontal.azimuthDeg, targetFov);
+      this.onSelectObject?.({
+        ...hit,
+        horizontal: { ...hit.horizontal, altitudeDeg: alt }
+      });
+      return;
+    }
+
+    const nextFov = view.fovDeg > 50 ? 26 : view.fovDeg > 14 ? 6 : 78;
+    this.skyCamera.flyToHorizontal(view.altitudeDeg, view.azimuthDeg, nextFov);
   }
 
   private updateLodTiles(): void {

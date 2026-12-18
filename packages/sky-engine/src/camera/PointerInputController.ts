@@ -2,6 +2,7 @@ export interface PointerInputHandlers {
   readonly onDrag: (dx: number, dy: number, viewportHeight: number) => void;
   readonly onZoom: (wheelDeltaY: number) => void;
   readonly onPick: (ndcX: number, ndcY: number, isTouch: boolean) => void;
+  readonly onDoubleTap?: (ndcX: number, ndcY: number, isTouch: boolean) => void;
 }
 
 interface TrackedPointer {
@@ -13,6 +14,8 @@ const MOUSE_PICK_THRESHOLD_PX = 6;
 const TOUCH_PICK_THRESHOLD_PX = 14;
 const TOUCH_DRAG_SENSITIVITY = 1.48;
 const PINCH_ZOOM_SENSITIVITY = 3.6;
+const DOUBLE_TAP_MAX_DELAY_MS = 310;
+const DOUBLE_TAP_MAX_DIST_PX = 28;
 
 export class PointerInputController {
   private readonly canvas: HTMLCanvasElement;
@@ -23,6 +26,9 @@ export class PointerInputController {
   private totalMovePx = 0;
   private maxPointerCount = 0;
   private lastPinchDistance = 0;
+  private lastTapAtMs = 0;
+  private lastTapX = 0;
+  private lastTapY = 0;
 
   public constructor(canvas: HTMLCanvasElement, handlers: PointerInputHandlers) {
     this.canvas = canvas;
@@ -105,6 +111,22 @@ export class PointerInputController {
       const pickY = isTouch ? (this.downY + e.clientY) * 0.5 : e.clientY;
       const ndcX = ((pickX - rect.left) / rect.width) * 2 - 1;
       const ndcY = -((pickY - rect.top) / rect.height) * 2 + 1;
+      const nowMs = performance.now();
+      const onDoubleTap = this.handlers.onDoubleTap;
+      const isDoubleTap =
+        onDoubleTap !== undefined &&
+        nowMs - this.lastTapAtMs <= DOUBLE_TAP_MAX_DELAY_MS &&
+        Math.hypot(pickX - this.lastTapX, pickY - this.lastTapY) <= DOUBLE_TAP_MAX_DIST_PX;
+
+      if (isDoubleTap) {
+        this.lastTapAtMs = 0;
+        onDoubleTap(ndcX, ndcY, isTouch);
+        return;
+      }
+
+      this.lastTapAtMs = nowMs;
+      this.lastTapX = pickX;
+      this.lastTapY = pickY;
       this.handlers.onPick(ndcX, ndcY, isTouch);
     }
   };

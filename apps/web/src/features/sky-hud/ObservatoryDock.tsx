@@ -16,8 +16,17 @@ import {
   SlidersHorizontal,
   Tag
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type WheelEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
+  type WheelEvent
+} from "react";
 import { useIsMobile } from "../../hooks/useIsMobile.ts";
+import { triggerHaptic } from "../../lib/haptics.ts";
 import { DateTimePopover } from "./DateTimePopover.tsx";
 import { MobileToolsPopover } from "./MobileToolsPopover.tsx";
 
@@ -113,10 +122,18 @@ export function ObservatoryDock({
   const [scaleIdx, setScaleIdx] = useState(0);
   const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
   const [timePopoverOpen, setTimePopoverOpen] = useState(false);
+  const [scrubbingTime, setScrubbingTime] = useState(false);
   const [scrollEdges, setScrollEdges] = useState({ left: false, right: false });
   const toolsTriggerRef = useRef<HTMLButtonElement | null>(null);
   const timeTriggerRef = useRef<HTMLButtonElement | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const scrubRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startTimeMs: number;
+    didDrag: boolean;
+    lastHourBucket: number;
+  } | null>(null);
   const currentScale = TIME_SCALES[scaleIdx] ?? 1;
 
   const updateScrollEdges = useCallback(() => {
@@ -176,11 +193,61 @@ export function ObservatoryDock({
   const dockShape = isMobile ? "control" : "pill";
 
   const cycleSpeed = () => {
+    triggerHaptic("light");
     const nextIdx = (scaleIdx + 1) % TIME_SCALES.length;
     const nextScale = TIME_SCALES[nextIdx] ?? 1;
     setScaleIdx(nextIdx);
     setPaused(false);
     onUpdateTime({ timeScale: nextScale, paused: false });
+  };
+
+  const handleClockPointerDown = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    if (e.button !== 0 && e.pointerType === "mouse") return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    scrubRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startTimeMs: simulationTimeMs,
+      didDrag: false,
+      lastHourBucket: Math.floor(simulationTimeMs / 3_600_000)
+    };
+  };
+
+  const handleClockPointerMove = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    const scrub = scrubRef.current;
+    if (!scrub || scrub.pointerId !== e.pointerId) return;
+    const dx = e.clientX - scrub.startX;
+    if (!scrub.didDrag && Math.abs(dx) < 8) return;
+
+    if (!scrub.didDrag) {
+      scrub.didDrag = true;
+      setScrubbingTime(true);
+      setTimePopoverOpen(false);
+      setPaused(true);
+      triggerHaptic("light");
+    }
+    const nextMs = scrub.startTimeMs + dx * 120_000;
+    const hourBucket = Math.floor(nextMs / 3_600_000);
+    if (hourBucket !== scrub.lastHourBucket) {
+      scrub.lastHourBucket = hourBucket;
+      triggerHaptic("light");
+    }
+    onUpdateTime({ simulationTimeMs: nextMs, paused: true });
+  };
+
+  const handleClockPointerUp = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    const scrub = scrubRef.current;
+    if (!scrub || scrub.pointerId !== e.pointerId) return;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    const wasScrub = scrub.didDrag;
+    scrubRef.current = null;
+    setScrubbingTime(false);
+    if (!wasScrub) {
+      triggerHaptic("light");
+      setTimePopoverOpen((prev) => !prev);
+    }
   };
 
   return (
@@ -396,6 +463,7 @@ export function ObservatoryDock({
               shape={dockShape}
               active={paused}
               onClick={() => {
+                triggerHaptic("light");
                 const next = !paused;
                 setPaused(next);
                 onUpdateTime({ paused: next });
@@ -415,13 +483,27 @@ export function ObservatoryDock({
             <button
               ref={timeTriggerRef}
               type="button"
-              onClick={() => {
-                setTimePopoverOpen((prev) => !prev);
+              onPointerDown={handleClockPointerDown}
+              onPointerMove={handleClockPointerMove}
+              onPointerUp={handleClockPointerUp}
+              onPointerCancel={() => {
+                scrubRef.current = null;
+                setScrubbingTime(false);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  setTimePopoverOpen((prev) => !prev);
+                }
               }}
               aria-expanded={timePopoverOpen}
-              aria-label="Open date and time picker"
-              title="Set date & time"
-              className="inline-flex h-9 min-w-0 flex-1 items-center justify-center gap-1 overflow-hidden whitespace-nowrap rounded-(--skyra-radius-control) border border-(--skyra-border) bg-(--skyra-surface-hover)/45 px-2 py-1 text-[11px] font-medium tabular-nums text-(--skyra-text-primary) transition-all hover:bg-(--skyra-surface-hover) active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-(--skyra-focus-ring) md:h-auto md:min-h-0 md:flex-none md:shrink-0 md:justify-start md:gap-1.5 md:border-transparent md:bg-transparent md:px-1.5 md:py-0.5"
+              aria-label="Open date picker or slide horizontally to scrub time"
+              title="Tap for date/time or drag left/right to scrub"
+              className={`inline-flex h-9 min-w-0 flex-1 touch-none items-center justify-center gap-1 overflow-hidden whitespace-nowrap rounded-(--skyra-radius-control) border px-2 py-1 text-[11px] font-medium tabular-nums text-(--skyra-text-primary) transition-all hover:bg-(--skyra-surface-hover) active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-(--skyra-focus-ring) md:h-auto md:min-h-0 md:flex-none md:shrink-0 md:justify-start md:gap-1.5 md:px-1.5 md:py-0.5 ${
+                scrubbingTime
+                  ? "scale-[1.03] border-sky-400/60 bg-sky-500/20"
+                  : "border-(--skyra-border) bg-(--skyra-surface-hover)/45 md:border-transparent md:bg-transparent"
+              }`}
             >
               <span
                 aria-hidden="true"
@@ -460,6 +542,7 @@ export function ObservatoryDock({
               variant="dock"
               shape={dockShape}
               onClick={() => {
+                triggerHaptic("medium");
                 setScaleIdx(0);
                 setPaused(false);
                 onUpdateTime({ simulationTimeMs: Date.now(), timeScale: 1, paused: false });
