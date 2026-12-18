@@ -66,6 +66,7 @@ export function ObjectInfoCard({
   const { target, summary, colorHex, schedule } = selection;
   const wiki = useWikiSummary(selection);
   const [failedThumbUrl, setFailedThumbUrl] = useState<string | null>(null);
+  const [loadedThumbUrl, setLoadedThumbUrl] = useState<string | null>(null);
   const [expandedTargetId, setExpandedTargetId] = useState<string | null>(null);
   const isMobile = useIsMobile();
   const showFullDetails = !isMobile || expandedTargetId === target.id;
@@ -408,10 +409,16 @@ export function ObjectInfoCard({
                     src={thumbnailUrl}
                     alt={wiki.summary?.title ?? target.name}
                     loading="lazy"
+                    decoding="async"
+                    onLoad={() => {
+                      setLoadedThumbUrl(thumbnailUrl);
+                    }}
                     onError={() => {
                       setFailedThumbUrl(thumbnailUrl);
                     }}
-                    className="float-right mb-1.5 ml-3 h-24 w-24 rounded-(--skyra-radius-item) border border-(--skyra-border) bg-slate-950/60 object-cover"
+                    className={`float-right mb-1.5 ml-3 h-24 w-24 rounded-(--skyra-radius-item) border border-(--skyra-border) bg-slate-950/60 object-cover transition-opacity duration-200 ${
+                      loadedThumbUrl === thumbnailUrl ? "opacity-100" : "opacity-0"
+                    }`}
                   />
                 )}
                 <p>{narrativeText}</p>

@@ -45,6 +45,7 @@ export function useDeviceSensors({
   const [gyroEnabled, setGyroEnabled] = useState(false);
   const [arEnabled, setArEnabled] = useState(false);
   const [azimuthOffsetDeg, setAzimuthOffsetDeg] = useState(0);
+  const [sensorSourceLabel, setSensorSourceLabel] = useState<string>("Gyro");
   const [sensorNotice, setSensorNotice] = useState<string | null>(null);
 
   const azimuthOffsetRef = useRef(0);
@@ -62,6 +63,11 @@ export function useDeviceSensors({
       return next;
     });
   }, []);
+
+  const alignAzimuthToTarget = useCallback((expectedAzimuthDeg: number, currentAzimuthDeg: number) => {
+    const rawDelta = ((expectedAzimuthDeg - currentAzimuthDeg + 540) % 360) - 180;
+    adjustAzimuthOffset(rawDelta);
+  }, [adjustAzimuthOffset]);
 
   const resetAzimuthOffset = useCallback(() => {
     azimuthOffsetRef.current = 0;
@@ -148,6 +154,7 @@ export function useDeviceSensors({
     };
 
     const useAbsolute = "ondeviceorientationabsolute" in window;
+    setSensorSourceLabel(useAbsolute ? "Mag+Gyro Fusion" : "Gyro");
     if (useAbsolute) {
       window.addEventListener("deviceorientationabsolute", handleOrientation);
     } else {
@@ -252,8 +259,10 @@ export function useDeviceSensors({
     gyroEnabled,
     arEnabled,
     azimuthOffsetDeg,
+    sensorSourceLabel,
     sensorNotice,
     adjustAzimuthOffset,
+    alignAzimuthToTarget,
     resetAzimuthOffset,
     clearNotice,
     toggleGyro,

@@ -24,6 +24,7 @@ import {
   TonightHighlightsSection,
   type TonightHighlightItem
 } from "./TonightHighlightsSection.tsx";
+import type { ObservingEquipment } from "./tonightHighlights.ts";
 import { UpcomingEventsSection } from "./UpcomingEventsSection.tsx";
 
 export interface AstroPlannerPanelProps {
@@ -38,18 +39,23 @@ export interface AstroPlannerPanelProps {
   readonly moonAltitudeDeg: number | null;
   readonly stationPasses: readonly UpcomingStationPass[];
   readonly highlights: readonly TonightHighlightItem[];
+  readonly equipment: ObservingEquipment;
+  readonly bortleClass: number;
   readonly upcomingEvents: readonly UpcomingAstroEvent[];
   readonly skyCulture: SkyCultureMode;
+  readonly constellationArtEnabled: boolean;
   readonly horizonProfile: HorizonProfile;
   readonly gridMode: GridMode;
   readonly viewMode: SkyViewMode;
   readonly hipsBand: HipsSurveyBand;
   readonly alertsActive: boolean;
+  readonly onChangeEquipment: (equipment: ObservingEquipment) => void;
   readonly onEnablePassAlerts: () => Promise<boolean>;
   readonly onChangeFraming: (next: FramingConfig) => void;
   readonly onFitFramingFov: (fovDeg: number) => void;
   readonly onAimAtPole: () => void;
   readonly onChangeSkyCulture: (culture: SkyCultureMode) => void;
+  readonly onToggleConstellationArt: () => void;
   readonly onChangeHorizonProfile: (profile: HorizonProfile) => void;
   readonly onChangeGridMode: (mode: GridMode) => void;
   readonly onChangeViewMode: (mode: SkyViewMode) => void;
@@ -91,18 +97,23 @@ export function AstroPlannerPanel({
   moonAltitudeDeg,
   stationPasses,
   highlights,
+  equipment,
+  bortleClass,
   upcomingEvents,
   skyCulture,
+  constellationArtEnabled,
   horizonProfile,
   gridMode,
   viewMode,
   hipsBand,
   alertsActive,
+  onChangeEquipment,
   onEnablePassAlerts,
   onChangeFraming,
   onFitFramingFov,
   onAimAtPole,
   onChangeSkyCulture,
+  onToggleConstellationArt,
   onChangeHorizonProfile,
   onChangeGridMode,
   onChangeViewMode,
@@ -194,11 +205,13 @@ export function AstroPlannerPanel({
         {showSection("sky") && (
           <SkyOptionsSection
             skyCulture={skyCulture}
+            constellationArtEnabled={constellationArtEnabled}
             horizonProfile={horizonProfile}
             gridMode={gridMode}
             viewMode={viewMode}
             hipsBand={hipsBand}
             onChangeSkyCulture={onChangeSkyCulture}
+            onToggleConstellationArt={onToggleConstellationArt}
             onChangeHorizonProfile={onChangeHorizonProfile}
             onChangeGridMode={onChangeGridMode}
             onChangeViewMode={onChangeViewMode}
@@ -230,6 +243,9 @@ export function AstroPlannerPanel({
           <>
             <TonightHighlightsSection
               highlights={highlights}
+              equipment={equipment}
+              bortleClass={bortleClass}
+              onChangeEquipment={onChangeEquipment}
               onSelectTarget={(target) => {
                 onSelectHighlight(target);
                 onClose();

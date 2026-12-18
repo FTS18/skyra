@@ -5,11 +5,13 @@ import { Compass, Layers, Orbit, Sparkles } from "lucide-react";
 
 export interface SkyOptionsSectionProps {
   readonly skyCulture: SkyCultureMode;
+  readonly constellationArtEnabled: boolean;
   readonly horizonProfile: HorizonProfile;
   readonly gridMode: GridMode;
   readonly viewMode: SkyViewMode;
   readonly hipsBand: HipsSurveyBand;
   readonly onChangeSkyCulture: (culture: SkyCultureMode) => void;
+  readonly onToggleConstellationArt: () => void;
   readonly onChangeHorizonProfile: (profile: HorizonProfile) => void;
   readonly onChangeGridMode: (mode: GridMode) => void;
   readonly onChangeViewMode: (mode: SkyViewMode) => void;
@@ -47,11 +49,13 @@ const HIPS_BAND_OPTIONS: readonly { readonly id: HipsSurveyBand; readonly label:
 
 export function SkyOptionsSection({
   skyCulture,
+  constellationArtEnabled,
   horizonProfile,
   gridMode,
   viewMode,
   hipsBand,
   onChangeSkyCulture,
+  onToggleConstellationArt,
   onChangeHorizonProfile,
   onChangeGridMode,
   onChangeViewMode,
@@ -93,7 +97,18 @@ export function SkyOptionsSection({
       </div>
 
       <div>
-        <span className="text-[10px] text-(--skyra-text-muted)">Constellation Culture</span>
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[10px] text-(--skyra-text-muted)">Constellation Culture</span>
+          <HudButton
+            variant="dock"
+            active={constellationArtEnabled}
+            onClick={onToggleConstellationArt}
+            aria-pressed={constellationArtEnabled}
+            className="min-h-6 px-2 py-0.5 text-[10px]"
+          >
+            Artwork {constellationArtEnabled ? "On" : "Off"}
+          </HudButton>
+        </div>
         <div className="mt-1 flex flex-wrap gap-1">
           {SKY_CULTURE_OPTIONS.map((opt) => (
             <HudButton

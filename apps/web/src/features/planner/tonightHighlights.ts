@@ -1,137 +1,109 @@
+import type { CartesianVec3 } from "@skyra/astro-core";
 import type { SearchableTarget } from "../../hooks/useSkyraEngine.ts";
 import type { TonightHighlightItem } from "./TonightHighlightsSection.tsx";
 
-const SHOWCASE_DSO_NAMES = [
+export type ObservingEquipment = "all" | "naked" | "binoculars" | "telescope";
+
+export interface GuidedWizardOptions {
+  readonly bortleClass: number;
+  readonly equipment: ObservingEquipment;
+  readonly moonUnitPosition?: CartesianVec3 | null;
+}
+
+const SHOWCASE_DSO_NAMES = new Set([
   "M 42 (Orion Nebula)",
   "M 31 (Andromeda Galaxy)",
   "M 45 (Pleiades)",
   "M 13 (Hercules Globular Cluster)",
   "M 8 (Lagoon Nebula)",
-  "M 57 (Ring Nebula)"
-] as const;
+  "M 57 (Ring Nebula)",
+  "M 27 (Dumbbell Nebula)",
+  "M 51 (Whirlpool Galaxy)",
+  "NGC 3372 (Eta Carinae Nebula)",
+  "M 44 (Beehive Cluster)"
+]);
 
-const MAX_HIGHLIGHTS = 5;
+const MAX_WIZARD_TARGETS = 8;
+const RAD_TO_DEG = 180 / Math.PI;
 
 function altitudeOf(target: SearchableTarget): number {
   return target.altitudeDeg ?? -90;
 }
 
-function pushUnique(
-  items: TonightHighlightItem[],
-  seenIds: Set<string>,
-  target: SearchableTarget,
-  badge: string
-): boolean {
-  if (items.length >= MAX_HIGHLIGHTS || seenIds.has(target.id)) {
-    return false;
+function angularSepDeg(a: CartesianVec3, b: CartesianVec3): number {
+  const dot = a.x * b.x + a.y * b.y + a.z * b.z;
+  return Math.acos(Math.max(-1, Math.min(1, dot))) * RAD_TO_DEG;
+}
+
+function equipmentMagLimit(equipment: ObservingEquipment, bortleClass: number): number {
+  const bortlePenalty = Math.max(0, bortleClass - 2) * 0.42;
+  switch (equipment) {
+    case "naked":
+      return 6.2 - bortlePenalty;
+    case "binoculars":
+      return 8.6 - bortlePenalty * 0.6;
+    case "telescope":
+      return 12.2 - bortlePenalty * 0.35;
+    default:
+      return 9.2 - bortlePenalty * 0.5;
   }
-  seenIds.add(target.id);
-  items.push({ target, badge });
-  return true;
 }
 
 export function selectTonightHighlights(
-  targets: readonly SearchableTarget[]
+  targets: readonly SearchableTarget[],
+  options: GuidedWizardOptions = { bortleClass: 2, equipment: "all" }
 ): readonly TonightHighlightItem[] {
-  const items: TonightHighlightItem[] = [];
+  const magLimit = equipmentMagLimit(options.equipment, options.bortleClass);
+  const scored: { readonly target: SearchableTarget; readonly score: number; readonly badge: string }[] = [];
   const seenIds = new Set<string>();
 
-  const planets = targets
-    .filter(
-      (target) =>
-        target.kind === "planet" && target.name !== "Sun" && altitudeOf(target) > 5
-    )
-    .sort((a, b) => a.magnitude - b.magnitude);
+  for (const target of targets) {
+    if (target.name === "Sun" || target.kind === "constellation" || target.kind === "satellite") continue;
+    const alt = altitudeOf(target);
+    if (alt < 10) continue;
+    if (target.kind === "star" && target.magnitude > 1.35) continue;
+    if (target.kind !== "meteor" && target.magnitude > magLimit) continue;
+    if (target.kind === "meteor" && target.magnitude >= 1) continue;
+    if (seenIds.has(target.id)) continue;
+    seenIds.add(target.id);
 
-  for (const planet of planets.slice(0, 2)) {
-    const altLabel = `${altitudeOf(planet).toFixed(0)}°`;
-    const badge =
-      planet.name === "Moon"
-        ? `Moon · Alt ${altLabel}`
-        : `Planet · Mag ${planet.magnitude.toFixed(1)} · Alt ${altLabel}`;
-    pushUnique(items, seenIds, planet, badge);
-  }
+    const moonSep =
+      options.moonUnitPosition && target.id !== "moon"
+        ? angularSepDeg(target.unitPosition, options.moonUnitPosition)
+        : null;
 
-  const activeShowers = targets
-    .filter(
-      (target) =>
-        target.kind === "meteor" && target.magnitude < 1 && altitudeOf(target) > 0
-    )
-    .sort((a, b) => (b.meteorZhr ?? 0) - (a.meteorZhr ?? 0));
-
-  for (const shower of activeShowers.slice(0, 1)) {
-    const detail =
-      shower.meteorZhr !== undefined
-        ? `Active Shower · ZHR ${shower.meteorZhr.toFixed(0)}`
-        : "Active Meteor Shower";
-    pushUnique(items, seenIds, shower, detail);
-  }
-
-  const brightComets = targets
-    .filter(
-      (target) =>
-        target.kind === "comet" && altitudeOf(target) > 5 && target.magnitude <= 10
-    )
-    .sort((a, b) => a.magnitude - b.magnitude);
-
-  for (const comet of brightComets.slice(0, 1)) {
-    pushUnique(
-      items,
-      seenIds,
-      comet,
-      `Comet · Mag ${comet.magnitude.toFixed(1)} · Alt ${altitudeOf(comet).toFixed(0)}°`
-    );
-  }
-
-  const visibleDsos = targets.filter(
-    (target) => target.kind === "dso" && altitudeOf(target) > 10
-  );
-
-  for (const showcaseName of SHOWCASE_DSO_NAMES) {
-    if (items.length >= MAX_HIGHLIGHTS) break;
-    const match = visibleDsos.find((target) => target.name === showcaseName);
-    if (match) {
-      pushUnique(
-        items,
-        seenIds,
-        match,
-        `${match.dsoType ?? "Deep Sky"} · Alt ${altitudeOf(match).toFixed(0)}°`
-      );
+    let priority = alt * 0.9 - target.magnitude * 6.5;
+    if (target.kind === "planet") priority += 36;
+    if (target.kind === "comet") priority += 32;
+    if (target.kind === "meteor") priority += (target.meteorZhr ?? 20) * 0.35;
+    if (target.kind === "dso") {
+      priority += SHOWCASE_DSO_NAMES.has(target.name) ? 28 : 12;
+      if (options.equipment === "telescope") priority += 20;
+      if (options.equipment === "binoculars") priority += 12;
     }
-  }
-
-  if (items.length < MAX_HIGHLIGHTS) {
-    const brightDsos = [...visibleDsos]
-      .filter((target) => target.magnitude <= 6.5)
-      .sort((a, b) => a.magnitude - b.magnitude);
-    for (const dso of brightDsos) {
-      if (items.length >= MAX_HIGHLIGHTS) break;
-      pushUnique(
-        items,
-        seenIds,
-        dso,
-        `${dso.dsoType ?? "Deep Sky"} · Alt ${altitudeOf(dso).toFixed(0)}°`
-      );
+    if (moonSep !== null) {
+      if (moonSep < 18) priority -= 28;
+      else if (moonSep > 45) priority += 10;
     }
-  }
 
-  if (items.length < MAX_HIGHLIGHTS) {
-    const brightStars = targets
-      .filter(
-        (target) =>
-          target.kind === "star" && altitudeOf(target) > 15 && target.magnitude <= 1.2
-      )
-      .sort((a, b) => a.magnitude - b.magnitude);
-    for (const star of brightStars) {
-      if (items.length >= MAX_HIGHLIGHTS) break;
-      pushUnique(
-        items,
-        seenIds,
-        star,
-        `Bright Star · Mag ${star.magnitude.toFixed(1)} · Alt ${altitudeOf(star).toFixed(0)}°`
-      );
+    const parts: string[] = [];
+    if (target.kind === "planet") {
+      parts.push(target.id === "moon" ? "Lunar Disc" : `Planet m${target.magnitude.toFixed(1)}`);
+    } else if (target.kind === "meteor") {
+      parts.push(`Active ZHR ${(target.meteorZhr ?? 0).toFixed(0)}`);
+    } else if (target.kind === "comet") {
+      parts.push(`Comet m${target.magnitude.toFixed(1)}`);
+    } else {
+      parts.push(`${target.dsoType ?? "Bright Star"} m${target.magnitude.toFixed(1)}`);
     }
+    parts.push(`Alt ${alt.toFixed(0)}°`);
+    if (moonSep !== null && target.id !== "moon") {
+      parts.push(`Moon ${moonSep.toFixed(0)}°`);
+    }
+
+    scored.push({ target, score: priority, badge: parts.join(" · ") });
   }
 
-  return items;
+  scored.sort((a, b) => b.score - a.score);
+  return scored.slice(0, MAX_WIZARD_TARGETS).map(({ target, badge }) => ({ target, badge }));
 }

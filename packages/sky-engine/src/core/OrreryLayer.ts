@@ -111,7 +111,7 @@ export class OrreryLayer {
     const moonMat = new MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.85, metalness: 0.05 });
     this.moonMesh = new Mesh(new SphereGeometry(0.16, 16, 16), moonMat);
     this.group.add(this.moonMesh);
-    this.loadTexture(loader, "./data/textures/moon.jpg", (tex) => {
+    this.loadTexture(loader, "./data/textures/moon.webp", (tex) => {
       moonMat.map = tex;
       moonMat.needsUpdate = true;
     });
@@ -232,7 +232,7 @@ export class OrreryLayer {
       this.group.add(mesh);
       const texFile = body.id === "earth" ? "earth" : body.id;
       if (texFile !== "earth") {
-        this.loadTexture(new TextureLoader(), `./data/textures/${texFile}.jpg`, (tex) => {
+        this.loadTexture(new TextureLoader(), `./data/textures/${texFile}.webp`, (tex) => {
           mat.map = tex;
           mat.color.setHex(0xffffff);
           mat.needsUpdate = true;

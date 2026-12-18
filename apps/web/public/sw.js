@@ -1,4 +1,6 @@
-const CACHE_NAME = "skyra-offline-v5";
+const CACHE_NAME = "skyra-offline-v6";
+const REMOTE_MEDIA_CACHE = "skyra-remote-media-v1";
+const MAX_REMOTE_MEDIA_ENTRIES = 180;
 const CORE_SHELL_ASSETS = [
   "./",
   "./manifest.webmanifest",
@@ -11,10 +13,25 @@ const CORE_SHELL_ASSETS = [
   "./data/stars_meta.json",
   "./data/constellations.json",
   "./data/dsos.json",
-  "./data/textures/milkyway.png",
-  "./data/textures/moon.jpg",
+  "./data/textures/milkyway.webp",
+  "./data/textures/moon.webp",
   "./data/textures/saturn_ring.png"
 ];
+
+function isCacheableRemoteMedia(url) {
+  return (
+    url.hostname === "alasky.cds.unistra.fr" ||
+    url.hostname === "upload.wikimedia.org"
+  );
+}
+
+async function pruneCache(cacheName, maxEntries) {
+  const cache = await caches.open(cacheName);
+  const keys = await cache.keys();
+  if (keys.length <= maxEntries) return;
+  const excess = keys.length - maxEntries;
+  await Promise.all(keys.slice(0, excess).map((req) => cache.delete(req)));
+}
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -24,9 +41,10 @@ self.addEventListener("install", (event) => {
 });
 
 self.addEventListener("activate", (event) => {
+  const keep = new Set([CACHE_NAME, REMOTE_MEDIA_CACHE]);
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+      Promise.all(keys.filter((k) => !keep.has(k)).map((k) => caches.delete(k)))
     )
   );
   self.clients.claim();
@@ -36,7 +54,23 @@ self.addEventListener("fetch", (event) => {
   const { request } = event;
   if (request.method !== "GET") return;
   const url = new URL(request.url);
-  if (url.origin !== self.location.origin) return;
+
+  if (url.origin !== self.location.origin) {
+    if (!isCacheableRemoteMedia(url)) return;
+    event.respondWith(
+      caches.open(REMOTE_MEDIA_CACHE).then(async (cache) => {
+        const cached = await cache.match(request);
+        if (cached) return cached;
+        const response = await fetch(request);
+        if (response.ok || response.type === "opaque") {
+          void cache.put(request, response.clone()).then(() => pruneCache(REMOTE_MEDIA_CACHE, MAX_REMOTE_MEDIA_ENTRIES));
+        }
+        return response;
+      })
+    );
+    return;
+  }
+
   if (url.pathname.startsWith("/api/")) return;
 
   const isStaticDataOrAsset =

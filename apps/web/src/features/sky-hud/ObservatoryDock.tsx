@@ -26,11 +26,13 @@ const TIME_SCALES = [1, 60, 1000, 10000] as const;
 export interface ObservatoryDockProps {
   readonly labelsEnabled: boolean;
   readonly constellationsEnabled: boolean;
+  readonly constellationArtEnabled: boolean;
   readonly gridEnabled: boolean;
   readonly atmosphereEnabled: boolean;
   readonly satellitesEnabled: boolean;
   readonly gyroEnabled: boolean;
   readonly arEnabled: boolean;
+  readonly immersiveHudHidden: boolean;
   readonly plannerOpen: boolean;
   readonly nightMode: boolean;
   readonly isDaylight?: boolean;
@@ -40,11 +42,13 @@ export interface ObservatoryDockProps {
   readonly onResetToNow?: () => void;
   readonly onToggleLabels: () => void;
   readonly onToggleConstellations: () => void;
+  readonly onToggleConstellationArt: () => void;
   readonly onToggleGrid: () => void;
   readonly onToggleAtmosphere: () => void;
   readonly onToggleSatellites: () => void;
   readonly onToggleGyro: () => void;
   readonly onToggleAr: () => void;
+  readonly onToggleImmersiveHud: () => void;
   readonly onTogglePlanner: () => void;
   readonly onToggleNightMode: () => void;
   readonly onUpdateTime: (config: {
@@ -78,11 +82,13 @@ function formatScale(scale: number): string {
 export function ObservatoryDock({
   labelsEnabled,
   constellationsEnabled,
+  constellationArtEnabled,
   gridEnabled,
   atmosphereEnabled,
   satellitesEnabled,
   gyroEnabled,
   arEnabled,
+  immersiveHudHidden,
   plannerOpen,
   nightMode,
   isDaylight = false,
@@ -92,11 +98,13 @@ export function ObservatoryDock({
   onResetToNow,
   onToggleLabels,
   onToggleConstellations,
+  onToggleConstellationArt,
   onToggleGrid,
   onToggleAtmosphere,
   onToggleSatellites,
   onToggleGyro,
   onToggleAr,
+  onToggleImmersiveHud,
   onTogglePlanner,
   onToggleNightMode,
   onUpdateTime
@@ -182,13 +190,17 @@ export function ObservatoryDock({
         triggerRef={toolsTriggerRef}
         gridEnabled={gridEnabled}
         atmosphereEnabled={atmosphereEnabled}
+        constellationArtEnabled={constellationArtEnabled}
         satellitesEnabled={satellitesEnabled}
         arEnabled={arEnabled}
+        immersiveHudHidden={immersiveHudHidden}
         plannerOpen={plannerOpen}
         onToggleGrid={onToggleGrid}
         onToggleAtmosphere={onToggleAtmosphere}
+        onToggleConstellationArt={onToggleConstellationArt}
         onToggleSatellites={onToggleSatellites}
         onToggleAr={onToggleAr}
+        onToggleImmersiveHud={onToggleImmersiveHud}
         onTogglePlanner={onTogglePlanner}
         onClose={() => {
           setMobileToolsOpen(false);

@@ -137,6 +137,7 @@ export class SkyraEngine {
 
   private rafId: number | null = null;
   private lastFrameMs = 0;
+  private lastDtSeconds = 0.016;
   private lastTelemetryTime = 0;
   private frameCounter = 0;
   private disposed = false;
@@ -251,6 +252,7 @@ export class SkyraEngine {
     const tick = (frameNow: number): void => {
       if (this.disposed) return;
       const dtSeconds = Math.min(0.1, Math.max(0.001, (frameNow - this.lastFrameMs) / 1000));
+      this.lastDtSeconds = dtSeconds;
       this.lastFrameMs = frameNow;
       if (!this.paused) this.simTimeMs += dtSeconds * 1000 * this.timeScale;
 
@@ -386,6 +388,11 @@ export class SkyraEngine {
 
   public setConstellationsVisible(visible: boolean): void {
     this.constellationsVisible = visible;
+    this.syncEnvironmentVisuals(performance.now() / 1000);
+  }
+
+  public setConstellationArtVisible(visible: boolean): void {
+    this.constellationLayer.setArtVisible(visible);
     this.syncEnvironmentVisuals(performance.now() / 1000);
   }
 
@@ -724,7 +731,8 @@ export class SkyraEngine {
       this.skyCamera.threeCamera.fov,
       this.cachedGalileanMoons,
       refractionActive ? this.scratchZenithEq : undefined,
-      this.skyGroup.quaternion
+      this.skyGroup.quaternion,
+      this.simTimeMs
     );
     const trackedSat = this.satelliteController.getTrackedHorizontal(this.simTimeMs, this.observer);
     if (trackedSat) {
@@ -796,7 +804,10 @@ export class SkyraEngine {
     this.transientEffectsLayer.tick(
       daylightFade,
       effectiveBortle,
-      false
+      false,
+      new Date(this.simTimeMs),
+      this.skyGroup.quaternion,
+      this.lastDtSeconds
     );
     this.satelliteController.tick(
       forceSatTick,

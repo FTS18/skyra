@@ -7,7 +7,6 @@ import {
   LinearFilter,
   Matrix4,
   Mesh,
-  MeshBasicMaterial,
   RingGeometry,
   ShaderMaterial,
   SphereGeometry,
@@ -25,19 +24,24 @@ import {
   type SolarSystemTarget
 } from "@skyra/astro-core";
 import { MOON_FRAGMENT_SHADER, MOON_VERTEX_SHADER } from "../shaders/moonShader.ts";
-import { PLANET_FRAGMENT_SHADER, PLANET_VERTEX_SHADER } from "../shaders/planetShader.ts";
+import {
+  PLANET_FRAGMENT_SHADER,
+  PLANET_VERTEX_SHADER,
+  SATURN_RING_FRAGMENT_SHADER,
+  SATURN_RING_VERTEX_SHADER
+} from "../shaders/planetShader.ts";
 
 const BODY_RADIUS = 99;
 const GALILEAN_MOON_COUNT = 4;
 const DEG_TO_RAD = Math.PI / 180;
 
 const PLANET_TEXTURES: readonly [string, number, string][] = [
-  ["jupiter", 0, "./data/textures/jupiter.jpg"],
-  ["mars", 1, "./data/textures/mars.jpg"],
-  ["venus", 2, "./data/textures/venus.jpg"],
-  ["uranus", 4, "./data/textures/uranus.jpg"],
-  ["neptune", 5, "./data/textures/neptune.jpg"],
-  ["mercury", 6, "./data/textures/mercury.jpg"]
+  ["jupiter", 0, "./data/textures/jupiter.webp"],
+  ["mars", 1, "./data/textures/mars.webp"],
+  ["venus", 2, "./data/textures/venus.webp"],
+  ["uranus", 4, "./data/textures/uranus.webp"],
+  ["neptune", 5, "./data/textures/neptune.webp"],
+  ["mercury", 6, "./data/textures/mercury.webp"]
 ];
 
 function createGlowTexture(): CanvasTexture {
@@ -102,7 +106,10 @@ function createPlanetMaterial(kind: number): ShaderMaterial {
       uHasMap: { value: 0 },
       uSunDir: { value: new Vector3(1, 0, 0) },
       uNightMode: { value: 0 },
-      uPlanetKind: { value: kind }
+      uPlanetKind: { value: kind },
+      uSpinPhase: { value: 0 },
+      uTransitShadowDir: { value: new Vector3(0, 1, 0) },
+      uHasTransitShadow: { value: 0 }
     }
   });
 }
@@ -111,7 +118,9 @@ export class SolarSystemLayer {
   public readonly group = new Group();
   private readonly glowTexture: CanvasTexture;
   private readonly saturnRingFallback: CanvasTexture;
+  private readonly textureLoader = new TextureLoader();
   private readonly loadedTextures: Texture[] = [];
+  private readonly deferredPlanetTextures = new Map<string, { url: string; mat: ShaderMaterial }>();
   private readonly sprites = new Map<string, Sprite>();
   private readonly planetGeo: SphereGeometry;
   private readonly planetMeshes = new Map<string, Mesh<SphereGeometry, ShaderMaterial>>();
@@ -119,13 +128,14 @@ export class SolarSystemLayer {
   private readonly moonMesh: Mesh<SphereGeometry, ShaderMaterial>;
   private readonly moonHalo: Sprite;
   private readonly saturnGroup = new Group();
-  private readonly saturnRing: Mesh<RingGeometry, MeshBasicMaterial>;
+  private readonly saturnRing: Mesh<RingGeometry, ShaderMaterial>;
   private readonly scratchBodyDir = new Vector3();
   private readonly scratchMoonWorld = new Vector3();
   private readonly scratchTanUp = new Vector3();
   private readonly scratchX = new Vector3();
   private readonly scratchY = new Vector3();
   private readonly scratchZ = new Vector3();
+  private readonly scratchTransitVec = new Vector3();
   private readonly scratchBasis = new Matrix4();
   private readonly moonNorthEq = new Vector3(0, 1, 0);
   private jupiterMoonsVisible = false;
@@ -136,7 +146,7 @@ export class SolarSystemLayer {
     this.glowTexture = createGlowTexture();
     this.saturnRingFallback = createSaturnRingFallback();
     this.planetGeo = new SphereGeometry(0.42, 32, 32);
-    const loader = new TextureLoader();
+    const loader = this.textureLoader;
 
     const moonMat = new ShaderMaterial({
       vertexShader: MOON_VERTEX_SHADER,
@@ -153,7 +163,7 @@ export class SolarSystemLayer {
     this.moonMesh = new Mesh(new SphereGeometry(0.45, 48, 48), moonMat);
     this.moonMesh.renderOrder = 2;
     this.group.add(this.moonMesh);
-    this.attachTexture(loader, "./data/textures/moon.jpg", (tex) => {
+    this.attachTexture(loader, "./data/textures/moon.webp", (tex) => {
       if (moonMat.uniforms["uMoonMap"]) moonMat.uniforms["uMoonMap"].value = tex;
       if (moonMat.uniforms["uHasMap"]) moonMat.uniforms["uHasMap"].value = 1;
     });
@@ -174,25 +184,31 @@ export class SolarSystemLayer {
     const saturnMesh = new Mesh(this.planetGeo, saturnMat);
     saturnMesh.scale.set(1, 0.9, 1);
     this.planetMeshes.set("saturn", saturnMesh);
-    this.attachTexture(loader, "./data/textures/saturn.jpg", (tex) => {
-      if (saturnMat.uniforms["uPlanetMap"]) saturnMat.uniforms["uPlanetMap"].value = tex;
-      if (saturnMat.uniforms["uHasMap"]) saturnMat.uniforms["uHasMap"].value = 1;
+    this.deferredPlanetTextures.set("saturn", {
+      url: "./data/textures/saturn.webp",
+      mat: saturnMat
     });
 
     const ringGeo = buildRadialRingGeometry(0.56, 1.32, 96);
-    const ringMat = new MeshBasicMaterial({
-      map: this.saturnRingFallback,
+    const ringMat = new ShaderMaterial({
+      vertexShader: SATURN_RING_VERTEX_SHADER,
+      fragmentShader: SATURN_RING_FRAGMENT_SHADER,
       side: DoubleSide,
       transparent: true,
-      opacity: 0.92,
-      depthWrite: false
+      depthWrite: false,
+      uniforms: {
+        uRingMap: { value: this.saturnRingFallback },
+        uSunDir: { value: new Vector3(1, 0, 0) },
+        uPlanetCenterWorld: { value: new Vector3() },
+        uPlanetRadiusWorld: { value: 0.42 },
+        uNightMode: { value: 0 }
+      }
     });
     this.saturnRing = new Mesh(ringGeo, ringMat);
     this.saturnGroup.add(saturnMesh, this.saturnRing);
     this.group.add(this.saturnGroup);
     this.attachTexture(loader, "./data/textures/saturn_ring.png", (tex) => {
-      ringMat.map = tex;
-      ringMat.needsUpdate = true;
+      if (ringMat.uniforms["uRingMap"]) ringMat.uniforms["uRingMap"].value = tex;
     });
 
     for (const [id, kind, url] of PLANET_TEXTURES) {
@@ -203,10 +219,7 @@ export class SolarSystemLayer {
       mesh.visible = false;
       this.planetMeshes.set(id, mesh);
       this.group.add(mesh);
-      this.attachTexture(loader, url, (tex) => {
-        if (mat.uniforms["uPlanetMap"]) mat.uniforms["uPlanetMap"].value = tex;
-        if (mat.uniforms["uHasMap"]) mat.uniforms["uHasMap"].value = 1;
-      });
+      this.deferredPlanetTextures.set(id, { url, mat });
     }
 
     for (let i = 0; i < GALILEAN_MOON_COUNT; i += 1) {
@@ -233,7 +246,8 @@ export class SolarSystemLayer {
     fovDeg: number,
     galileanMoons: readonly GalileanMoonTarget[] = [],
     zenithEq?: Vector3,
-    skyQuat?: Quaternion
+    skyQuat?: Quaternion,
+    simTimeMs = Date.now()
   ): void {
     const syncShaderUniforms = (material: ShaderMaterial): void => {
       const sunUniform = material.uniforms["uSunDir"];
@@ -241,8 +255,26 @@ export class SolarSystemLayer {
       if (material.uniforms["uNightMode"]) material.uniforms["uNightMode"].value = nightMode ? 1 : 0;
     };
 
+    const elapsedHours = (simTimeMs - 946728000000) / 3_600_000;
+    const SIDEREAL_PERIOD_HOURS: Record<string, number> = {
+      jupiter: 9.925,
+      mars: 24.6229,
+      saturn: 10.656,
+      uranus: -17.24,
+      neptune: 16.11,
+      venus: -5832.5,
+      mercury: 1407.6
+    };
+
     syncShaderUniforms(this.moonMesh.material);
-    for (const mesh of this.planetMeshes.values()) syncShaderUniforms(mesh.material);
+    for (const [id, mesh] of this.planetMeshes) {
+      syncShaderUniforms(mesh.material);
+      const periodH = SIDEREAL_PERIOD_HOURS[id];
+      if (periodH !== undefined && mesh.material.uniforms["uSpinPhase"]) {
+        mesh.material.uniforms["uSpinPhase"].value = (((elapsedHours / periodH) % 1) + 1) % 1;
+      }
+    }
+    syncShaderUniforms(this.saturnRing.material);
 
     const wideHaloBlend = Math.max(0, Math.min(1, (fovDeg - 14) / 26));
     const discBlend = Math.max(0, Math.min(1, (22 - fovDeg) / 16));
@@ -297,15 +329,27 @@ export class SolarSystemLayer {
         continue;
       }
 
+      if (isAboveHorizon && discBlend > 0.01) {
+        this.loadPlanetTextureIfNeeded(target.id);
+      }
+
       if (target.id === "saturn") {
         this.saturnGroup.position.set(px, py, pz);
         this.saturnGroup.visible = isAboveHorizon && discBlend > 0.05;
-        this.saturnGroup.scale.setScalar(0.55 + 0.55 * discBlend);
+        const satScale = 0.55 + 0.55 * discBlend;
+        this.saturnGroup.scale.setScalar(satScale);
         this.saturnGroup.lookAt(0, 0, 0);
         this.saturnGroup.rotateZ(0.42);
         const tiltDeg = target.ringTiltDeg ?? 18;
         this.saturnRing.rotation.set(((90 - tiltDeg) * Math.PI) / 180, 0, 0);
-        this.saturnRing.material.color.setHex(nightMode ? 0xdc2626 : 0xffffff);
+        const ringCenter = this.saturnRing.material.uniforms["uPlanetCenterWorld"];
+        if (ringCenter?.value instanceof Vector3) {
+          ringCenter.value.set(px, py, pz);
+          if (skyQuat) ringCenter.value.applyQuaternion(skyQuat);
+        }
+        if (this.saturnRing.material.uniforms["uPlanetRadiusWorld"]) {
+          this.saturnRing.material.uniforms["uPlanetRadiusWorld"].value = 0.42 * satScale;
+        }
       } else {
         const planetMesh = this.planetMeshes.get(target.id);
         if (planetMesh) {
@@ -326,6 +370,8 @@ export class SolarSystemLayer {
         this.jupiterMoonsVisible = showMoons;
         this.cachedMoonNames = galileanMoons.map((m) => m.name);
         const jupiterVisualRadius = 0.42 * 1.15 * discBlend;
+        const jupiterMesh = this.planetMeshes.get("jupiter");
+        let hasTransit = false;
         for (let i = 0; i < this.galileanMoons.length; i += 1) {
           const sprite = this.galileanMoons[i];
           const moon = galileanMoons[i];
@@ -338,6 +384,24 @@ export class SolarSystemLayer {
             pz + moon.jupiterRadiiOffset.z * jupiterVisualRadius
           );
           sprite.material.color.setHex(nightMode ? 0xf87171 : 0xfef3c7);
+
+          this.scratchTransitVec.set(
+            moon.jupiterRadiiOffset.x,
+            moon.jupiterRadiiOffset.y,
+            moon.jupiterRadiiOffset.z
+          );
+          if (skyQuat) this.scratchTransitVec.applyQuaternion(skyQuat);
+          if (!hasTransit && this.scratchTransitVec.lengthSq() > 0.25) {
+            const mNorm = this.scratchTransitVec.clone().normalize();
+            if (mNorm.dot(sunDirWorld) > 0.96 && jupiterMesh) {
+              hasTransit = true;
+              const transitUniform = jupiterMesh.material.uniforms["uTransitShadowDir"];
+              if (transitUniform?.value instanceof Vector3) transitUniform.value.copy(mNorm);
+            }
+          }
+        }
+        if (jupiterMesh?.material.uniforms["uHasTransitShadow"]) {
+          jupiterMesh.material.uniforms["uHasTransitShadow"].value = hasTransit ? 1 : 0;
         }
       }
 
@@ -404,6 +468,7 @@ export class SolarSystemLayer {
 
   public dispose(): void {
     this.disposed = true;
+    this.deferredPlanetTextures.clear();
     for (const tex of this.loadedTextures) tex.dispose();
     this.loadedTextures.length = 0;
     this.moonMesh.geometry.dispose();
@@ -418,6 +483,16 @@ export class SolarSystemLayer {
     this.sprites.clear();
     this.glowTexture.dispose();
     this.saturnRingFallback.dispose();
+  }
+
+  private loadPlanetTextureIfNeeded(planetId: string): void {
+    const entry = this.deferredPlanetTextures.get(planetId);
+    if (!entry) return;
+    this.deferredPlanetTextures.delete(planetId);
+    this.attachTexture(this.textureLoader, entry.url, (tex) => {
+      if (entry.mat.uniforms["uPlanetMap"]) entry.mat.uniforms["uPlanetMap"].value = tex;
+      if (entry.mat.uniforms["uHasMap"]) entry.mat.uniforms["uHasMap"].value = 1;
+    });
   }
 
   private attachTexture(

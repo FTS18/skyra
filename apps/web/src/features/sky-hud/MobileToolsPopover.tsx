@@ -1,5 +1,5 @@
 import { HudButton } from "@skyra/ui";
-import { Aperture, Camera, CloudSun, Compass, Layers, Satellite } from "lucide-react";
+import { Aperture, Camera, CloudSun, Compass, EyeOff, Layers, Satellite, Sparkles } from "lucide-react";
 import type { RefObject } from "react";
 import { MobileSheet } from "./MobileSheet.tsx";
 
@@ -8,13 +8,17 @@ export interface MobileToolsPopoverProps {
   readonly triggerRef: RefObject<HTMLButtonElement | null>;
   readonly gridEnabled: boolean;
   readonly atmosphereEnabled: boolean;
+  readonly constellationArtEnabled: boolean;
   readonly satellitesEnabled: boolean;
   readonly arEnabled: boolean;
+  readonly immersiveHudHidden: boolean;
   readonly plannerOpen: boolean;
   readonly onToggleGrid: () => void;
   readonly onToggleAtmosphere: () => void;
+  readonly onToggleConstellationArt: () => void;
   readonly onToggleSatellites: () => void;
   readonly onToggleAr: () => void;
+  readonly onToggleImmersiveHud: () => void;
   readonly onTogglePlanner: () => void;
   readonly onClose: () => void;
 }
@@ -23,13 +27,17 @@ export function MobileToolsPopover({
   open,
   gridEnabled,
   atmosphereEnabled,
+  constellationArtEnabled,
   satellitesEnabled,
   arEnabled,
+  immersiveHudHidden,
   plannerOpen,
   onToggleGrid,
   onToggleAtmosphere,
+  onToggleConstellationArt,
   onToggleSatellites,
   onToggleAr,
+  onToggleImmersiveHud,
   onTogglePlanner,
   onClose
 }: MobileToolsPopoverProps) {
@@ -49,6 +57,13 @@ export function MobileToolsPopover({
       onClick: onToggleAtmosphere
     },
     {
+      label: "Constellation Art",
+      hint: "Celestial figure wash",
+      active: constellationArtEnabled,
+      icon: Sparkles,
+      onClick: onToggleConstellationArt
+    },
+    {
       label: "Satellites",
       hint: "ISS & LEO passes",
       active: satellitesEnabled,
@@ -63,8 +78,18 @@ export function MobileToolsPopover({
       onClick: onToggleAr
     },
     {
+      label: "Immersive Sky",
+      hint: "Hide HUD bars",
+      active: immersiveHudHidden,
+      icon: EyeOff,
+      onClick: () => {
+        onToggleImmersiveHud();
+        onClose();
+      }
+    },
+    {
       label: "Astro Planner",
-      hint: "Seeing, reticle, targets & mount",
+      hint: "Wizard, reticle, targets & mount",
       active: plannerOpen,
       icon: Aperture,
       spanTwo: true,

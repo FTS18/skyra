@@ -46,7 +46,16 @@ const SURVEY_SPECS: Record<HipsSurveyBand, HipsSurveySpec> = {
 const HIPS_RADIUS = 104;
 const TILE_GRID_SEGMENTS = 6;
 const MAX_CONCURRENT_FETCHES = 8;
-const MAX_CACHED_TILES = 96;
+const MAX_CACHED_TILES = 120;
+const COARSE_FALLBACK_ORDER = 3;
+const TILE_FETCH_TIMEOUT_MS = 8000;
+
+function tileCenterDot(order: number, ipix: number, lookEq: CartesianVec3): number {
+  const nside = 1 << order;
+  const { face, ix, iy } = decodeNestedPixel(order, ipix);
+  const p = healpixFracToEqCartesian(face, (ix + 0.5) / nside, (iy + 0.5) / nside);
+  return p.x * lookEq.x + p.y * lookEq.y + p.z * lookEq.z;
+}
 
 function selectHipsOrder(fovDeg: number): number {
   if (fovDeg > 22) return 3;
@@ -103,9 +112,8 @@ export class HipsSurveyLayer {
   public readonly group = new Group();
   private readonly tiles = new Map<string, CachedHipsTile>();
   private readonly failedKeys = new Set<string>();
-  private readonly pendingKeys = new Set<string>();
+  private readonly pendingControllers = new Map<string, AbortController>();
   private activeBand: HipsSurveyBand = "dss";
-  private activeFetches = 0;
   private frameCounter = 0;
   private disposed = false;
 
@@ -116,11 +124,11 @@ export class HipsSurveyLayer {
   public setBand(band: HipsSurveyBand): void {
     if (this.activeBand === band) return;
     this.activeBand = band;
+    this.abortAllPending();
     for (const tile of this.tiles.values()) {
       this.disposeTile(tile);
     }
     this.tiles.clear();
-    this.pendingKeys.clear();
     this.failedKeys.clear();
   }
 
@@ -139,14 +147,18 @@ export class HipsSurveyLayer {
     const surveyBlend = Math.max(0, Math.min(1, (spec.wideFovCutoff - fovDeg) / 14));
     if (surveyBlend <= 0.01 || daylightFade > 0.92) {
       this.group.visible = false;
+      this.abortAllPending();
       return;
     }
     this.group.visible = true;
 
     const targetOrder = Math.min(spec.maxOrder, selectHipsOrder(fovDeg));
-    const visibleIds = queryVisibleHealpixTiles(targetOrder, lookEq, fovDeg, aspect);
+    const visibleIds = queryVisibleHealpixTiles(targetOrder, lookEq, fovDeg, aspect).sort(
+      (a, b) => tileCenterDot(targetOrder, b, lookEq) - tileCenterDot(targetOrder, a, lookEq)
+    );
     const visibleKeys = new Set<string>();
-    const fallbackParentKeys = new Set<string>();
+    const fallbackKeys = new Set<string>();
+    const pendingRequests: [number, number][] = [];
 
     for (const ipix of visibleIds) {
       const key = `${String(targetOrder)}_${String(ipix)}`;
@@ -156,22 +168,47 @@ export class HipsSurveyLayer {
         cached.lastUsedFrame = this.frameCounter;
         cached.mesh.visible = true;
         this.syncMaterial(cached.mesh.material, surveyBlend, daylightFade, bortleDimming, nightMode);
-      } else {
-        this.requestTile(targetOrder, ipix);
-        if (targetOrder > 3) {
+        continue;
+      }
+
+      pendingRequests.push([targetOrder, ipix]);
+
+      if (targetOrder > COARSE_FALLBACK_ORDER) {
+        const coarsePix = ipix >> (2 * (targetOrder - COARSE_FALLBACK_ORDER));
+        const coarseKey = `${String(COARSE_FALLBACK_ORDER)}_${String(coarsePix)}`;
+        fallbackKeys.add(coarseKey);
+        if (!this.tiles.has(coarseKey)) {
+          pendingRequests.push([COARSE_FALLBACK_ORDER, coarsePix]);
+        }
+
+        if (targetOrder > COARSE_FALLBACK_ORDER + 1) {
+          const parentOrder = targetOrder - 1;
           const parentPix = Math.floor(ipix / 4);
-          const parentKey = `${String(targetOrder - 1)}_${String(parentPix)}`;
-          fallbackParentKeys.add(parentKey);
+          const parentKey = `${String(parentOrder)}_${String(parentPix)}`;
+          fallbackKeys.add(parentKey);
           if (!this.tiles.has(parentKey)) {
-            this.requestTile(targetOrder - 1, parentPix);
+            pendingRequests.push([parentOrder, parentPix]);
           }
         }
       }
     }
 
+    // Cancel stale in-flight fetches outside the current viewport to keep panning responsive.
+    for (const [key, controller] of this.pendingControllers.entries()) {
+      if (!visibleKeys.has(key) && !fallbackKeys.has(key)) {
+        controller.abort();
+        this.pendingControllers.delete(key);
+      }
+    }
+
+    for (const [reqOrder, reqPix] of pendingRequests) {
+      if (this.pendingControllers.size >= MAX_CONCURRENT_FETCHES) break;
+      this.requestTile(reqOrder, reqPix);
+    }
+
     for (const [key, tile] of this.tiles.entries()) {
       if (visibleKeys.has(key)) continue;
-      if (fallbackParentKeys.has(key)) {
+      if (fallbackKeys.has(key)) {
         tile.lastUsedFrame = this.frameCounter;
         tile.mesh.visible = true;
         this.syncMaterial(tile.mesh.material, surveyBlend, daylightFade, bortleDimming, nightMode);
@@ -185,12 +222,19 @@ export class HipsSurveyLayer {
 
   public dispose(): void {
     this.disposed = true;
+    this.abortAllPending();
     for (const tile of this.tiles.values()) {
       this.disposeTile(tile);
     }
     this.tiles.clear();
-    this.pendingKeys.clear();
     this.failedKeys.clear();
+  }
+
+  private abortAllPending(): void {
+    for (const controller of this.pendingControllers.values()) {
+      controller.abort();
+    }
+    this.pendingControllers.clear();
   }
 
   private syncMaterial(
@@ -214,27 +258,30 @@ export class HipsSurveyLayer {
     const key = `${String(order)}_${String(ipix)}`;
     if (
       this.tiles.has(key) ||
-      this.pendingKeys.has(key) ||
+      this.pendingControllers.has(key) ||
       this.failedKeys.has(key) ||
-      this.activeFetches >= MAX_CONCURRENT_FETCHES
+      this.pendingControllers.size >= MAX_CONCURRENT_FETCHES
     ) {
       return;
     }
 
-    this.pendingKeys.add(key);
-    this.activeFetches += 1;
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => {
+      controller.abort();
+    }, TILE_FETCH_TIMEOUT_MS);
+    this.pendingControllers.set(key, controller);
     const bandSnapshot = this.activeBand;
     const dir = Math.floor(ipix / 10_000) * 10_000;
     const url = `${SURVEY_SPECS[bandSnapshot].baseUrl}/Norder${String(order)}/Dir${String(dir)}/Npix${String(ipix)}.jpg`;
 
-    void fetch(url, { mode: "cors", signal: AbortSignal.timeout(8000) })
+    void fetch(url, { mode: "cors", signal: controller.signal })
       .then(async (res) => {
         if (!res.ok) throw new Error(`HiPS tile ${String(res.status)}`);
         const blob = await res.blob();
         return createImageBitmap(blob);
       })
       .then((bitmap) => {
-        if (this.disposed || this.activeBand !== bandSnapshot) {
+        if (this.disposed || this.activeBand !== bandSnapshot || controller.signal.aborted) {
           bitmap.close();
           return;
         }
@@ -277,11 +324,16 @@ export class HipsSurveyLayer {
         });
       })
       .catch(() => {
-        this.failedKeys.add(key);
+        // Do not blacklist tiles aborted because the camera panned away or switched bands.
+        if (!controller.signal.aborted) {
+          this.failedKeys.add(key);
+        }
       })
       .finally(() => {
-        this.pendingKeys.delete(key);
-        this.activeFetches = Math.max(0, this.activeFetches - 1);
+        window.clearTimeout(timeoutId);
+        if (this.pendingControllers.get(key) === controller) {
+          this.pendingControllers.delete(key);
+        }
       });
   }
 

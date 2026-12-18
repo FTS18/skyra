@@ -24,8 +24,10 @@ void main() {
   float sunAlt = sunDir.y;
 
   float dayFactor = smoothstep(-0.08, 0.24, sunAlt) * uAtmosphereEnabled;
-  float twilightFactor = smoothstep(-0.30, -0.02, sunAlt) * (1.0 - smoothstep(-0.02, 0.14, sunAlt)) * uAtmosphereEnabled;
-  float horizonBand = exp(-max(alt, 0.0) * 4.4);
+  float twilightFactor = smoothstep(-0.32, -0.02, sunAlt) * (1.0 - smoothstep(-0.02, 0.14, sunAlt)) * uAtmosphereEnabled;
+  float deepTwilight = smoothstep(-0.38, -0.10, sunAlt) * (1.0 - smoothstep(-0.10, 0.04, sunAlt)) * uAtmosphereEnabled;
+  float airMass = 1.0 / (max(alt, 0.0) * 3.8 + 0.22);
+  float horizonBand = clamp(exp(-max(alt, 0.0) * 3.9) * 0.72 + (airMass - 0.22) * 0.08, 0.0, 1.0);
   float mistBand = exp(-max(alt, 0.0) * 14.0) * uAtmosphereEnabled;
 
   float sunDot = max(dot(dir, sunDir), 0.0);
@@ -36,10 +38,11 @@ void main() {
   vec3 urbanGlow = vec3(0.24, 0.16, 0.11);
   vec3 nightHorizon = mix(darkHorizon, urbanGlow, smoothstep(0.18, 0.95, uBortleFactor));
 
-  vec3 twilightZenith = vec3(0.036, 0.068, 0.185);
-  vec3 twilightSolar = vec3(0.76, 0.34, 0.15);
-  vec3 twilightAntiSolar = vec3(0.42, 0.24, 0.38);
-  vec3 twilightHorizon = mix(twilightAntiSolar, twilightSolar, pow(sunDot, 1.4));
+  vec3 twilightZenith = vec3(0.032, 0.068, 0.195);
+  vec3 twilightSolar = vec3(0.84, 0.37, 0.16);
+  vec3 twilightMid = vec3(0.18, 0.24, 0.44);
+  vec3 twilightAntiSolar = vec3(0.46, 0.25, 0.40);
+  vec3 twilightHorizon = mix(mix(twilightAntiSolar, twilightMid, 0.35), twilightSolar, pow(sunDot, 1.35));
 
   vec3 dayZenith = vec3(0.075, 0.25, 0.62);
   vec3 dayHorizon = vec3(0.46, 0.68, 0.88);
@@ -51,15 +54,22 @@ void main() {
   horizonCol = mix(horizonCol, dayHorizon, dayFactor);
 
   vec3 skyCol = mix(zenithCol, horizonCol, horizonBand);
-  skyCol += horizonCol * mistBand * 0.26;
+  skyCol += horizonCol * mistBand * 0.28;
 
+  // OH atmospheric airglow band around ~9 deg altitude under dark skies
   float airglowBand = exp(-pow((alt - 0.16) * 7.5, 2.0)) * (1.0 - dayFactor) * (1.0 - uBortleFactor * 0.85) * uAtmosphereEnabled;
-  skyCol += vec3(0.014, 0.032, 0.024) * airglowBand;
+  skyCol += vec3(0.015, 0.036, 0.025) * airglowBand;
 
-  float venusBelt = exp(-pow((alt - 0.08) * 14.0, 2.0)) * pow(antiSun, 2.2) * twilightFactor;
-  skyCol += vec3(0.24, 0.12, 0.18) * venusBelt;
+  // Zodiacal dust light cone extending above solar azimuth when Sun is well below horizon
+  float darkSkyFactor = smoothstep(-0.75, -0.22, sunAlt) * (1.0 - smoothstep(-0.22, -0.09, sunAlt)) * (1.0 - uBortleFactor * 0.85) * uAtmosphereEnabled;
+  float zodiacalCone = pow(sunDot, 4.2) * exp(-max(alt - 0.15, 0.0) * 2.2) * smoothstep(-0.02, 0.08, alt);
+  skyCol += vec3(0.075, 0.082, 0.105) * zodiacalCone * darkSkyFactor;
 
-  float mieGlow = pow(sunDot, 10.0) * (0.34 * twilightFactor + 0.38 * dayFactor);
+  // Belt of Venus anti-twilight band & Rayleigh/Mie solar scattering
+  float venusBelt = exp(-pow((alt - 0.08) * 14.0, 2.0)) * pow(antiSun, 2.2) * max(twilightFactor, deepTwilight * 0.6);
+  skyCol += vec3(0.28, 0.14, 0.22) * venusBelt;
+
+  float mieGlow = pow(sunDot, 9.0) * (0.38 * twilightFactor + 0.40 * dayFactor) + pow(sunDot, 36.0) * 0.22 * twilightFactor;
   float sunDisk = pow(sunDot, 440.0) * (0.72 * dayFactor + 0.42 * twilightFactor);
   skyCol += vec3(1.0, 0.76, 0.44) * mieGlow + vec3(1.0, 0.96, 0.86) * sunDisk;
 

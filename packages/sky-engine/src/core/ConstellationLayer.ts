@@ -1,11 +1,15 @@
 import {
+  AdditiveBlending,
   BufferAttribute,
   BufferGeometry,
   Color,
+  DoubleSide,
   Group,
   LineDashedMaterial,
   LineSegments,
-  ShaderMaterial
+  Mesh,
+  ShaderMaterial,
+  Vector3
 } from "three";
 import {
   CHINESE_MANSIONS,
@@ -26,6 +30,93 @@ export interface ConstellationCatalogItem {
 
 const CONSTELLATION_RADIUS = 99.5;
 const BOUNDARY_RADIUS = 99.3;
+const ART_RADIUS = 99.6;
+
+const ART_VERTEX_SHADER = `
+attribute float aAlpha;
+varying float vAlpha;
+varying float vWorldAlt;
+
+void main() {
+  vec4 worldPos = modelMatrix * vec4(position, 1.0);
+  vWorldAlt = normalize(worldPos.xyz).y;
+  vAlpha = aAlpha;
+  gl_Position = projectionMatrix * viewMatrix * worldPos;
+}
+`;
+
+const ART_FRAGMENT_SHADER = `
+uniform vec3 uColor;
+uniform float uOpacity;
+uniform float uHorizonClip;
+
+varying float vAlpha;
+varying float vWorldAlt;
+
+void main() {
+  float horizonMask = uHorizonClip > 0.5 ? smoothstep(0.014, 0.055, vWorldAlt) : 1.0;
+  float alpha = uOpacity * vAlpha * horizonMask;
+  if (alpha <= 0.004) discard;
+  gl_FragColor = vec4(uColor, alpha);
+}
+`;
+
+function buildArtworkGeometry(items: readonly ConstellationCatalogItem[]): BufferGeometry {
+  const positions: number[] = [];
+  const alphas: number[] = [];
+  const centerVec = new Vector3();
+  const east = new Vector3();
+  const north = new Vector3();
+  const refUp = new Vector3();
+  const ptVec = new Vector3();
+
+  for (const item of items) {
+    if (item.segments.length === 0) continue;
+    centerVec.set(item.center.x, item.center.y, item.center.z).normalize();
+    refUp.set(0, Math.abs(centerVec.y) > 0.9 ? 0 : 1, Math.abs(centerVec.y) > 0.9 ? 1 : 0);
+    east.crossVectors(refUp, centerVec).normalize();
+    north.crossVectors(centerVec, east).normalize();
+
+    const uniqueVerts: { readonly x: number; readonly y: number; readonly z: number; readonly ang: number }[] = [];
+    for (const [a, b] of item.segments) {
+      for (const v of [a, b]) {
+        const dup = uniqueVerts.some(
+          (u) => Math.abs(u.x - v.x) < 1e-4 && Math.abs(u.y - v.y) < 1e-4 && Math.abs(u.z - v.z) < 1e-4
+        );
+        if (dup) continue;
+        ptVec.set(v.x, v.y, v.z).sub(centerVec);
+        const ang = Math.atan2(ptVec.dot(north), ptVec.dot(east));
+        uniqueVerts.push({ x: v.x, y: v.y, z: v.z, ang });
+      }
+    }
+    if (uniqueVerts.length < 3) continue;
+    uniqueVerts.sort((p, q) => p.ang - q.ang);
+
+    for (let i = 0; i < uniqueVerts.length; i += 1) {
+      const p1 = uniqueVerts[i];
+      const p2 = uniqueVerts[(i + 1) % uniqueVerts.length];
+      if (!p1 || !p2) continue;
+
+      positions.push(
+        centerVec.x * ART_RADIUS,
+        centerVec.y * ART_RADIUS,
+        centerVec.z * ART_RADIUS,
+        p1.x * ART_RADIUS,
+        p1.y * ART_RADIUS,
+        p1.z * ART_RADIUS,
+        p2.x * ART_RADIUS,
+        p2.y * ART_RADIUS,
+        p2.z * ART_RADIUS
+      );
+      alphas.push(0.95, 0.08, 0.08);
+    }
+  }
+
+  const geo = new BufferGeometry();
+  geo.setAttribute("position", new BufferAttribute(new Float32Array(positions), 3));
+  geo.setAttribute("aAlpha", new BufferAttribute(new Float32Array(alphas), 1));
+  return geo;
+}
 
 const LINE_VERTEX_SHADER = `
 attribute float aSegT;
@@ -89,6 +180,8 @@ export class ConstellationLayer {
   public readonly group = new Group();
   public lines: LineSegments | null = null;
   private geometry: BufferGeometry | null = null;
+  private artMesh: Mesh<BufferGeometry, ShaderMaterial> | null = null;
+  private artVisible = false;
   private nakshatraLines: LineSegments | null = null;
   private chineseLines: LineSegments | null = null;
   private classicalLines: LineSegments | null = null;
@@ -104,8 +197,22 @@ export class ConstellationLayer {
   private readonly classicalMaterial: ShaderMaterial;
   private readonly selectedLineMaterial: ShaderMaterial;
   private readonly boundaryMaterial: LineDashedMaterial;
+  private readonly artMaterial: ShaderMaterial;
 
   public constructor() {
+    this.artMaterial = new ShaderMaterial({
+      vertexShader: ART_VERTEX_SHADER,
+      fragmentShader: ART_FRAGMENT_SHADER,
+      transparent: true,
+      depthWrite: false,
+      side: DoubleSide,
+      blending: AdditiveBlending,
+      uniforms: {
+        uColor: { value: new Color(0x60a5fa) },
+        uOpacity: { value: 0.14 },
+        uHorizonClip: { value: 0 }
+      }
+    });
     this.material = new ShaderMaterial({
       vertexShader: LINE_VERTEX_SHADER,
       fragmentShader: LINE_FRAGMENT_SHADER,
@@ -208,8 +315,22 @@ export class ConstellationLayer {
     this.geometry = buildSegmentGeometry(allSegments, CONSTELLATION_RADIUS);
     this.lines = new LineSegments(this.geometry, this.material);
     this.group.add(this.lines);
+
+    const artGeo = buildArtworkGeometry(items);
+    this.artMesh = new Mesh(artGeo, this.artMaterial);
+    this.artMesh.visible = this.artVisible;
+    this.artMesh.renderOrder = -1;
+    this.group.add(this.artMesh);
+
     this.rebuildSelectionHighlight();
     return this.group;
+  }
+
+  public setArtVisible(visible: boolean): void {
+    this.artVisible = visible;
+    if (this.artMesh) {
+      this.artMesh.visible = visible;
+    }
   }
 
   public setSelectedConstellation(name: string | null): void {
@@ -236,6 +357,7 @@ export class ConstellationLayer {
     const showClassical = visible && this.skyCulture === "classical";
 
     if (this.lines) this.lines.visible = showWestern;
+    if (this.artMesh) this.artMesh.visible = this.artVisible && showWestern;
     if (this.nakshatraLines) this.nakshatraLines.visible = showNakshatras;
     if (this.chineseLines) this.chineseLines.visible = showChinese;
     if (this.classicalLines) this.classicalLines.visible = showClassical;
@@ -292,6 +414,12 @@ export class ConstellationLayer {
     }
     this.boundaryMaterial.color.setHex(nightMode ? 0xef4444 : 0x94a3b8);
     this.boundaryMaterial.opacity = Math.max(0.14, 0.52 * (1 - daylightFade * 0.72));
+    if (this.artMaterial.uniforms["uOpacity"]) {
+      this.artMaterial.uniforms["uOpacity"].value = Math.max(0.02, 0.14 * (1 - daylightFade * 0.9));
+    }
+    if (this.artMaterial.uniforms["uHorizonClip"]) {
+      this.artMaterial.uniforms["uHorizonClip"].value = horizonClip ? 1 : 0;
+    }
   }
 
   public dispose(): void {
@@ -307,6 +435,7 @@ export class ConstellationLayer {
     this.chineseLines = null;
     this.classicalLines = null;
     this.material.dispose();
+    this.artMaterial.dispose();
     this.nakshatraMaterial.dispose();
     this.chineseMaterial.dispose();
     this.classicalMaterial.dispose();
@@ -318,6 +447,11 @@ export class ConstellationLayer {
     if (this.lines) {
       this.group.remove(this.lines);
       this.lines = null;
+    }
+    if (this.artMesh) {
+      this.group.remove(this.artMesh);
+      this.artMesh.geometry.dispose();
+      this.artMesh = null;
     }
     this.geometry?.dispose();
     this.geometry = null;

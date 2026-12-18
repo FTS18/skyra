@@ -1,16 +1,20 @@
 import {
   CAMERA_SENSOR_PRESETS,
+  computeSkyQuaternion,
+  rotateVecByQuaternion,
+  unitCartesianToHorizontal,
   type FramingConfig,
   type ObserverLocation,
   type SkyCultureMode
 } from "@skyra/astro-core";
 import type { GridMode, HipsSurveyBand, HorizonProfile, SkyViewMode } from "@skyra/sky-engine";
 import { HudButton, HudPanel } from "@skyra/ui";
-import { Check, RotateCcw, Share2, X, ZoomIn } from "lucide-react";
+import { Check, Compass, Eye, RotateCcw, Share2, X, ZoomIn } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AstroPlannerPanel } from "../features/planner/AstroPlannerPanel.tsx";
 import type { TonightHighlightItem } from "../features/planner/TonightHighlightsSection.tsx";
-import { selectTonightHighlights } from "../features/planner/tonightHighlights.ts";
+import { selectTonightHighlights, type ObservingEquipment } from "../features/planner/tonightHighlights.ts";
+import { InstallAppBanner } from "../features/sky-hud/InstallAppBanner.tsx";
 import { LocationPopover } from "../features/sky-hud/LocationPopover.tsx";
 import { ObjectInfoCard } from "../features/sky-hud/ObjectInfoCard.tsx";
 import { ObservatoryDock } from "../features/sky-hud/ObservatoryDock.tsx";
@@ -19,6 +23,7 @@ import { useAnimatedPresence } from "../hooks/useAnimatedPresence.ts";
 import { useAstroWeather } from "../hooks/useAstroWeather.ts";
 import { useDeviceSensors } from "../hooks/useDeviceSensors.ts";
 import { useSkyraEngine } from "../hooks/useSkyraEngine.ts";
+import { useWakeLockAndImmersive } from "../hooks/useWakeLockAndImmersive.ts";
 import { apiUrl } from "../lib/apiClient.ts";
 import {
   loadObservationEntries,
@@ -65,6 +70,7 @@ export function App() {
     getPolarAlignment,
     setLabelsVisible,
     setConstellationsVisible,
+    setConstellationArtVisible,
     setAtmosphereVisible,
     setBortleClass,
     setNightMode: setEngineNightMode,
@@ -98,8 +104,10 @@ export function App() {
     gyroEnabled,
     arEnabled,
     azimuthOffsetDeg,
+    sensorSourceLabel,
     sensorNotice,
     adjustAzimuthOffset,
+    alignAzimuthToTarget,
     resetAzimuthOffset,
     clearNotice,
     toggleGyro,
@@ -110,6 +118,8 @@ export function App() {
     onArModeChange: setArMode
   });
 
+  const { immersiveHudHidden, toggleImmersiveHud } = useWakeLockAndImmersive(true, true);
+
   const [nightMode, setNightMode] = useState(false);
   const [gridMode, setGridModeState] = useState<GridMode>("off");
   const [lastActiveGridMode, setLastActiveGridMode] = useState<Exclude<GridMode, "off">>("altaz");
@@ -117,9 +127,11 @@ export function App() {
   const [observationEntries, setObservationEntries] = useState<readonly ObservationEntry[]>([]);
   const [labelsEnabled, setLabelsEnabled] = useState(true);
   const [constellationsEnabled, setConstellationsEnabled] = useState(true);
+  const [constellationArtEnabled, setConstellationArtEnabled] = useState(false);
   const [atmosphereEnabled, setAtmosphereEnabled] = useState(true);
   const [satellitesEnabled, setSatellitesEnabled] = useState(true);
   const [bortleClass, setBortleState] = useState(initialPrefs.bortleClass);
+  const [wizardEquipment, setWizardEquipment] = useState<ObservingEquipment>("all");
   const [observerState, setObserverState] = useState<ObserverLocation>(initialPrefs.observer);
   const [locationLabel, setLocationLabel] = useState(initialPrefs.locationLabel);
   const [plannerOpen, setPlannerOpen] = useState(false);
@@ -189,10 +201,30 @@ export function App() {
     () => (plannerOpen ? getUpcomingStationPasses() : []),
     [getUpcomingStationPasses, plannerOpen]
   );
-  const tonightHighlights = useMemo<readonly TonightHighlightItem[]>(
-    () => (plannerOpen ? selectTonightHighlights(getAllTargets()) : []),
-    [getAllTargets, plannerOpen]
-  );
+  const tonightHighlights = useMemo<readonly TonightHighlightItem[]>(() => {
+    if (!plannerOpen) return [];
+    const allTargets = getAllTargets();
+    const moonTarget = allTargets.find((t) => t.id === "moon");
+    return selectTonightHighlights(allTargets, {
+      bortleClass,
+      equipment: wizardEquipment,
+      moonUnitPosition: moonTarget?.unitPosition ?? null
+    });
+  }, [bortleClass, getAllTargets, plannerOpen, wizardEquipment]);
+
+  const calibrationTarget = useMemo(() => {
+    if (!gyroEnabled) return null;
+    if (selectedObject && selectedObject.horizontal.altitudeDeg > 4) {
+      return { name: selectedObject.name, unitPosition: selectedObject.unitPosition };
+    }
+    const all = getAllTargets();
+    const moon = all.find((t) => t.id === "moon" && (t.altitudeDeg ?? -90) > 4);
+    if (moon) return { name: moon.name, unitPosition: moon.unitPosition };
+    const polaris = all.find((t) => t.name === "Polaris" && (t.altitudeDeg ?? -90) > 4);
+    if (polaris) return { name: polaris.name, unitPosition: polaris.unitPosition };
+    const bright = all.find((t) => t.kind === "star" && (t.altitudeDeg ?? -90) > 12);
+    return bright ? { name: bright.name, unitPosition: bright.unitPosition } : null;
+  }, [getAllTargets, gyroEnabled, selectedObject]);
   const upcomingEvents = useMemo(
     () => (plannerOpen ? getUpcomingEvents() : []),
     [getUpcomingEvents, plannerOpen]
@@ -232,6 +264,10 @@ export function App() {
   useEffect(() => {
     setConstellationsVisible(constellationsEnabled);
   }, [constellationsEnabled, setConstellationsVisible]);
+
+  useEffect(() => {
+    setConstellationArtVisible(constellationArtEnabled);
+  }, [constellationArtEnabled, setConstellationArtVisible]);
 
   useEffect(() => {
     setAtmosphereVisible(atmosphereEnabled);
@@ -329,6 +365,14 @@ export function App() {
         setLabelsEnabled((prev) => !prev);
       } else if (e.key === "c" || e.key === "C") {
         setConstellationsEnabled((prev) => !prev);
+      } else if (e.key === "i" || e.key === "I") {
+        setConstellationArtEnabled((prev) => {
+          const next = !prev;
+          showToast(next ? "Constellation artwork on" : "Constellation artwork off");
+          return next;
+        });
+      } else if (e.key === "h" || e.key === "H") {
+        toggleImmersiveHud();
       } else if (e.key === "a" || e.key === "A") {
         setAtmosphereEnabled((prev) => !prev);
       } else if (e.key === "s" || e.key === "S") {
@@ -339,13 +383,31 @@ export function App() {
         void toggleAr();
       } else if (e.key === "p" || e.key === "P") {
         setPlannerOpen((prev) => !prev);
+      } else if (e.key === "AudioVolumeUp" || e.key === "AudioVolumeDown") {
+        const next =
+          e.key === "AudioVolumeUp"
+            ? Math.max(0.25, telemetry.fovDeg * 0.72)
+            : Math.min(120, telemetry.fovDeg * 1.38);
+        setFovDeg(next);
       }
     };
+    const onHardwareZoom = (e: Event) => {
+      const detail = (e as CustomEvent<{ readonly direction?: "in" | "out" }>).detail;
+      if (!detail.direction) return;
+      const next =
+        detail.direction === "in"
+          ? Math.max(0.25, telemetry.fovDeg * 0.72)
+          : Math.min(120, telemetry.fovDeg * 1.38);
+      setFovDeg(next);
+      showToast(`FOV ${next < 1 ? next.toFixed(2) : next.toFixed(0)}°`);
+    };
     window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("skyra-hardware-zoom", onHardwareZoom);
     return () => {
       window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("skyra-hardware-zoom", onHardwareZoom);
     };
-  }, [clearSelection, selectedObject, telemetry.isDaylight, toggleAr, toggleGyro]);
+  }, [clearSelection, selectedObject, setFovDeg, showToast, telemetry.fovDeg, telemetry.isDaylight, toggleAr, toggleGyro, toggleImmersiveHud]);
 
   return (
     <main className="relative h-dvh w-screen overflow-hidden bg-(--skyra-bg-canvas)">
@@ -374,7 +436,11 @@ export function App() {
         {announcement}
       </div>
 
-      <header className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center justify-between gap-2 pt-[max(0.75rem,env(safe-area-inset-top))] pr-[max(0.75rem,env(safe-area-inset-right))] pb-2 pl-[max(0.75rem,env(safe-area-inset-left))] sm:gap-3 sm:p-5">
+      <header
+        className={`${
+          immersiveHudHidden ? "pointer-events-none -translate-y-4 opacity-0" : "pointer-events-none opacity-100"
+        } absolute inset-x-0 top-0 z-20 flex items-center justify-between gap-2 pt-[max(0.75rem,env(safe-area-inset-top))] pr-[max(0.75rem,env(safe-area-inset-right))] pb-2 pl-[max(0.75rem,env(safe-area-inset-left))] transition-all duration-300 sm:gap-3 sm:p-5`}
+      >
         <div className="pointer-events-auto flex min-w-0 flex-1 items-center gap-1.5 sm:flex-none sm:gap-4">
           <div className="flex min-w-0 items-center gap-1 sm:hidden">
             <p
@@ -506,9 +572,30 @@ export function App() {
                 <span className="min-w-0 flex-1 sm:flex-initial">{sensorNotice}</span>
               ) : (
                 <span className="tabular-nums">
-                  Gyro {azimuthOffsetDeg >= 0 ? "+" : ""}
+                  {sensorSourceLabel} {azimuthOffsetDeg >= 0 ? "+" : ""}
                   {azimuthOffsetDeg.toFixed(1)}°{gyroHintVisible ? " · Swipe to align" : ""}
                 </span>
+              )}
+              {gyroEnabled && calibrationTarget && (
+                <HudButton
+                  variant="dock"
+                  onClick={() => {
+                    const q = computeSkyQuaternion(
+                      new Date(telemetry.simulationTimeMs),
+                      observerState
+                    );
+                    const hor = unitCartesianToHorizontal(
+                      rotateVecByQuaternion(q, calibrationTarget.unitPosition)
+                    );
+                    alignAzimuthToTarget(hor.azimuthDeg, telemetry.azimuthDeg);
+                    showToast(`Compass aligned to ${calibrationTarget.name}`);
+                  }}
+                  aria-label={`Align compass to ${calibrationTarget.name}`}
+                  className="min-h-7 gap-1 px-2 py-0.5 text-[10px] sm:min-h-6"
+                >
+                  <Compass size={11} strokeWidth={1.5} aria-hidden="true" />
+                  <span>Align {calibrationTarget.name}</span>
+                </HudButton>
               )}
               {gyroEnabled && Math.abs(azimuthOffsetDeg) > 0.1 && (
                 <HudButton
@@ -582,13 +669,17 @@ export function App() {
             moonAltitudeDeg={moonConditions.altitudeDeg}
             stationPasses={stationPasses}
             highlights={tonightHighlights}
+            equipment={wizardEquipment}
+            bortleClass={bortleClass}
             upcomingEvents={upcomingEvents}
             skyCulture={skyCulture}
+            constellationArtEnabled={constellationArtEnabled}
             horizonProfile={horizonProfile}
             gridMode={gridMode}
             viewMode={viewMode}
             hipsBand={hipsBand}
             alertsActive={passAlertsActive}
+            onChangeEquipment={setWizardEquipment}
             onSelectHighlight={(target) => {
               setViewModeState("sky");
               flyToTarget(target);
@@ -596,6 +687,9 @@ export function App() {
             onChangeSkyCulture={(culture) => {
               setSkyCultureState(culture);
               setSkyCulture(culture);
+            }}
+            onToggleConstellationArt={() => {
+              setConstellationArtEnabled((prev) => !prev);
             }}
             onChangeHorizonProfile={(profile) => {
               setHorizonProfileState(profile);
@@ -666,7 +760,21 @@ export function App() {
         </div>
       )}
 
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 flex flex-col gap-2.5 px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:gap-3 sm:px-5 sm:pb-5">
+      {immersiveHudHidden ? (
+        <div className="pointer-events-auto fixed right-[max(0.75rem,env(safe-area-inset-right))] bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-30">
+          <HudButton
+            variant="surface"
+            shape="pill"
+            onClick={toggleImmersiveHud}
+            aria-label="Restore sky HUD controls"
+            className="min-h-10 gap-1.5 px-3 text-xs opacity-75 hover:opacity-100"
+          >
+            <Eye size={14} strokeWidth={1.5} aria-hidden="true" />
+            <span>Show HUD</span>
+          </HudButton>
+        </div>
+      ) : (
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 flex flex-col gap-2.5 px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:gap-3 sm:px-5 sm:pb-5">
         {selectionPresence.mounted && displaySelection && (
           <div
             style={{
@@ -720,6 +828,8 @@ export function App() {
           </div>
         )}
 
+        {!plannerOpen && !displaySelection && <InstallAppBanner />}
+
         <div className="flex flex-col items-center justify-between gap-3 lg:flex-row lg:items-end lg:gap-4">
           <p
             aria-label="Camera center orientation telemetry"
@@ -733,11 +843,13 @@ export function App() {
             <ObservatoryDock
               labelsEnabled={labelsEnabled}
               constellationsEnabled={constellationsEnabled}
+              constellationArtEnabled={constellationArtEnabled}
               gridEnabled={gridMode !== "off"}
               atmosphereEnabled={atmosphereEnabled}
               satellitesEnabled={satellitesEnabled}
               gyroEnabled={gyroEnabled}
               arEnabled={arEnabled}
+              immersiveHudHidden={immersiveHudHidden}
               plannerOpen={plannerOpen}
               nightMode={nightMode}
               isDaylight={telemetry.isDaylight}
@@ -754,6 +866,11 @@ export function App() {
               }}
               onToggleConstellations={() => {
                 setConstellationsEnabled((prev) => !prev);
+              }}
+              onToggleConstellationArt={() => {
+                const next = !constellationArtEnabled;
+                setConstellationArtEnabled(next);
+                showToast(next ? "Constellation artwork on" : "Constellation artwork off");
               }}
               onToggleGrid={() => {
                 const next = gridMode === "off" ? lastActiveGridMode : "off";
@@ -772,6 +889,10 @@ export function App() {
               onToggleAr={() => {
                 void toggleAr();
               }}
+              onToggleImmersiveHud={() => {
+                toggleImmersiveHud();
+                showToast("Tap Show HUD to restore controls");
+              }}
               onTogglePlanner={() => {
                 setPlannerOpen((prev) => !prev);
               }}
@@ -786,7 +907,8 @@ export function App() {
 
           <div className="hidden w-48 shrink-0 2xl:order-3 2xl:block" aria-hidden="true" />
         </div>
-      </div>
+        </div>
+      )}
 
       {actionToast && (
         <div

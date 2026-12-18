@@ -35,21 +35,21 @@ Interactive 3D WebGL planetarium, offline deep-sky planner, solar system orrery,
 
 ### Astronomy & Rendering (`@skyra/sky-engine`, `@skyra/astro-core`)
 - **119,600+ HYG Stars + HEALPix LOD Streaming:** Precompiled binary star catalog (`stars_base.bin` + 648 HEALPix tiles) with stellar proper motion propagation, spectral B-V coloration, scintillation, and Bennett atmospheric refraction.
-- **Solar System & Deep Zoom Surface Detail:** Sun, Moon (live phase lighting, libration orientation, Earth umbra/penumbra eclipse shader, and selenographic crater/mare labels below `2.6 deg` FOV), planets through Neptune, Saturn's Cassini ring, live Galilean moons (`Io`, `Europa`, `Ganymede`, `Callisto`), meteor shower radiants, and live MPC comets.
-- **3D Heliocentric Orrery View:** Interactive 3D outer-space Solar System view (`HelioVector`) with elliptical orbits, Moon around Earth, and comet trajectories.
+- **Solar System, Shadows & Surface Rotation:** Sun, Moon (live phase lighting, libration, Earth umbra/penumbra eclipse shader, selenographic lunar features below `2.6 deg`), real geometric Saturn ring shadows, sidereal planetary spin (`Jupiter`, `Mars`), Jupiter's Great Red Spot + live Galilean moon transit shadows, Mars polar caps, active MPC comets, and 3D Heliocentric Orrery mode.
 - **Multi-Band All-Sky HiPS Surveys:** Switchable tiled sky surveys streamed over CORS from CDS Alasky (`Optical DSS2`, `Finkbeiner H-alpha`, `2MASS Near-IR`, and `Mellinger Optical`).
-- **Sky Cultures & Coordinate Grids:** Switch between `Western IAU` (88 constellations + boundaries), `Indian Nakshatras` (27 lunar mansions), `Chinese 28 Xiu`, and `Classical Greek`, overlaid with `Alt/Az`, `RA/Dec Equatorial`, and `Meridian` arcs.
+- **Rayleigh Twilight, Zodiacal Light & Active Meteors:** Continuous sky-to-horizon Rayleigh/Mie dawn/dusk scattering, Belt of Venus anti-twilight band, dark-sky OH airglow + zodiacal dust cone, and radiant-aligned meteor shower streaks driven by active `METEOR_SHOWERS` peak windows (`Quadrantids`, `Perseids`, `Geminids`, etc.).
+- **Sky Cultures, Artwork & Coordinate Grids:** Switch between `Western IAU` (88 constellations + translucent celestial silhouette artwork overlay), `Indian Nakshatras`, `Chinese 28 Xiu`, and `Classical Greek` with `Alt/Az`, `RA/Dec`, and `Meridian` grids.
 - **Live Satellite Swarm:** Worker-threaded `satellite.js` SGP4 propagation with sunlit vs. Earth-shadow orbital track coloring and 72-hour overhead pass / flare predictions.
 - **Refraction-Matched Target Picking:** Pixel-accurate angular picking (`14px` mouse / `24px` touch) with inverse atmospheric refraction near the horizon so taps and clicks land directly on the rendered object.
 
 ### Astrophotography & Hardware Control (`@skyra/web`)
 - **Framing, Mosaics & Polar Alignment:** Camera sensor frames, multi-panel `2x1` / `2x2` / `3x2` mosaic planner with configurable overlap and N.I.N.A JSON export, Ocular + Barlow eyepiece view, Telrad rings (`0.5° / 2° / 4°`), and live `Polaris` / `Sigma Octantis` hour-angle polar scope clock dial.
-- **Observing Planner:** Night altitude & airmass curves, Meridian transit / flip countdown timer, Moon angular separation calculator, Open-Meteo seeing forecast, local solar eclipse contacts (`C1 / Max / C4`), planet-Moon conjunctions, and IndexedDB Observation Log (`CSV` + `N.I.N.A JSON` export).
+- **"What's Tonight" Guided Wizard & Planner:** Bortle-aware and Moon-separation-ranked target recommendations filtered by optics (`Best | Eye | Binos | Scope`), night altitude & airmass curves, Meridian transit / flip countdown timer, Open-Meteo seeing forecast, local solar eclipse contacts (`C1 / Max / C4`), planet-Moon conjunctions, and IndexedDB Observation Log (`CSV` + `N.I.N.A JSON` export).
 - **GOTO Telescope Bridge:** Connect physical mounts over **ASCOM Alpaca REST** or **WebSerial LX200** for live viewport mount crosshair polling, `Slew`, `Sync`, `Park/Unpark`, and `Abort`.
 
 ### Mobile & Touch UX (`@skyra/web`, `@skyra/mobile`)
 - **One-Handed Header & Dock:** Compact top header (`Alt · Az` + 1-tap `FOV` zoom stepper, Location sheet trigger, Share) paired with an aligned bottom dock featuring thumb-reachable Search and a daytime-only normal night sky preview (`Night`).
-- **Fluid Bottom Sheets & Gestures:** Hardware-accelerated `380ms` slide-up/slide-down sheets (`Location`, `Date & Time`, `Sky Layers & Tools`, `Astro Planner`, thumb-anchored `Search`) with swipe-down-to-dismiss, responsive touch pan (`1.48x` gain) and pinch zoom, plus device gyroscope pointing and rear-camera AR overlay.
+- **Native Field Controls & PWA Install:** Android `FLAG_KEEP_SCREEN_ON` + Web WakeLock, sticky edge-to-edge immersive mode (`H` or `Immersive Sky`), hardware Volume `+/-` zoom on Android, 1-tap `Mag+Gyro Fusion` alignment (`Align Moon` / `Polaris`), and a subtle mobile PWA install prompt.
 
 ---
 
@@ -127,6 +127,8 @@ Signed release builds in CI are configured via GitHub repository secrets: `ANDRO
 | `S` | Toggle live satellites |
 | `Y` | Toggle device gyroscope pointing |
 | `R` | Toggle camera AR overlay |
+| `I` | Toggle Constellation Artwork silhouette overlay |
+| `H` | Toggle Immersive Sky mode (hide/show HUD) |
 | `P` | Toggle Astro Planner drawer |
 | `N` | Toggle normal night sky preview *(available during daytime)* |
 | `Esc` | Clear active selection / close open dialogs |

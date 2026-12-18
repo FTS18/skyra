@@ -589,6 +589,10 @@ export function useSkyraEngine(
     engineRef.current?.setConstellationsVisible(visible);
   }, []);
 
+  const setConstellationArtVisible = useCallback((visible: boolean) => {
+    engineRef.current?.setConstellationArtVisible(visible);
+  }, []);
+
   const setAtmosphereVisible = useCallback((visible: boolean) => {
     atmosphereActiveRef.current = visible;
     engineRef.current?.setAtmosphereVisible(visible);
@@ -915,6 +919,7 @@ export function useSkyraEngine(
     getPolarAlignment,
     setLabelsVisible,
     setConstellationsVisible,
+    setConstellationArtVisible,
     setAtmosphereVisible,
     setBortleClass,
     setNightMode,
