@@ -35,7 +35,8 @@ export class AtmosphereDome {
       uBortleFactor: { value: 0.35 },
       uNightMode: { value: 0 },
       uAtmosphereEnabled: { value: 1 },
-      uHorizonProfile: { value: 0 }
+      uHorizonProfile: { value: 0 },
+      uZoomGroundOpacity: { value: 1 }
     };
 
     this.geometry = new SphereGeometry(140, 48, 32);
@@ -70,7 +71,8 @@ export class AtmosphereDome {
     bortleFactor: number,
     atmosphereEnabled: boolean,
     nightMode: boolean,
-    horizonProfile: HorizonProfile = "rural"
+    horizonProfile: HorizonProfile = "rural",
+    zoomGroundOpacity = 1
   ): void {
     this.groundMesh.visible = atmosphereEnabled;
     const sunUniform = this.material.uniforms["uSunDir"];
@@ -88,6 +90,9 @@ export class AtmosphereDome {
     }
     if (this.material.uniforms["uHorizonProfile"]) {
       this.material.uniforms["uHorizonProfile"].value = horizonProfileCode(horizonProfile);
+    }
+    if (this.material.uniforms["uZoomGroundOpacity"]) {
+      this.material.uniforms["uZoomGroundOpacity"].value = zoomGroundOpacity;
     }
   }
 

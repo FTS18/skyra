@@ -14,6 +14,7 @@ uniform float uBortleFactor;
 uniform float uNightMode;
 uniform float uAtmosphereEnabled;
 uniform float uHorizonProfile;
+uniform float uZoomGroundOpacity;
 
 varying vec3 vWorldDir;
 
@@ -88,6 +89,7 @@ uniform float uBortleFactor;
 uniform float uNightMode;
 uniform float uAtmosphereEnabled;
 uniform float uHorizonProfile;
+uniform float uZoomGroundOpacity;
 
 varying vec3 vWorldDir;
 
@@ -192,7 +194,7 @@ void main() {
   groundCol += horizonGlow * exp(-depth * 30.0) * 0.16 * canopyBand;
 
   float groundAlpha = mix(0.93, 0.89, smoothstep(0.02, 0.45, depth)) * horizonSilhouette;
-  float finalAlpha = clamp(max(groundAlpha, skyScatter), 0.0, 0.94);
+  float finalAlpha = clamp(max(groundAlpha, skyScatter), 0.0, 0.94) * uZoomGroundOpacity;
   vec3 finalCol = mix(horizonGlow * 0.76, groundCol, horizonSilhouette);
 
   if (uNightMode > 0.5) {

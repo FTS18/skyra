@@ -659,6 +659,7 @@ export class SkyraEngine {
       lookEq,
       daylightFade,
       effectiveBortle,
+      false,
       false
     );
   }
@@ -762,12 +763,15 @@ export class SkyraEngine {
     const isDaylightNow = this.scratchSunWorld.y > -0.18;
     const skySunDir =
       this.nightMode && isDaylightNow ? this.scratchNightSunWorld : this.scratchSunWorld;
+    const zoomGroundOpacity =
+      0.22 + 0.78 * smoothstep(4.5, 24.0, this.skyCamera.threeCamera.fov);
     this.atmosphereDome.update(
       skySunDir,
       this.bortleFactor,
       this.atmosphereVisible && !this.arMode,
       false,
-      this.horizonProfile
+      this.horizonProfile,
+      zoomGroundOpacity
     );
     this.milkyWayLayer.update(milkyWayVisibility, false, skyHorizonClip);
     this.constellationLayer.update(

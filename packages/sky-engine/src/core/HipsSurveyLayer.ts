@@ -116,6 +116,11 @@ export class HipsSurveyLayer {
   private activeBand: HipsSurveyBand = "dss";
   private frameCounter = 0;
   private disposed = false;
+  private lastOpacity = 1;
+  private lastDaylightFade = 0;
+  private lastBortleDimming = 0;
+  private lastNightMode = false;
+  private lastHorizonClip = false;
 
   public constructor() {
     this.group.renderOrder = -4;
@@ -138,13 +143,19 @@ export class HipsSurveyLayer {
     lookEq: CartesianVec3,
     daylightFade: number,
     bortleDimming: number,
-    nightMode: boolean
+    nightMode: boolean,
+    horizonClip = false
   ): void {
     if (this.disposed) return;
     this.frameCounter += 1;
 
     const spec = SURVEY_SPECS[this.activeBand];
     const surveyBlend = Math.max(0, Math.min(1, (spec.wideFovCutoff - fovDeg) / 14));
+    this.lastOpacity = surveyBlend;
+    this.lastDaylightFade = daylightFade;
+    this.lastBortleDimming = bortleDimming;
+    this.lastNightMode = nightMode;
+    this.lastHorizonClip = horizonClip;
     if (surveyBlend <= 0.01 || daylightFade > 0.92) {
       this.group.visible = false;
       this.abortAllPending();
@@ -167,7 +178,7 @@ export class HipsSurveyLayer {
       if (cached) {
         cached.lastUsedFrame = this.frameCounter;
         cached.mesh.visible = true;
-        this.syncMaterial(cached.mesh.material, surveyBlend, daylightFade, bortleDimming, nightMode);
+        this.syncMaterial(cached.mesh.material, surveyBlend, daylightFade, bortleDimming, nightMode, horizonClip);
         continue;
       }
 
@@ -211,7 +222,7 @@ export class HipsSurveyLayer {
       if (fallbackKeys.has(key)) {
         tile.lastUsedFrame = this.frameCounter;
         tile.mesh.visible = true;
-        this.syncMaterial(tile.mesh.material, surveyBlend, daylightFade, bortleDimming, nightMode);
+        this.syncMaterial(tile.mesh.material, surveyBlend, daylightFade, bortleDimming, nightMode, horizonClip);
       } else {
         tile.mesh.visible = false;
       }
@@ -242,7 +253,8 @@ export class HipsSurveyLayer {
     opacity: number,
     daylightFade: number,
     bortleDimming: number,
-    nightMode: boolean
+    nightMode: boolean,
+    horizonClip: boolean
   ): void {
     if (material.uniforms["uOpacity"]) material.uniforms["uOpacity"].value = opacity;
     if (material.uniforms["uDaylightFade"]) material.uniforms["uDaylightFade"].value = daylightFade;
@@ -251,6 +263,9 @@ export class HipsSurveyLayer {
     }
     if (material.uniforms["uNightMode"]) {
       material.uniforms["uNightMode"].value = nightMode ? 1 : 0;
+    }
+    if (material.uniforms["uHorizonClip"]) {
+      material.uniforms["uHorizonClip"].value = horizonClip ? 1 : 0;
     }
   }
 
@@ -304,10 +319,11 @@ export class HipsSurveyLayer {
           blending: AdditiveBlending,
           uniforms: {
             uMap: { value: texture },
-            uOpacity: { value: 1 },
-            uDaylightFade: { value: 0 },
-            uBortleDimming: { value: 0 },
-            uNightMode: { value: 0 }
+            uOpacity: { value: this.lastOpacity },
+            uDaylightFade: { value: this.lastDaylightFade },
+            uBortleDimming: { value: this.lastBortleDimming },
+            uNightMode: { value: this.lastNightMode ? 1 : 0 },
+            uHorizonClip: { value: this.lastHorizonClip ? 1 : 0 }
           }
         });
 
