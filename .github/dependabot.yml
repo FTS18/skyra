@@ -40,8 +40,11 @@ updates:
         patterns:
           - "*"
     ignore:
-      # Keep Gradle 8.11.x and Kotlin 2.0.x aligned with AGP 8.7.2 / Capacitor 7.
+      # Keep Gradle 8.14.x and Kotlin 2.0.x aligned with AGP 8.7.2 / Capacitor 7.
       - dependency-name: "gradle-wrapper"
         update-types: ["version-update:semver-major"]
       - dependency-name: "org.jetbrains.kotlin:kotlin-gradle-plugin"
         versions: [">=2.1.0"]
+      # WorkManager 2.11+ raises minSdkVersion to 24, incompatible with Capacitor 7 (minSdk 23).
+      - dependency-name: "androidx.work:work-runtime"
+        versions: [">=2.11.0"]
