@@ -13,8 +13,8 @@ void main() {
   float altitude = normalize(worldPos.xyz).y;
   float horizonFade = smoothstep(-0.015, 0.08, altitude);
 
-  float scaleDeg = clamp(uFovDeg * 0.012, 0.25, 1.45);
-  float sizeBoost = aCategory < 0.5 ? 1.55 : (aCategory < 1.5 ? 1.05 : 0.72);
+  float scaleDeg = clamp(uFovDeg * 0.016, 0.42, 1.9);
+  float sizeBoost = aCategory < 0.5 ? 1.7 : (aCategory < 1.5 ? 1.25 : 0.95);
   vec3 billboardRight = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
   vec3 billboardUp = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
 
@@ -41,7 +41,7 @@ void main() {
 
   vec3 col = vCategory < 0.5
     ? vec3(0.38, 0.94, 0.72)
-    : (vCategory < 1.5 ? vec3(0.49, 0.83, 0.99) : vec3(0.82, 0.87, 0.96));
+    : (vCategory < 1.5 ? vec3(0.49, 0.83, 0.99) : vec3(0.48, 0.92, 0.82));
 
   if (uNightMode > 0.5) {
     float lum = dot(col, vec3(0.299, 0.587, 0.114));

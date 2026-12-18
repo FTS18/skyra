@@ -44,6 +44,7 @@ export interface PickSkyOptions {
   readonly isTouch?: boolean;
   readonly viewportHeightPx?: number;
   readonly refractionActive?: boolean;
+  readonly clipBelowHorizon?: boolean;
 }
 
 export interface PickSkyResult {
@@ -58,7 +59,7 @@ const RAD_TO_DEG = 180 / Math.PI;
 function unrefractRayWorld(rayWorld: Vector3): Vector3 {
   const sinAlt = Math.max(-1, Math.min(1, rayWorld.y));
   const apparentAltDeg = Math.asin(sinAlt) * RAD_TO_DEG;
-  if (apparentAltDeg <= -2 || apparentAltDeg >= 55) return rayWorld;
+  if (apparentAltDeg <= -1.5 || apparentAltDeg >= 55) return rayWorld;
 
   const liftDeg = applyAtmosphericRefractionDeg(apparentAltDeg) - apparentAltDeg;
   if (liftDeg <= 0.005) return rayWorld;
@@ -122,24 +123,32 @@ export async function pickSkyObjectAtNdc(
 ): Promise<PickSkyResult> {
   camera.updateMatrixWorld();
   const rawRayWorld = new Vector3(ndcX, ndcY, 0.5).unproject(camera).normalize();
-  const rayWorld = options.refractionActive ? unrefractRayWorld(rawRayWorld) : rawRayWorld;
-  const invSky = new Quaternion().copy(skyQuat).invert();
-  const rayEqVec = rayWorld.clone().applyQuaternion(invSky).normalize();
-  const rayEq: CartesianVec3 = { x: rayEqVec.x, y: rayEqVec.y, z: rayEqVec.z };
-
   const viewportH = Math.max(200, options.viewportHeightPx ?? 720);
   const hitRadiusPx = options.isTouch ? 24 : 14;
   const degPerPx = ((2 * Math.tan((camera.fov * DEG_TO_RAD) / 2)) / viewportH) * RAD_TO_DEG;
   const coneDeg = Math.max(0.08, Math.min(2.6, hitRadiusPx * degPerPx));
 
+  if (options.clipBelowHorizon && rawRayWorld.y < -0.005) {
+    return { object: null, angularDistanceDeg: Number.POSITIVE_INFINITY, coneDeg };
+  }
+
+  const rayWorld = options.refractionActive ? unrefractRayWorld(rawRayWorld) : rawRayWorld;
+  const invSky = new Quaternion().copy(skyQuat).invert();
+  const rayEqVec = rayWorld.clone().applyQuaternion(invSky).normalize();
+  const rayEq: CartesianVec3 = { x: rayEqVec.x, y: rayEqVec.y, z: rayEqVec.z };
+
   interface Candidate {
     readonly score: number;
     readonly angleDeg: number;
+    readonly worldY?: number;
     readonly build: () => SelectedSkyObject;
   }
 
   let best: Candidate | null = null;
   const consider = (candidate: Candidate) => {
+    if (options.clipBelowHorizon && candidate.worldY !== undefined && candidate.worldY < -0.01) {
+      return;
+    }
     if (!best || candidate.score < best.score) {
       best = candidate;
     }
@@ -152,27 +161,26 @@ export async function pickSkyObjectAtNdc(
       planet.unitPosition.z * rayEq.z;
     const angleDeg = Math.acos(Math.max(-1, Math.min(1, dot))) * RAD_TO_DEG;
     if (angleDeg <= coneDeg * 1.25) {
+      const worldVec = new Vector3(
+        planet.unitPosition.x,
+        planet.unitPosition.y,
+        planet.unitPosition.z
+      ).applyQuaternion(skyQuat);
       consider({
         score: angleDeg * 0.85,
         angleDeg,
-        build: () => {
-          const worldVec = new Vector3(
-            planet.unitPosition.x,
-            planet.unitPosition.y,
-            planet.unitPosition.z
-          ).applyQuaternion(skyQuat);
-          return {
-            id: planet.id,
-            name: planet.name,
-            kind: "planet",
-            magnitude: planet.magnitude,
-            raHours: planet.raHours,
-            decDeg: planet.decDeg,
-            horizontal: unitCartesianToHorizontal({ x: worldVec.x, y: worldVec.y, z: worldVec.z }),
-            unitPosition: planet.unitPosition,
-            phaseFraction: planet.phaseFraction
-          };
-        }
+        worldY: worldVec.y,
+        build: () => ({
+          id: planet.id,
+          name: planet.name,
+          kind: "planet",
+          magnitude: planet.magnitude,
+          raHours: planet.raHours,
+          decDeg: planet.decDeg,
+          horizontal: unitCartesianToHorizontal({ x: worldVec.x, y: worldVec.y, z: worldVec.z }),
+          unitPosition: planet.unitPosition,
+          phaseFraction: planet.phaseFraction
+        })
       });
     }
   }
@@ -183,10 +191,11 @@ export async function pickSkyObjectAtNdc(
       sat.unitHorizontal.y * rawRayWorld.y +
       sat.unitHorizontal.z * rawRayWorld.z;
     const angleDeg = Math.acos(Math.max(-1, Math.min(1, dot))) * RAD_TO_DEG;
-    if (angleDeg <= coneDeg * 1.15) {
+    if (angleDeg <= coneDeg * 1.9) {
       consider({
-        score: angleDeg * 0.9,
+        score: angleDeg * 0.7,
         angleDeg,
+        worldY: sat.unitHorizontal.y,
         build: () => buildSelectedSatellite(sat, skyQuat)
       });
     }
@@ -199,28 +208,27 @@ export async function pickSkyObjectAtNdc(
       comet.unitPosition.z * rayEq.z;
     const angleDeg = Math.acos(Math.max(-1, Math.min(1, dot))) * RAD_TO_DEG;
     if (angleDeg <= coneDeg * 1.1) {
+      const worldVec = new Vector3(
+        comet.unitPosition.x,
+        comet.unitPosition.y,
+        comet.unitPosition.z
+      ).applyQuaternion(skyQuat);
       consider({
         score: angleDeg,
         angleDeg,
-        build: () => {
-          const worldVec = new Vector3(
-            comet.unitPosition.x,
-            comet.unitPosition.y,
-            comet.unitPosition.z
-          ).applyQuaternion(skyQuat);
-          return {
-            id: comet.id,
-            name: comet.name,
-            kind: "comet",
-            magnitude: comet.magnitude,
-            raHours: comet.raHours,
-            decDeg: comet.decDeg,
-            horizontal: unitCartesianToHorizontal({ x: worldVec.x, y: worldVec.y, z: worldVec.z }),
-            unitPosition: comet.unitPosition,
-            cometDistanceAu: comet.distanceAu,
-            cometPeriodYears: comet.orbitPeriodYears
-          };
-        }
+        worldY: worldVec.y,
+        build: () => ({
+          id: comet.id,
+          name: comet.name,
+          kind: "comet",
+          magnitude: comet.magnitude,
+          raHours: comet.raHours,
+          decDeg: comet.decDeg,
+          horizontal: unitCartesianToHorizontal({ x: worldVec.x, y: worldVec.y, z: worldVec.z }),
+          unitPosition: comet.unitPosition,
+          cometDistanceAu: comet.distanceAu,
+          cometPeriodYears: comet.orbitPeriodYears
+        })
       });
     }
   }
@@ -232,29 +240,28 @@ export async function pickSkyObjectAtNdc(
       shower.unitPosition.z * rayEq.z;
     const angleDeg = Math.acos(Math.max(-1, Math.min(1, dot))) * RAD_TO_DEG;
     if (angleDeg <= coneDeg * 1.1) {
+      const worldVec = new Vector3(
+        shower.unitPosition.x,
+        shower.unitPosition.y,
+        shower.unitPosition.z
+      ).applyQuaternion(skyQuat);
       consider({
         score: angleDeg,
         angleDeg,
-        build: () => {
-          const worldVec = new Vector3(
-            shower.unitPosition.x,
-            shower.unitPosition.y,
-            shower.unitPosition.z
-          ).applyQuaternion(skyQuat);
-          return {
-            id: shower.id,
-            name: shower.name,
-            kind: "meteor",
-            magnitude: 2.0,
-            raHours: shower.raHours,
-            decDeg: shower.decDeg,
-            horizontal: unitCartesianToHorizontal({ x: worldVec.x, y: worldVec.y, z: worldVec.z }),
-            unitPosition: shower.unitPosition,
-            meteorZhr: shower.zhr,
-            meteorPeak: shower.peakLabel,
-            meteorVelocityKmS: shower.velocityKmS
-          };
-        }
+        worldY: worldVec.y,
+        build: () => ({
+          id: shower.id,
+          name: shower.name,
+          kind: "meteor",
+          magnitude: 2.0,
+          raHours: shower.raHours,
+          decDeg: shower.decDeg,
+          horizontal: unitCartesianToHorizontal({ x: worldVec.x, y: worldVec.y, z: worldVec.z }),
+          unitPosition: shower.unitPosition,
+          meteorZhr: shower.zhr,
+          meteorPeak: shower.peakLabel,
+          meteorVelocityKmS: shower.velocityKmS
+        })
       });
     }
   }
@@ -268,28 +275,27 @@ export async function pickSkyObjectAtNdc(
       dso.unitPosition.z * rayEq.z;
     const angleDeg = Math.acos(Math.max(-1, Math.min(1, dot))) * RAD_TO_DEG;
     if (angleDeg <= coneDeg) {
+      const worldVec = new Vector3(
+        dso.unitPosition.x,
+        dso.unitPosition.y,
+        dso.unitPosition.z
+      ).applyQuaternion(skyQuat);
       consider({
         score: angleDeg + Math.max(0, dso.magnitude - 2) * (coneDeg * 0.06),
         angleDeg,
-        build: () => {
-          const worldVec = new Vector3(
-            dso.unitPosition.x,
-            dso.unitPosition.y,
-            dso.unitPosition.z
-          ).applyQuaternion(skyQuat);
-          return {
-            id: `dso-${dso.id}`,
-            name: dso.name,
-            kind: "dso",
-            magnitude: dso.magnitude,
-            raHours: dso.raHours,
-            decDeg: dso.decDeg,
-            horizontal: unitCartesianToHorizontal({ x: worldVec.x, y: worldVec.y, z: worldVec.z }),
-            unitPosition: dso.unitPosition,
-            dsoType: dso.dsoType,
-            ...(dso.dim ? { dim: dso.dim } : {})
-          };
-        }
+        worldY: worldVec.y,
+        build: () => ({
+          id: `dso-${dso.id}`,
+          name: dso.name,
+          kind: "dso",
+          magnitude: dso.magnitude,
+          raHours: dso.raHours,
+          decDeg: dso.decDeg,
+          horizontal: unitCartesianToHorizontal({ x: worldVec.x, y: worldVec.y, z: worldVec.z }),
+          unitPosition: dso.unitPosition,
+          dsoType: dso.dsoType,
+          ...(dso.dim ? { dim: dso.dim } : {})
+        })
       });
     }
   }
@@ -302,15 +308,16 @@ export async function pickSkyObjectAtNdc(
       star.unitPosition.y * rayEq.y +
       star.unitPosition.z * rayEq.z;
     const angleDeg = Math.acos(Math.max(-1, Math.min(1, dot))) * RAD_TO_DEG;
+    const worldVec = new Vector3(
+      star.unitPosition.x,
+      star.unitPosition.y,
+      star.unitPosition.z
+    ).applyQuaternion(skyQuat);
     consider({
       score: angleDeg + Math.max(0, star.magnitude + 1) * (coneDeg * 0.08),
       angleDeg,
+      worldY: worldVec.y,
       build: () => {
-        const worldVec = new Vector3(
-          star.unitPosition.x,
-          star.unitPosition.y,
-          star.unitPosition.z
-        ).applyQuaternion(skyQuat);
         const { raHours, decDeg } = unitCartesianToRaDec(star.unitPosition);
         const label = namesById.get(star.id) ?? `HIP ${String(star.id)}`;
         return {

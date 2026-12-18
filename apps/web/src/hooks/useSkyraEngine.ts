@@ -1,17 +1,23 @@
 import {
+  ABHIJIT_NAKSHATRA,
   applyAtmosphericRefractionDeg,
   buildAstroSummary,
   computeMeridianCountdown,
   computeMoonSeparationDeg,
   computeNightAltitudeCurve,
+  computeNightDarknessSummary,
   computePolarScopeAlignment,
   computeSkyQuaternion,
+  computeTargetImagingWindow,
   computeVisibilitySchedule,
   decodeStarCatalog,
   expandConstellationCode,
   findNextPass,
   formatDsoType,
+  getDsoFilterRecommendation,
   getUpcomingAstroEvents,
+  INDIAN_NAKSHATRAS,
+  isIndianSpacecraft,
   isMeteorShowerActive,
   localSiderealTimeHours,
   METEOR_SHOWERS,
@@ -19,15 +25,18 @@ import {
   spectralColorHex,
   unitCartesianToHorizontal,
   unitCartesianToRaDec,
+  type CustomTargetEntry,
   type DecodedStarCatalog,
   type FramingConfig,
   type MeridianCountdown,
   type NightAltitudeSample,
+  type NightDarknessSummary,
   type ObserverLocation,
   type PolarScopeAlignment,
   type QuaternionTuple,
   type SkyCultureMode,
   type StarMetadataEntry,
+  type TargetImagingWindow,
   type TleRecord,
   type UpcomingAstroEvent,
   type VisibilitySchedule
@@ -38,6 +47,7 @@ import {
   type DsoCatalogItem,
   type EngineTelemetry,
   type GridMode,
+  type GroundMode,
   type HipsSurveyBand,
   type HorizonProfile,
   type NamedStarEntry,
@@ -46,12 +56,24 @@ import {
   type SkyViewMode
 } from "@skyra/sky-engine";
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { CONSTELLATION_ALIASES, findDsoAlias } from "../features/sky-hud/searchAliases.ts";
+import {
+  CONSTELLATION_ALIASES,
+  findDsoAlias,
+  PLANET_ALIASES,
+  STAR_ALIASES
+} from "../features/sky-hud/searchAliases.ts";
+import {
+  customEntriesToDsoItems,
+  importAndMergeCustomCatalog,
+  loadStoredCustomCatalog,
+  saveStoredCustomCatalog
+} from "../lib/customCatalogStorage.ts";
 import {
   fetchLatestComets,
   fetchLatestTles,
   getInitialCachedComets,
-  getInitialCachedTles
+  getInitialCachedTlesWithMeta,
+  type EphemerisSourceKind
 } from "../lib/ephemerisSync.ts";
 
 export type EngineLoadState =
@@ -59,11 +81,18 @@ export type EngineLoadState =
   | { readonly status: "ready" }
   | { readonly status: "error"; readonly message: string };
 
+export interface TleSyncStatus {
+  readonly updatedAtMs: number | null;
+  readonly source: EphemerisSourceKind;
+  readonly count: number;
+}
+
 export interface UpcomingStationPass {
   readonly noradId: number;
   readonly name: string;
   readonly peakTimeMs: number;
   readonly maxAltitudeDeg: number;
+  readonly isIsro?: boolean;
 }
 
 export interface SearchableTarget {
@@ -98,7 +127,9 @@ export interface EnrichedSelection {
   readonly hdId?: number;
   readonly variableDesignation?: string;
   readonly dsoTypeLabel?: string;
+  readonly filterRecommendation?: string;
   readonly angularSize?: string;
+  readonly imagingWindow?: TargetImagingWindow | null;
   readonly cometDistanceAu?: number;
   readonly cometPeriodYears?: number;
   readonly meteorZhr?: number;
@@ -125,18 +156,25 @@ const DEFAULT_OBSERVER: ObserverLocation = { latitudeDeg: 19.076, longitudeDeg: 
 
 function buildSatelliteSearchables(records: readonly TleRecord[]): SearchableTarget[] {
   return records
-    .filter((r) => r.category === "station" || r.category === "visual")
-    .slice(0, 60)
-    .map((r) => ({
-      id: `sat-${String(r.noradId)}`,
-      noradId: r.noradId,
-      name: r.name,
-      subtitle: r.category === "station" ? "Space Station" : "Artificial Satellite",
-      searchHint: `NORAD ${String(r.noradId)} Satellite`,
-      kind: "satellite" as const,
-      magnitude: r.category === "station" ? -1.8 : 2.5,
-      unitPosition: { x: 0, y: 1, z: 0 }
-    }));
+    .filter((r) => r.category === "station" || r.category === "visual" || isIndianSpacecraft(r.name))
+    .slice(0, 75)
+    .map((r) => {
+      const isro = isIndianSpacecraft(r.name);
+      return {
+        id: `sat-${String(r.noradId)}`,
+        noradId: r.noradId,
+        name: r.name,
+        subtitle: isro
+          ? "ISRO Spacecraft"
+          : r.category === "station"
+            ? "Space Station"
+            : "Artificial Satellite",
+        searchHint: `NORAD ${String(r.noradId)} Satellite ${isro ? "ISRO India Indian" : ""}`.trim(),
+        kind: "satellite" as const,
+        magnitude: r.category === "station" ? -1.8 : 2.5,
+        unitPosition: { x: 0, y: 1, z: 0 }
+      };
+    });
 }
 
 const INITIAL_TELEMETRY: EngineTelemetry = {
@@ -150,13 +188,22 @@ const INITIAL_TELEMETRY: EngineTelemetry = {
   isDaylight: false
 };
 
-async function fetchJsonSafe<T>(url: string, signal: AbortSignal, fallback: T): Promise<T> {
+async function fetchJsonSafe<T>(
+  url: string,
+  signal: AbortSignal,
+  fallback: T,
+  onFailure?: () => void
+): Promise<T> {
   try {
     const res = await fetch(url, { signal });
-    if (!res.ok) return fallback;
+    if (!res.ok) {
+      onFailure?.();
+      return fallback;
+    }
     const data: unknown = await res.json();
     return data as T;
   } catch {
+    if (!signal.aborted) onFailure?.();
     return fallback;
   }
 }
@@ -184,12 +231,13 @@ function buildNamedStars(
 
     if (!seen.has(name)) {
       seen.add(name);
+      const starAlias = STAR_ALIASES[name] ?? "";
       searchable.push({
         id: `star-${String(id)}`,
         rawNumericId: id,
         name,
         subtitle: "Star",
-        searchHint: id < 2_000_000 ? `HIP ${String(id)}` : "",
+        searchHint: [id < 2_000_000 ? `HIP ${String(id)}` : "", starAlias].filter(Boolean).join(" "),
         kind: "star",
         magnitude,
         unitPosition
@@ -216,19 +264,38 @@ export function useSkyraEngine(
   const engineRef = useRef<SkyraEngine | null>(null);
   const observerRef = useRef<ObserverLocation>(initialConfig?.initialObserver ?? DEFAULT_OBSERVER);
   const tleRecordsRef = useRef<readonly TleRecord[]>([]);
+  const baseDsosRef = useRef<readonly DsoCatalogItem[]>([]);
   const simTimeRef = useRef<number>(initialConfig?.initialTimeMs ?? Date.now());
   const calibrateHandlerRef = useRef<((deltaAzDeg: number) => void) | null>(null);
   const atmosphereActiveRef = useRef(true);
   const initialFovRef = useRef<number | undefined>(initialConfig?.initialFovDeg);
   const initialTimeRef = useRef<number | undefined>(initialConfig?.initialTimeMs);
   const [loadState, setLoadState] = useState<EngineLoadState>({ status: "loading" });
+  const [catalogWarning, setCatalogWarning] = useState<string | null>(null);
+  const [tleStatus, setTleStatus] = useState<TleSyncStatus>(() => {
+    const initial = getInitialCachedTlesWithMeta();
+    return {
+      updatedAtMs: initial.updatedAtMs,
+      source: initial.source,
+      count: initial.data.length
+    };
+  });
   const [telemetry, setTelemetry] = useState<EngineTelemetry>(INITIAL_TELEMETRY);
   const [catalogSearchables, setCatalogSearchables] = useState<readonly SearchableTarget[]>([]);
+  const [customCatalogEntries, setCustomCatalogEntries] = useState<readonly CustomTargetEntry[]>(() =>
+    loadStoredCustomCatalog()
+  );
+  const customCatalogRef = useRef<readonly CustomTargetEntry[]>(customCatalogEntries);
+  customCatalogRef.current = customCatalogEntries;
   const [satelliteSearchables, setSatelliteSearchables] = useState<readonly SearchableTarget[]>([]);
   const [starMetaMap, setStarMetaMap] = useState<Record<string, StarMetadataEntry>>({});
   const [selectedObject, setSelectedObject] = useState<SelectedSkyObject | null>(null);
   const [offscreenGuide, setOffscreenGuide] = useState<OffscreenTargetGuide | null>(null);
   const [isTracking, setIsTracking] = useState(false);
+  const [pathMode, setPathMode] = useState<"24h" | "analemma" | null>(null);
+  const pathVisible = pathMode !== null;
+  const [observerVersion, setObserverVersion] = useState(0);
+  const [atmosphereVersion, setAtmosphereVersion] = useState(0);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -257,11 +324,16 @@ export function useSkyraEngine(
       }
     });
     engineRef.current = engine;
-    const initialTles = getInitialCachedTles();
-    tleRecordsRef.current = initialTles;
-    engine.setTleRecords(initialTles);
+    const initialTles = getInitialCachedTlesWithMeta();
+    tleRecordsRef.current = initialTles.data;
+    engine.setTleRecords(initialTles.data);
     engine.setCometSeeds(getInitialCachedComets());
-    setSatelliteSearchables(buildSatelliteSearchables(initialTles));
+    setSatelliteSearchables(buildSatelliteSearchables(initialTles.data));
+    setTleStatus({
+      updatedAtMs: initialTles.updatedAtMs,
+      source: initialTles.source,
+      count: initialTles.data.length
+    });
     if (initialTimeRef.current !== undefined) {
       engine.setTimeConfig({ simulationTimeMs: initialTimeRef.current });
     }
@@ -277,24 +349,37 @@ export function useSkyraEngine(
     });
     observer.observe(canvas);
 
+    let failedCatalog = false;
+    const markCatalogFailure = () => {
+      failedCatalog = true;
+    };
+
     void Promise.all([
       fetch(BASE_CATALOG_URL, { signal: controller.signal }).then(async (res) => {
         if (!res.ok) throw new Error(`Catalog fetch failed (${String(res.status)})`);
         return res.arrayBuffer();
       }),
       fetchJsonSafe<Record<string, string>>(NAMES_URL, controller.signal, {}),
-      fetchJsonSafe<ConstellationCatalogItem[]>(CONSTELLATIONS_URL, controller.signal, []),
-      fetchJsonSafe<DsoCatalogItem[]>(DSOS_URL, controller.signal, [])
+      fetchJsonSafe<ConstellationCatalogItem[]>(CONSTELLATIONS_URL, controller.signal, [], markCatalogFailure),
+      fetchJsonSafe<DsoCatalogItem[]>(DSOS_URL, controller.signal, [], markCatalogFailure)
     ])
       .then(([buffer, rawNames, constellations, dsos]) => {
         if (controller.signal.aborted) return;
+        setCatalogWarning(
+          failedCatalog
+            ? "Constellation or deep-sky catalog failed to load — showing base stars only."
+            : null
+        );
         const catalog = decodeStarCatalog(buffer);
         const namesMap = typeof rawNames === "object" && !Array.isArray(rawNames) ? rawNames : {};
         const { searchable, entries } = buildNamedStars(catalog, namesMap);
 
         engine.setStarCatalog(catalog, entries);
         if (Array.isArray(constellations)) engine.setConstellations(constellations);
-        if (Array.isArray(dsos)) engine.setDsos(dsos);
+        if (Array.isArray(dsos)) {
+          baseDsosRef.current = dsos;
+          engine.setDsos([...dsos, ...customEntriesToDsoItems(customCatalogRef.current)]);
+        }
 
         const dsoTargets: SearchableTarget[] = Array.isArray(dsos)
           ? dsos.map((d) => {
@@ -315,10 +400,10 @@ export function useSkyraEngine(
           : [];
 
         const constellationTargets: SearchableTarget[] = Array.isArray(constellations)
-          ? constellations.map((c) => {
+          ? constellations.map((c, idx) => {
               const alias = CONSTELLATION_ALIASES[c.name] ?? "";
               return {
-                id: `const-${c.id}`,
+                id: `const-${c.id}-${String(idx)}`,
                 name: c.name,
                 subtitle: "Constellation",
                 searchHint: ["Constellation", alias].filter(Boolean).join(" "),
@@ -329,7 +414,19 @@ export function useSkyraEngine(
             })
           : [];
 
-        setCatalogSearchables([...searchable, ...dsoTargets, ...constellationTargets]);
+        const nakshatraTargets: SearchableTarget[] = [...INDIAN_NAKSHATRAS, ABHIJIT_NAKSHATRA].map(
+          (nak) => ({
+            id: `nak-${nak.id}`,
+            name: `${nak.name} (${nak.sanskrit})`,
+            subtitle: `Nakshatra · ${nak.rashi}`,
+            searchHint: `Nakshatra Vedic Indian ${nak.sanskrit} ${nak.groupLabel} ${nak.deity} ${nak.ruler}`,
+            kind: "constellation",
+            magnitude: 2.0,
+            unitPosition: nak.center
+          })
+        );
+
+        setCatalogSearchables([...searchable, ...dsoTargets, ...constellationTargets, ...nakshatraTargets]);
         setLoadState({ status: "ready" });
 
         void fetchJsonSafe<Record<string, StarMetadataEntry>>(META_URL, controller.signal, {}).then(
@@ -364,11 +461,28 @@ export function useSkyraEngine(
           }
         );
 
-        void fetchLatestTles(controller.signal).then((records) => {
-          if (controller.signal.aborted || !records || records.length === 0) return;
-          tleRecordsRef.current = records;
-          engine.setTleRecords(records);
-          setSatelliteSearchables(buildSatelliteSearchables(records));
+        void fetchLatestTles(controller.signal, {
+          onSeed: (seed) => {
+            if (controller.signal.aborted || seed.data.length === 0) return;
+            tleRecordsRef.current = seed.data;
+            engine.setTleRecords(seed.data);
+            setSatelliteSearchables(buildSatelliteSearchables(seed.data));
+            setTleStatus({
+              updatedAtMs: seed.updatedAtMs,
+              source: seed.source,
+              count: seed.data.length
+            });
+          }
+        }).then((result) => {
+          if (controller.signal.aborted || !result || result.data.length === 0) return;
+          tleRecordsRef.current = result.data;
+          engine.setTleRecords(result.data);
+          setSatelliteSearchables(buildSatelliteSearchables(result.data));
+          setTleStatus({
+            updatedAtMs: result.updatedAtMs,
+            source: result.source,
+            count: result.data.length
+          });
         });
 
         void fetchLatestComets(controller.signal).then((seeds) => {
@@ -391,6 +505,16 @@ export function useSkyraEngine(
   }, [canvasRef, labelCanvasRef]);
 
   const ephemerisMinuteBucket = Math.floor(telemetry.simulationTimeMs / 60_000);
+  const ephemerisHourBucket = Math.floor(telemetry.simulationTimeMs / 3_600_000);
+  const darknessSummary = useMemo<NightDarknessSummary>(
+    () =>
+      computeNightDarknessSummary(
+        observerRef.current,
+        ephemerisHourBucket * 3_600_000 + 1_800_000
+      ),
+    [ephemerisHourBucket, observerVersion]
+  );
+
   const enrichedSelection = useMemo<EnrichedSelection | null>(() => {
     if (!selectedObject) return null;
     const rawNum =
@@ -485,6 +609,12 @@ export function useSkyraEngine(
       observerRef.current,
       simDate
     );
+    const filterRecommendation =
+      selectedObject.kind === "dso" ? (getDsoFilterRecommendation(selectedObject.dsoType) ?? undefined) : undefined;
+    const imagingWindow =
+      selectedObject.kind !== "satellite" && selectedObject.id !== "sun"
+        ? computeTargetImagingWindow(nightCurve, darknessSummary, 30)
+        : null;
 
     return {
       target: updatedTarget,
@@ -492,6 +622,7 @@ export function useSkyraEngine(
       colorHex,
       meridian,
       nightCurve,
+      ...(imagingWindow ? { imagingWindow } : {}),
       ...(moonSeparationDeg !== undefined ? { moonSeparationDeg } : {}),
       ...(constellationName ? { constellationName } : {}),
       ...(meta?.s ? { spectralType: meta.s } : {}),
@@ -501,6 +632,7 @@ export function useSkyraEngine(
       ...(meta?.hd !== undefined ? { hdId: meta.hd } : {}),
       ...(meta?.v ? { variableDesignation: meta.v } : {}),
       ...(dsoTypeLabel ? { dsoTypeLabel } : {}),
+      ...(filterRecommendation ? { filterRecommendation } : {}),
       ...(selectedObject.dim ? { angularSize: selectedObject.dim } : {}),
       ...(selectedObject.cometDistanceAu !== undefined
         ? { cometDistanceAu: selectedObject.cometDistanceAu }
@@ -525,11 +657,12 @@ export function useSkyraEngine(
         : {}),
       schedule
     };
-  }, [selectedObject, starMetaMap, ephemerisMinuteBucket]);
+  }, [selectedObject, starMetaMap, ephemerisMinuteBucket, observerVersion, atmosphereVersion, darknessSummary]);
 
   const setObserver = useCallback((location: ObserverLocation) => {
     observerRef.current = location;
     engineRef.current?.setObserver(location);
+    setObserverVersion((v) => v + 1);
   }, []);
 
   const setTimeConfig = useCallback(
@@ -574,7 +707,7 @@ export function useSkyraEngine(
     const simDate = new Date(ephemerisMinuteBucket * 60_000 + 30_000);
     const lstHours = localSiderealTimeHours(simDate, observerRef.current.longitudeDeg);
     return computePolarScopeAlignment(lstHours, simDate, observerRef.current.latitudeDeg);
-  }, [ephemerisMinuteBucket]);
+  }, [ephemerisMinuteBucket, observerVersion]);
 
   const setLabelsVisible = useCallback((visible: boolean) => {
     engineRef.current?.setLabelsVisible(visible);
@@ -591,6 +724,7 @@ export function useSkyraEngine(
   const setAtmosphereVisible = useCallback((visible: boolean) => {
     atmosphereActiveRef.current = visible;
     engineRef.current?.setAtmosphereVisible(visible);
+    setAtmosphereVersion((v) => v + 1);
   }, []);
 
   const setBortleClass = useCallback((bortle: number) => {
@@ -629,12 +763,24 @@ export function useSkyraEngine(
     engineRef.current?.setFramingConfig(config);
   }, []);
 
+  const setRightInsetPx = useCallback((px: number) => {
+    engineRef.current?.setRightInsetPx(px);
+  }, []);
+
+  const setBottomLeftCardReserved = useCallback((reserved: boolean) => {
+    engineRef.current?.setBottomLeftCardReserved(reserved);
+  }, []);
+
   const setSkyCulture = useCallback((culture: SkyCultureMode) => {
     engineRef.current?.setSkyCulture(culture);
   }, []);
 
   const setHorizonProfile = useCallback((profile: HorizonProfile) => {
     engineRef.current?.setHorizonProfile(profile);
+  }, []);
+
+  const setGroundMode = useCallback((mode: GroundMode) => {
+    engineRef.current?.setGroundMode(mode);
   }, []);
 
   const getUpcomingEvents = useCallback((): readonly UpcomingAstroEvent[] => {
@@ -697,24 +843,37 @@ export function useSkyraEngine(
     };
   }, []);
 
-  const getUpcomingStationPasses = useCallback((): readonly UpcomingStationPass[] => {
-    const stations = tleRecordsRef.current.filter((r) => r.category === "station").slice(0, 6);
-    const passes: UpcomingStationPass[] = [];
-    const from = new Date(simTimeRef.current);
-    for (const tle of stations) {
-      const win = findNextPass(tle, from, observerRef.current, 72, 10);
-      if (win) {
+  const getUpcomingStationPasses = useCallback(
+    (includeIsro = false): readonly UpcomingStationPass[] => {
+      const stations = tleRecordsRef.current.filter((r) => r.category === "station").slice(0, 10);
+      const isroSats = includeIsro
+        ? tleRecordsRef.current.filter((r) => r.category !== "station" && isIndianSpacecraft(r.name)).slice(0, 16)
+        : [];
+      const passes: UpcomingStationPass[] = [];
+      const from = new Date(simTimeRef.current);
+      const seenClusters = new Set<string>();
+      for (const tle of [...stations, ...isroSats]) {
+        const isro = isIndianSpacecraft(tle.name);
+        const minAlt = isro ? 20 : 10;
+        const win = findNextPass(tle, from, observerRef.current, 72, minAlt);
+        if (!win) continue;
+        // Collapse docked station modules (e.g. ISS/POISK/NAUKA or CSS Tianhe/Wentian/Mengtian) sharing a pass window.
+        const clusterKey = `${isro ? `isro-${String(tle.noradId)}` : "stn"}-${String(Math.round(win.peakTimeMs / 300_000))}-${String(Math.round(win.maxAltitudeDeg / 4))}`;
+        if (seenClusters.has(clusterKey)) continue;
+        seenClusters.add(clusterKey);
         passes.push({
           noradId: tle.noradId,
           name: tle.name,
           peakTimeMs: win.peakTimeMs,
-          maxAltitudeDeg: win.maxAltitudeDeg
+          maxAltitudeDeg: win.maxAltitudeDeg,
+          ...(isro ? { isIsro: true } : {})
         });
       }
-    }
-    passes.sort((a, b) => a.peakTimeMs - b.peakTimeMs);
-    return passes;
-  }, []);
+      passes.sort((a, b) => a.peakTimeMs - b.peakTimeMs);
+      return passes.slice(0, 6);
+    },
+    []
+  );
 
   const registerCompassCalibrator = useCallback((handler: ((deltaAzDeg: number) => void) | null) => {
     calibrateHandlerRef.current = handler;
@@ -733,9 +892,18 @@ export function useSkyraEngine(
     if (target.kind === "constellation") {
       engineRef.current?.setTrackedTarget(null);
       engineRef.current?.setTrackedSatellite(null);
-      engineRef.current?.selectTarget(null);
-      engineRef.current?.selectConstellation(target.name);
-      engineRef.current?.flyToUnitEquatorial(target.unitPosition, 54);
+      if (target.id.startsWith("nak-") || target.id.startsWith("node-")) {
+        engineRef.current?.selectConstellation(null);
+        engineRef.current?.selectTarget(target.unitPosition, target.name);
+        engineRef.current?.flyToUnitEquatorial(
+          target.unitPosition,
+          target.id.startsWith("node-") ? 22 : 34
+        );
+      } else {
+        engineRef.current?.selectTarget(null);
+        engineRef.current?.selectConstellation(target.name);
+        engineRef.current?.flyToUnitEquatorial(target.unitPosition, 54);
+      }
       const { raHours, decDeg } = unitCartesianToRaDec(target.unitPosition);
       const qSky = computeSkyQuaternion(new Date(simTimeRef.current), observerRef.current);
       const horVec = rotateVecByQuaternion(qSky, target.unitPosition);
@@ -833,24 +1001,130 @@ export function useSkyraEngine(
     engineRef.current?.setTrackedTarget(isTracking ? null : liveUnitPos);
   }, [isTracking, selectedObject]);
 
-  const jumpToNextPass = useCallback((noradId: number): boolean => {
-    const tle = tleRecordsRef.current.find((r) => r.noradId === noradId);
-    if (!tle) return false;
-    const pass = findNextPass(tle, new Date(simTimeRef.current), observerRef.current, 72, 10);
-    if (!pass) return false;
-    engineRef.current?.setSatellitesVisible(true);
-    engineRef.current?.setTimeConfig({ simulationTimeMs: pass.peakTimeMs, paused: false });
-    engineRef.current?.selectSatelliteByNoradId(tle.noradId, 46);
-    engineRef.current?.setTrackedSatellite(tle.noradId);
-    return true;
-  }, []);
+  const jumpToNextPass = useCallback(
+    (noradId: number, options?: { readonly onPassFound?: () => void }): boolean => {
+      const tle = tleRecordsRef.current.find((r) => r.noradId === noradId);
+      if (!tle) return false;
+      const pass = findNextPass(tle, new Date(simTimeRef.current), observerRef.current, 72, 10);
+      if (!pass) return false;
+      options?.onPassFound?.();
+      engineRef.current?.setSatellitesVisible(true);
+      engineRef.current?.setTimeConfig({ simulationTimeMs: pass.peakTimeMs, paused: false });
+      engineRef.current?.selectSatelliteByNoradId(tle.noradId, 46);
+      engineRef.current?.setTrackedSatellite(tle.noradId);
+      return true;
+    },
+    []
+  );
 
   const clearSelection = useCallback(() => {
     engineRef.current?.setTrackedTarget(null);
     engineRef.current?.setTrackedSatellite(null);
     engineRef.current?.selectTarget(null);
     engineRef.current?.selectConstellation(null);
+    engineRef.current?.setTargetPath(null);
+    setPathMode(null);
     setSelectedObject(null);
+  }, []);
+
+  const selectedId = selectedObject?.id ?? null;
+  const selectedKind = selectedObject?.kind ?? null;
+
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    if (!selectedId || !selectedKind) {
+      engine.setTargetPath(null);
+      setPathMode(null);
+      return;
+    }
+    if (selectedKind === "satellite") {
+      engine.setTargetPath(null);
+      engine.setSatelliteTrackVisible(true);
+      setPathMode("24h");
+      return;
+    }
+    engine.setTargetPath(null);
+    setPathMode(null);
+  }, [selectedId, selectedKind]);
+
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine || !selectedObject || !pathMode) return;
+    if (selectedObject.kind === "satellite") return;
+    engine.setTargetPath({
+      targetId: selectedObject.id,
+      unitPosition: selectedObject.unitPosition,
+      accent: selectedObject.kind === "planet" ? "solar" : "deep",
+      kind: pathMode === "analemma" ? "analemma" : "diurnal"
+    });
+  }, [observerVersion, pathMode, selectedObject]);
+
+  const toggleTargetPath = useCallback(() => {
+    const engine = engineRef.current;
+    if (!engine || !selectedObject) return;
+    const nextMode = pathMode === "24h" ? null : "24h";
+    setPathMode(nextMode);
+    if (selectedObject.kind === "satellite") {
+      engine.setTargetPath(null);
+      engine.setSatelliteTrackVisible(nextMode !== null);
+      return;
+    }
+    if (nextMode === "24h") {
+      engine.setTargetPath({
+        targetId: selectedObject.id,
+        unitPosition: selectedObject.unitPosition,
+        accent: selectedObject.kind === "planet" ? "solar" : "deep",
+        kind: "diurnal"
+      });
+    } else {
+      engine.setTargetPath(null);
+    }
+  }, [pathMode, selectedObject]);
+
+  const toggleSolarAnalemma = useCallback(() => {
+    const engine = engineRef.current;
+    if (!engine || !selectedObject || selectedObject.id !== "sun") return;
+    const nextMode = pathMode === "analemma" ? null : "analemma";
+    setPathMode(nextMode);
+    if (nextMode === "analemma") {
+      engine.setTargetPath({
+        targetId: "sun",
+        unitPosition: selectedObject.unitPosition,
+        accent: "solar",
+        kind: "analemma"
+      });
+    } else {
+      engine.setTargetPath(null);
+    }
+  }, [pathMode, selectedObject]);
+
+  const customSearchables = useMemo<readonly SearchableTarget[]>(
+    () =>
+      customCatalogEntries.map((entry) => ({
+        id: entry.id,
+        name: entry.name,
+        subtitle: `Custom · ${entry.type}`,
+        searchHint: `Custom Import ${entry.type}`,
+        kind: "dso" as const,
+        magnitude: entry.mag,
+        unitPosition: entry.unitPosition,
+        dsoType: entry.type
+      })),
+    [customCatalogEntries]
+  );
+
+  const importCustomCatalog = useCallback((rawText: string) => {
+    const { merged, addedCount, skippedLines } = importAndMergeCustomCatalog(rawText, customCatalogRef.current);
+    setCustomCatalogEntries(merged);
+    engineRef.current?.setDsos([...baseDsosRef.current, ...customEntriesToDsoItems(merged)]);
+    return { totalCount: merged.length, addedCount, skippedLines };
+  }, []);
+
+  const clearCustomCatalog = useCallback(() => {
+    saveStoredCustomCatalog([]);
+    setCustomCatalogEntries([]);
+    engineRef.current?.setDsos([...baseDsosRef.current]);
   }, []);
 
   const getAllTargets = useCallback((): readonly SearchableTarget[] => {
@@ -865,7 +1139,7 @@ export function useSkyraEngine(
           : body.id === "moon"
             ? "Natural Satellite"
             : "Solar System Planet",
-      searchHint: "Solar System Planet",
+      searchHint: ["Solar System Planet", PLANET_ALIASES[body.id] ?? ""].filter(Boolean).join(" "),
       kind: "planet" as const,
       magnitude: body.magnitude,
       unitPosition: body.unitPosition,
@@ -901,16 +1175,42 @@ export function useSkyraEngine(
         meteorVelocityKmS: shower.velocityKmS
       };
     });
-    return [...planets, ...comets, ...showers, ...satelliteSearchables, ...catalogSearchables];
-  }, [catalogSearchables, satelliteSearchables]);
+    return [...planets, ...comets, ...showers, ...customSearchables, ...satelliteSearchables, ...catalogSearchables];
+  }, [catalogSearchables, customSearchables, satelliteSearchables]);
+
+  const refreshTles = useCallback(async (): Promise<EphemerisSourceKind | null> => {
+    const engine = engineRef.current;
+    if (!engine) return null;
+    const controller = new AbortController();
+    const result = await fetchLatestTles(controller.signal, { forceRefresh: true });
+    if (!result || result.data.length === 0) return null;
+    tleRecordsRef.current = result.data;
+    engine.setTleRecords(result.data);
+    setSatelliteSearchables(buildSatelliteSearchables(result.data));
+    setTleStatus({
+      updatedAtMs: result.updatedAtMs,
+      source: result.source,
+      count: result.data.length
+    });
+    return result.source;
+  }, []);
 
   return {
     loadState,
+    catalogWarning,
+    tleStatus,
+    refreshTles,
     telemetry,
     selectedObject,
     offscreenGuide,
     enrichedSelection,
+    darknessSummary,
     isTracking,
+    pathVisible,
+    pathMode,
+    customCatalogCount: customCatalogEntries.length,
+    importCustomCatalog,
+    clearCustomCatalog,
     setObserver,
     setTimeConfig,
     setGridVisible,
@@ -934,12 +1234,17 @@ export function useSkyraEngine(
     setSensorQuaternion,
     setArMode,
     setFramingConfig,
+    setRightInsetPx,
+    setBottomLeftCardReserved,
     setSkyCulture,
     setHorizonProfile,
+    setGroundMode,
     registerCompassCalibrator,
     flyToTarget,
     zoomToSelected,
     toggleTrackSelected,
+    toggleTargetPath,
+    toggleSolarAnalemma,
     jumpToNextPass,
     jumpToAstroEvent,
     clearSelection,

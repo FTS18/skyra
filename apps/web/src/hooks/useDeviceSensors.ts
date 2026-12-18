@@ -55,6 +55,8 @@ export function useDeviceSensors({
   );
   const lastOrientationMsRef = useRef(0);
   const streamRef = useRef<MediaStream | null>(null);
+  const gyroAcceptingEventsRef = useRef(false);
+  const arStartedGyroRef = useRef(false);
 
   const adjustAzimuthOffset = useCallback((deltaDeg: number) => {
     setAzimuthOffsetDeg((prev) => {
@@ -93,20 +95,24 @@ export function useDeviceSensors({
 
   useEffect(() => {
     if (!gyroEnabled) {
+      gyroAcceptingEventsRef.current = false;
       fusedQuatRef.current = null;
       gyroRateRef.current = null;
       onOrientationQuat(null);
       return;
     }
 
+    gyroAcceptingEventsRef.current = true;
     let receivedEvent = false;
     const noSignalTimer = window.setTimeout(() => {
       if (!receivedEvent) {
         setSensorNotice("No hardware orientation sensor detected on this device.");
+        setGyroEnabled(false);
       }
     }, 1500);
 
     const handleMotion = (e: DeviceMotionEvent) => {
+      if (!gyroAcceptingEventsRef.current) return;
       const rate = e.rotationRate;
       if (!rate) return;
       if (rate.alpha === null && rate.beta === null && rate.gamma === null) return;
@@ -118,6 +124,7 @@ export function useDeviceSensors({
     };
 
     const handleOrientation = (e: Event) => {
+      if (!gyroAcceptingEventsRef.current) return;
       const ev = e as SafariDeviceOrientationEvent;
       if (ev.alpha === null && ev.beta === null && ev.gamma === null) return;
       if (!receivedEvent) {
@@ -163,6 +170,7 @@ export function useDeviceSensors({
     window.addEventListener("devicemotion", handleMotion);
 
     return () => {
+      gyroAcceptingEventsRef.current = false;
       window.clearTimeout(noSignalTimer);
       if (useAbsolute) {
         window.removeEventListener("deviceorientationabsolute", handleOrientation);
@@ -184,6 +192,10 @@ export function useDeviceSensors({
     if (!mediaDevices || typeof mediaDevices.getUserMedia !== "function") {
       setSensorNotice("Camera AR stream requires HTTPS or camera support.");
       setArEnabled(false);
+      if (arStartedGyroRef.current) {
+        arStartedGyroRef.current = false;
+        setGyroEnabled(false);
+      }
       return;
     }
 
@@ -211,6 +223,10 @@ export function useDeviceSensors({
         if (cancelled) return;
         setSensorNotice("Camera permission was denied or no rear camera was found.");
         setArEnabled(false);
+        if (arStartedGyroRef.current) {
+          arStartedGyroRef.current = false;
+          setGyroEnabled(false);
+        }
       });
 
     return () => {
@@ -219,8 +235,19 @@ export function useDeviceSensors({
     };
   }, [arEnabled, onArModeChange, stopCameraStream, videoRef]);
 
+  const pauseGyro = useCallback(() => {
+    // Synchronously release camera sensor lock so immediate flyTo/track uses the last phone angle.
+    gyroAcceptingEventsRef.current = false;
+    fusedQuatRef.current = null;
+    gyroRateRef.current = null;
+    arStartedGyroRef.current = false;
+    onOrientationQuat(null);
+    setGyroEnabled(false);
+  }, [onOrientationQuat]);
+
   const toggleGyro = useCallback(async () => {
     if (gyroEnabled) {
+      arStartedGyroRef.current = false;
       setGyroEnabled(false);
       setSensorNotice(null);
       return;
@@ -241,18 +268,25 @@ export function useDeviceSensors({
   const toggleAr = useCallback(async () => {
     if (arEnabled) {
       setArEnabled(false);
+      if (arStartedGyroRef.current) {
+        arStartedGyroRef.current = false;
+        setGyroEnabled(false);
+      }
       return;
     }
+    setSensorNotice(null);
+    setArEnabled(true);
     if (!gyroEnabled) {
       try {
         const granted = await requestMotionPermissions();
-        if (granted) setGyroEnabled(true);
+        if (granted) {
+          arStartedGyroRef.current = true;
+          setGyroEnabled(true);
+        }
       } catch {
         // Proceed with AR video even if motion prompt fails so user sees camera feed.
       }
     }
-    setSensorNotice(null);
-    setArEnabled(true);
   }, [arEnabled, gyroEnabled]);
 
   return {
@@ -265,6 +299,7 @@ export function useDeviceSensors({
     alignAzimuthToTarget,
     resetAzimuthOffset,
     clearNotice,
+    pauseGyro,
     toggleGyro,
     toggleAr
   };

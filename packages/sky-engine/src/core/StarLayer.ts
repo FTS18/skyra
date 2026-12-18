@@ -61,7 +61,7 @@ export class StarLayer {
         uTime: { value: 0 },
         uEpochYears: { value: 26.9 },
         uNightMode: { value: 0 },
-        uHorizonClip: { value: 1 },
+        uSubHorizonVis: { value: 0.32 },
         uAtmosphereEnabled: { value: 1 },
         uMagOffset: { value: 0 }
       }
@@ -79,7 +79,7 @@ export class StarLayer {
     bortleFactor: number,
     timeSeconds: number,
     nightMode: boolean,
-    horizonClip = true,
+    subHorizonVis = 0,
     atmosphereEnabled = true,
     epochYears = 26.9,
     magOffset = 0,
@@ -110,8 +110,8 @@ export class StarLayer {
     if (this.material.uniforms["uNightMode"]) {
       this.material.uniforms["uNightMode"].value = nightMode ? 1 : 0;
     }
-    if (this.material.uniforms["uHorizonClip"]) {
-      this.material.uniforms["uHorizonClip"].value = horizonClip ? 1 : 0;
+    if (this.material.uniforms["uSubHorizonVis"]) {
+      this.material.uniforms["uSubHorizonVis"].value = subHorizonVis;
     }
     if (this.material.uniforms["uAtmosphereEnabled"]) {
       this.material.uniforms["uAtmosphereEnabled"].value = atmosphereEnabled ? 1 : 0;

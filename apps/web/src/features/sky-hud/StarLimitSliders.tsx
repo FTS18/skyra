@@ -1,4 +1,3 @@
-import { HudButton } from "@skyra/ui";
 import { Sparkles } from "lucide-react";
 import { triggerHaptic } from "../../lib/haptics.ts";
 
@@ -28,30 +27,35 @@ export function StarLimitSliders({
   const isDefault = Math.abs(magOffset) < 0.05 && Math.abs(brightnessScale - 1) < 0.02;
 
   return (
-    <div className="space-y-2.5 rounded-(--skyra-radius-control) border border-(--skyra-border) bg-(--skyra-surface-hover)/30 p-3">
+    <div className="space-y-2.5 rounded-(--skyra-radius-item) bg-(--skyra-surface-hover)/30 p-3">
       <div className="flex items-center justify-between gap-2">
         <span className="inline-flex items-center gap-1.5 text-[10px] font-medium tracking-wider uppercase text-(--skyra-text-muted)">
           <Sparkles size={11} strokeWidth={1.5} className="text-(--skyra-accent)" aria-hidden="true" />
           <span>Star Density &amp; Brightness</span>
         </span>
         {!isDefault && (
-          <HudButton
-            variant="dock"
+          <button
+            type="button"
             onClick={() => {
               triggerHaptic("light");
               onChangeMagOffset(0);
               onChangeBrightnessScale(1);
             }}
-            className="min-h-6 px-2 py-0.5 text-[10px]"
+            data-tip="Reset star density and brightness to natural defaults"
+            className="min-h-6 rounded-(--skyra-radius-item) bg-(--skyra-surface-hover)/50 px-2 py-0.5 text-[10px] font-medium text-(--skyra-text-secondary) transition-colors hover:bg-(--skyra-surface-hover) hover:text-(--skyra-text-primary) focus-visible:outline-2 focus-visible:outline-(--skyra-focus-ring)"
           >
             Reset
-          </HudButton>
+          </button>
         )}
       </div>
 
       <div className="space-y-1">
         <div className="flex items-center justify-between text-[10px]">
-          <label htmlFor="skyra-star-limit" className="text-(--skyra-text-secondary)">
+          <label
+            htmlFor="skyra-star-limit"
+            data-tip="Control how many faint stars appear on the sky dome"
+            className="text-(--skyra-text-secondary)"
+          >
             Magnitude Limit
           </label>
           <span className="tabular-nums font-medium text-(--skyra-accent)">

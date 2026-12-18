@@ -12,6 +12,9 @@ export interface CultureAsterism {
 
 export interface NakshatraAsterism extends CultureAsterism {
   readonly sanskrit: string;
+  readonly rashi: string;
+  readonly deity: string;
+  readonly ruler: string;
 }
 
 interface RawAsterism {
@@ -20,6 +23,43 @@ interface RawAsterism {
   readonly gloss: string;
   readonly points: readonly [number, number][];
 }
+
+interface RawNakshatraMeta {
+  readonly sanskrit: string;
+  readonly rashi: string;
+  readonly deity: string;
+  readonly ruler: string;
+}
+
+const NAKSHATRA_META: readonly RawNakshatraMeta[] = [
+  { sanskrit: "अश्विनी", rashi: "Mesha", deity: "Ashwini Kumaras", ruler: "Ketu" },
+  { sanskrit: "भरणी", rashi: "Mesha", deity: "Yama", ruler: "Shukra" },
+  { sanskrit: "कृत्तिका", rashi: "Mesha / Vrishabha", deity: "Agni", ruler: "Surya" },
+  { sanskrit: "रोहिणी", rashi: "Vrishabha", deity: "Brahma / Prajapati", ruler: "Chandra" },
+  { sanskrit: "मृगशिरा", rashi: "Vrishabha / Mithuna", deity: "Soma", ruler: "Mangal" },
+  { sanskrit: "आर्द्रा", rashi: "Mithuna", deity: "Rudra", ruler: "Rahu" },
+  { sanskrit: "पुनर्वसु", rashi: "Mithuna / Karka", deity: "Aditi", ruler: "Brihaspati" },
+  { sanskrit: "पुष्य", rashi: "Karka", deity: "Brihaspati", ruler: "Shani" },
+  { sanskrit: "अश्लेषा", rashi: "Karka", deity: "Nagas (Sarpa)", ruler: "Budh" },
+  { sanskrit: "मघा", rashi: "Simha", deity: "Pitris", ruler: "Ketu" },
+  { sanskrit: "पूर्व फाल्गुनी", rashi: "Simha", deity: "Bhaga", ruler: "Shukra" },
+  { sanskrit: "उत्तर फाल्गुनी", rashi: "Simha / Kanya", deity: "Aryaman", ruler: "Surya" },
+  { sanskrit: "हस्त", rashi: "Kanya", deity: "Savitr", ruler: "Chandra" },
+  { sanskrit: "चित्रा", rashi: "Kanya / Tula", deity: "Vishvakarma", ruler: "Mangal" },
+  { sanskrit: "स्वाति", rashi: "Tula", deity: "Vayu", ruler: "Rahu" },
+  { sanskrit: "विशाखा", rashi: "Tula / Vrishchika", deity: "Indra-Agni", ruler: "Brihaspati" },
+  { sanskrit: "अनुराधा", rashi: "Vrishchika", deity: "Mitra", ruler: "Shani" },
+  { sanskrit: "ज्येष्ठा", rashi: "Vrishchika", deity: "Indra", ruler: "Budh" },
+  { sanskrit: "मूल", rashi: "Dhanu", deity: "Nirriti", ruler: "Ketu" },
+  { sanskrit: "पूर्वाषाढ़ा", rashi: "Dhanu", deity: "Apas", ruler: "Shukra" },
+  { sanskrit: "उत्तराषाढ़ा", rashi: "Dhanu / Makara", deity: "Vishvadevas", ruler: "Surya" },
+  { sanskrit: "श्रवण", rashi: "Makara", deity: "Vishnu", ruler: "Chandra" },
+  { sanskrit: "धनिष्ठा", rashi: "Makara / Kumbha", deity: "Ashta Vasus", ruler: "Mangal" },
+  { sanskrit: "शतभिषा", rashi: "Kumbha", deity: "Varuna", ruler: "Rahu" },
+  { sanskrit: "पूर्व भाद्रपद", rashi: "Kumbha / Meena", deity: "Aja Ekapada", ruler: "Brihaspati" },
+  { sanskrit: "उत्तर भाद्रपद", rashi: "Meena", deity: "Ahir Budhnya", ruler: "Shani" },
+  { sanskrit: "रेवती", rashi: "Meena", deity: "Pushan", ruler: "Budh" }
+];
 
 function buildCultureGeometry(points: readonly [number, number][]): {
   readonly center: CartesianVec3;
@@ -135,17 +175,39 @@ function buildAsterisms(raw: readonly RawAsterism[]): readonly CultureAsterism[]
   });
 }
 
-export const INDIAN_NAKSHATRAS: readonly NakshatraAsterism[] = RAW_NAKSHATRAS.map((item) => {
+export const INDIAN_NAKSHATRAS: readonly NakshatraAsterism[] = RAW_NAKSHATRAS.map((item, idx) => {
   const geom = buildCultureGeometry(item.points);
+  const meta = NAKSHATRA_META[idx];
   return {
     id: item.id,
     name: item.name,
-    sanskrit: item.name,
+    sanskrit: meta?.sanskrit ?? item.name,
+    rashi: meta?.rashi ?? "",
+    deity: meta?.deity ?? "",
+    ruler: meta?.ruler ?? "",
     groupLabel: item.gloss,
     center: geom.center,
     segments: geom.segments
   };
 });
+
+const abhijitGeom = buildCultureGeometry([
+  [18.615, 38.78],
+  [18.745, 37.6],
+  [18.835, 36.9]
+]);
+
+export const ABHIJIT_NAKSHATRA: NakshatraAsterism = {
+  id: "nak-28-abhijit",
+  name: "Abhijit",
+  sanskrit: "अभिजित्",
+  rashi: "Makara",
+  deity: "Brahma / Vishnu",
+  ruler: "Surya",
+  groupLabel: "Vega (28th Nakshatra)",
+  center: abhijitGeom.center,
+  segments: abhijitGeom.segments
+};
 
 export const CHINESE_MANSIONS: readonly CultureAsterism[] = buildAsterisms(RAW_CHINESE_MANSIONS);
 

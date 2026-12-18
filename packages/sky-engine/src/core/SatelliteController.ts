@@ -108,8 +108,16 @@ export class SatelliteController {
     this.trackedNoradId = noradId;
   }
 
+  public setTrackVisible(visible: boolean): void {
+    this.layer.setTrackVisible(visible);
+  }
+
   public clearTracking(): void {
     this.trackedNoradId = null;
+  }
+
+  public isTracking(): boolean {
+    return this.trackedNoradId !== null;
   }
 
   public getTrackedHorizontal(

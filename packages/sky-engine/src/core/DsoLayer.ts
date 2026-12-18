@@ -136,7 +136,7 @@ export class DsoLayer {
         uDaylightFade: { value: 0 },
         uBortleDimming: { value: 0.125 },
         uNightMode: { value: 0 },
-        uHorizonClip: { value: 1 }
+        uSubHorizonVis: { value: 0.36 }
       }
     });
 
@@ -151,7 +151,7 @@ export class DsoLayer {
     daylightFade: number,
     bortleFactor: number,
     nightMode: boolean,
-    horizonClip = true
+    subHorizonVis = 0
   ): void {
     this.visible = visible;
     if (!this.points || !this.material) return;
@@ -170,8 +170,8 @@ export class DsoLayer {
     if (this.material.uniforms["uNightMode"]) {
       this.material.uniforms["uNightMode"].value = nightMode ? 1 : 0;
     }
-    if (this.material.uniforms["uHorizonClip"]) {
-      this.material.uniforms["uHorizonClip"].value = horizonClip ? 1 : 0;
+    if (this.material.uniforms["uSubHorizonVis"]) {
+      this.material.uniforms["uSubHorizonVis"].value = subHorizonVis;
     }
   }
 

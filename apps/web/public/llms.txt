@@ -1,6 +1,6 @@
 # Skyra — 3D Interactive Planetarium & Astrophotography Planner
 
-> Free open-source browser and Android 3D WebGL planetarium rendering 119,600+ real stars, deep-sky HiPS surveys, Solar System ephemerides, live LEO satellites, and GOTO telescope framing offline-first.
+> Free open-source browser and Android 3D WebGL planetarium rendering 119,600+ real stars, deep-sky HiPS surveys, Solar System ephemerides, live LEO satellites, Vedic Panchang, and GOTO telescope framing offline-first.
 
 ## Official Links
 
@@ -13,13 +13,13 @@
 ## Core Astronomical Data & Precision
 
 - **Star Catalog:** 119,600+ stars compiled from the Astronexus HYG v4.1 database across an offline base catalog (`stars_base.bin`) plus 648 HEALPix LOD tiles, including stellar proper motion, B-V spectral color indices, atmospheric scintillation, and Bennett atmospheric refraction.
-- **Deep-Sky Objects & Multi-Band Imagery:** OpenNGC deep-sky catalog (Messier, NGC, IC, Collinder, VdB nebulae, galaxies, and clusters) with progressive all-sky HiPS streaming from CDS Alasky (`DSS2 Optical`, `Finkbeiner H-alpha`, `2MASS Near-IR`, `Mellinger Optical`).
-- **Solar System & 3D Heliocentric Orrery:** Real-time ephemerides via `astronomy-engine` for the Sun, Moon (live phase illumination, libration, Earth umbra/penumbra eclipse shader, selenographic lunar features), Mercury through Neptune, Saturn's Cassini ring, Galilean moons (`Io`, `Europa`, `Ganymede`, `Callisto`), active MPC comets, meteor shower radiants, and a switchable outer-space 3D Orrery mode.
-- **Live Satellite & ISS Tracker:** Web Worker SGP4 propagation (`satellite.js`) using live CelesTrak TLE feeds with sunlit vs. Earth-shadow orbital path coloring and 72-hour bright overhead pass predictions.
+- **Deep-Sky Objects & Multi-Band Imagery:** OpenNGC deep-sky catalog (Messier, NGC, IC, Collinder, VdB nebulae, galaxies, and clusters) with progressive all-sky HiPS streaming from CDS Alasky (`DSS2 Optical`, `Finkbeiner H-alpha`, `2MASS Near-IR`, `Mellinger Optical`), plus custom CSV/text target list import.
+- **Solar System & 3D Heliocentric Orrery:** Real-time ephemerides via `astronomy-engine` for the Sun (plus 1-year Solar Analemma figure-8 curve), Moon (live phase illumination, libration, Earth umbra/penumbra eclipse shader, selenographic lunar features), Mercury through Neptune, Saturn's Cassini ring, Galilean moons (`Io`, `Europa`, `Ganymede`, `Callisto`), active MPC comets, meteor shower radiants, target sky paths, and a switchable outer-space 3D Orrery mode.
+- **Live Satellite & ISS Tracker:** Web Worker SGP4 propagation (`satellite.js`) using live CelesTrak TLE feeds with sunlit vs. Earth-shadow orbital path coloring, 72-hour night-visible overhead pass predictions (deduplicated by station family), and `ISRO` spacecraft highlights.
 
 ## Astrophotography, Sky Cultures & Mount Control
 
-- **Framing & Mosaic Planner:** Camera sensor & lens framing reticle, multi-panel (`2x1`, `2x2`, `3x2`) mosaic planner with configurable overlap and N.I.N.A JSON sequence export, circular ocular + Barlow eyepiece simulator, `0.5 / 2 / 4 deg` Telrad finder rings, and live `Polaris` / `Sigma Octantis` hour-angle polar scope alignment dial.
-- **Observing Planner:** Local Open-Meteo cloud/seeing forecasts, altitude & airmass curves, meridian transit/flip countdowns, Moon angular separation checks, local solar eclipse contacts (`C1 / Max / C4`), planet-Moon conjunction alerts, and IndexedDB Observation Log with `CSV` and `N.I.N.A JSON` exports.
-- **Cultural Constellations & Grids:** Switch between `Western IAU` (88 constellations + boundary lines), `Indian Nakshatras` (27 lunar mansions), `Chinese 28 Xiu`, and `Classical Greek` asterisms with toggleable `Alt/Az`, `RA/Dec Equatorial`, and `Meridian` grids.
+- **Framing, Dark Window & Space Weather:** Camera sensor & lens framing reticle, multi-panel (`2x1`, `2x2`, `3x2`) mosaic planner with configurable overlap and N.I.N.A JSON export, Bortle-aware sub-exposure/gain SNR estimator, circular ocular + Barlow eyepiece simulator, `0.5 / 2 / 4 deg` Telrad finder rings, and live `Polaris` / `Sigma Octantis` polar scope alignment dial.
+- **Observing Planner & Vedic Panchang:** Switchable Desktop `Sidebar` or `Dock` HUD, consolidated 5-tab workspace (`Tonight`, `Log`, `Optics`, `Mount`, `Layers`), Astronomical Darkness & Moonless Night timeline, Open-Meteo cloud/wind forecasts, NOAA SWPC space weather (`Kp`-index, geomagnetic scale, X-ray flare class), altitude & airmass curves, meridian flip countdowns, Lahiri-Ayanamsa Panchang (`Tithi`, `Paksha`, `Nakshatra`, `Rashi`, `Rahu/Ketu`, `Bhadra`, `Shani Sade Sati`), local solar/lunar eclipse contacts with India (`IST`) visibility, conjunctions, and IndexedDB Observation Log (`CSV` / `N.I.N.A JSON`).
+- **Cultural Constellations, Ground Modes & Grids:** Switch between `Western IAU` (88 constellations + artwork overlay), `Indian Nakshatras` (27/28 lunar mansions with `Abhijit` and Hindi/Sanskrit search aliases), `West + Vedic`, `Chinese 28 Xiu`, and `Classical Greek` asterisms with `Alt/Az`, `RA/Dec Equatorial`, and `Both + Meridian` grids plus three-state horizon ground modes (`Translucent`, `Solid`, `Sky 360 deg`).
 - **Hardware & Mobile:** Connects directly to ASCOM Alpaca REST and WebSerial LX200 GOTO telescope mounts for live viewport pointer sync, `Slew`, `Sync`, `Park`, and `Abort`. Supports offline PWA installation, Android APK, device gyroscope sky pointing, and rear-camera AR overlay.

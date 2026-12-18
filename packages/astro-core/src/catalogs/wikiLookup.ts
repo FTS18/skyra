@@ -28,6 +28,14 @@ const DIRECT_WIKI_MAP: Readonly<Record<string, readonly string[]>> = {
   "HST (HUBBLE)": ["Hubble_Space_Telescope"],
   "M 45 (Pleiades)": ["Pleiades"],
   "M 45": ["Pleiades"],
+  LMC: ["Large_Magellanic_Cloud"],
+  SMC: ["Small_Magellanic_Cloud"],
+  GalCtr: ["Galactic_Center"],
+  "η Car": ["Carina_Nebula"],
+  "ω Cen": ["Omega_Centauri"],
+  "47 Tuc": ["47_Tucanae"],
+  "h Per": ["Double_Cluster"],
+  "χ Per": ["Double_Cluster"],
   "VdB 23": ["Merope_Nebula", "Pleiades"],
   "NGC 1435": ["Merope_Nebula", "NGC_1435"],
   "NGC 1432": ["Maia_Nebula", "Pleiades"],
@@ -96,8 +104,16 @@ export function buildWikiSearchCandidates(query: WikiLookupQuery): readonly stri
     const cleanSat = trimmed.replace(/\s*\([^)]*\)/g, "").replace(/\s+/g, "_");
     if (cleanSat) candidates.push(cleanSat);
   } else if (query.kind === "dso") {
-    const normalized = stripCatalogZeroPadding(trimmed).replace(/\s+/g, "_");
-    candidates.push(normalized);
+    const parenMatch = /\(([^)]+)\)/.exec(trimmed);
+    const catalogPart = trimmed.replace(/\s*\([^)]*\)/g, "").trim();
+    if (catalogPart) {
+      candidates.push(stripCatalogZeroPadding(catalogPart).replace(/\s+/g, "_"));
+    }
+    if (parenMatch?.[1]) {
+      const commonSlug = parenMatch[1].trim().replace(/\s+/g, "_");
+      if (commonSlug.length >= 3) candidates.push(commonSlug);
+    }
+    candidates.push(stripCatalogZeroPadding(trimmed).replace(/\s+/g, "_"));
   } else if (query.kind === "star") {
     const isRawHip = /^HIP\s+\d+$/i.test(trimmed);
     if (!isRawHip) {

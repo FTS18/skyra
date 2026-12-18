@@ -1,6 +1,9 @@
 import {
   Body,
+  EclipseKind,
+  Equator,
   GeoVector,
+  Horizon,
   Observer,
   SearchGlobalSolarEclipse,
   SearchLocalSolarEclipse,
@@ -20,6 +23,7 @@ export interface UpcomingAstroEvent {
   readonly peakTimeMs: number;
   readonly focusTargetId: string;
   readonly contactTimeline?: string;
+  readonly visibleLocally?: boolean;
 }
 
 const QUARTER_LABELS = ["New Moon", "First Quarter", "Full Moon", "Last Quarter"] as const;
@@ -86,18 +90,30 @@ export function getUpcomingSunlitFlares(
   observer: ObserverLocation
 ): readonly UpcomingAstroEvent[] {
   const flares: UpcomingAstroEvent[] = [];
-  for (const tle of tles.filter((t) => t.category === "station" || t.category === "visual").slice(0, 8)) {
+  const astroObs = new Observer(
+    observer.latitudeDeg,
+    observer.longitudeDeg,
+    observer.elevationMeters ?? 0
+  );
+  const seenKeys = new Set<string>();
+  for (const tle of tles.filter((t) => t.category === "station" || t.category === "visual").slice(0, 12)) {
     const pass = findNextPass(tle, fromDate, observer, 48, 22);
     if (!pass) continue;
     const peakDate = new Date(pass.peakTimeMs);
+    const sunEq = Equator(Body.Sun, peakDate, astroObs, true, true);
+    const sunHor = Horizon(peakDate, astroObs, sunEq.ra, sunEq.dec, "normal");
+    if (sunHor.altitude > -6) continue;
     const satrec = twoline2satrec(tle.line1, tle.line2);
     const state = propagateSatelliteAt(satrec, peakDate, observer);
     if (!state || !state.isSunlit) continue;
+    const clusterKey = `${String(Math.round(pass.peakTimeMs / 300_000))}-${String(Math.round(pass.maxAltitudeDeg / 4))}`;
+    if (seenKeys.has(clusterKey)) continue;
+    seenKeys.add(clusterKey);
     flares.push({
       id: `flare-${String(tle.noradId)}-${String(pass.peakTimeMs)}`,
       title: `Sunlit Pass: ${tle.name}`,
       category: "flare",
-      detail: `Max ${pass.maxAltitudeDeg.toFixed(0)}° alt · Illuminated flare window`,
+      detail: `Max ${pass.maxAltitudeDeg.toFixed(0)}° alt · Dark-sky sunlit pass`,
       contactTimeline: `Peak ${formatUtcHm(peakDate)}`,
       peakTimeMs: pass.peakTimeMs,
       focusTargetId: `sat-${String(tle.noradId)}`
@@ -129,13 +145,32 @@ export function getUpcomingAstroEvents(
 
   try {
     const lunar = SearchLunarEclipse(fromDate);
+    const isPenumbral = lunar.kind === EclipseKind.Penumbral;
+    const semiMin = Math.round(isPenumbral ? lunar.sd_penum : lunar.sd_partial);
+    let visibleLocally: boolean | undefined;
+    let visPrefix = "";
+    if (observer) {
+      const astroObs = new Observer(
+        observer.latitudeDeg,
+        observer.longitudeDeg,
+        observer.elevationMeters ?? 0
+      );
+      const peakMoonEq = Equator(Body.Moon, lunar.peak.date, astroObs, true, true);
+      const peakMoonHor = Horizon(lunar.peak.date, astroObs, peakMoonEq.ra, peakMoonEq.dec, "normal");
+      visibleLocally = peakMoonHor.altitude > -0.5;
+      visPrefix = visibleLocally ? "Visible here · " : "Not visible here · ";
+    }
+    const detail = isPenumbral
+      ? `${visPrefix}Penumbral · Semi-duration ${String(semiMin)} min`
+      : `${visPrefix}Obscuration ${String(Math.round(lunar.obscuration * 100))}% · ${String(semiMin)} min`;
     events.push({
       id: `le-${String(lunar.peak.date.getTime())}`,
       title: `${lunar.kind.charAt(0).toUpperCase()}${lunar.kind.slice(1)} Lunar Eclipse`,
       category: "eclipse",
-      detail: `Obscuration ${String(Math.round(lunar.obscuration * 100))}% · Semi-duration ${String(Math.round(lunar.sd_partial))} min`,
+      detail,
       peakTimeMs: lunar.peak.date.getTime(),
-      focusTargetId: "moon"
+      focusTargetId: "moon",
+      ...(visibleLocally !== undefined ? { visibleLocally } : {})
     });
   } catch {
     // Skip unavailable lunar eclipse search.
@@ -158,10 +193,11 @@ export function getUpcomingAstroEvents(
         id: `se-local-${String(localSolar.peak.time.date.getTime())}`,
         title: `${localSolar.kind.charAt(0).toUpperCase()}${localSolar.kind.slice(1)} Solar Eclipse`,
         category: "eclipse",
-        detail: `${String(obscPct)}% covered locally · Alt ${String(maxAlt)}° at max`,
+        detail: `Visible here · ${String(obscPct)}% covered · Alt ${String(maxAlt)}°`,
         contactTimeline: `C1 ${c1} · Max ${maxHm} · C4 ${c4}`,
         peakTimeMs: localSolar.peak.time.date.getTime(),
-        focusTargetId: "sun"
+        focusTargetId: "sun",
+        visibleLocally: maxAlt > 0
       });
     } catch {
       // Skip unavailable local solar eclipse.

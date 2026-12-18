@@ -1,30 +1,25 @@
-import { HudButton } from "@skyra/ui";
-import { Aperture, Camera, CloudSun, Compass, EyeOff, Layers, Satellite, Sparkles } from "lucide-react";
+import type { GroundMode } from "@skyra/sky-engine";
+import { Camera, CloudSun, Compass, EyeOff, Layers, Moon, Mountain, Satellite } from "lucide-react";
 import type { RefObject } from "react";
 import { MobileSheet } from "./MobileSheet.tsx";
-import { StarLimitSliders } from "./StarLimitSliders.tsx";
 
 export interface MobileToolsPopoverProps {
   readonly open: boolean;
   readonly triggerRef: RefObject<HTMLButtonElement | null>;
   readonly gridEnabled: boolean;
   readonly atmosphereEnabled: boolean;
-  readonly constellationArtEnabled: boolean;
+  readonly groundMode: GroundMode;
   readonly satellitesEnabled: boolean;
   readonly arEnabled: boolean;
-  readonly immersiveHudHidden: boolean;
-  readonly plannerOpen: boolean;
-  readonly starMagOffset: number;
-  readonly starBrightnessScale: number;
-  readonly onChangeStarMagOffset: (offset: number) => void;
-  readonly onChangeStarBrightnessScale: (scale: number) => void;
+  readonly nightMode: boolean;
+  readonly isDaylight: boolean;
   readonly onToggleGrid: () => void;
   readonly onToggleAtmosphere: () => void;
-  readonly onToggleConstellationArt: () => void;
+  readonly onCycleGroundMode: () => void;
   readonly onToggleSatellites: () => void;
   readonly onToggleAr: () => void;
+  readonly onToggleNightMode: () => void;
   readonly onToggleImmersiveHud: () => void;
-  readonly onTogglePlanner: () => void;
   readonly onClose: () => void;
 }
 
@@ -32,78 +27,69 @@ export function MobileToolsPopover({
   open,
   gridEnabled,
   atmosphereEnabled,
-  constellationArtEnabled,
+  groundMode,
   satellitesEnabled,
   arEnabled,
-  immersiveHudHidden,
-  plannerOpen,
-  starMagOffset,
-  starBrightnessScale,
-  onChangeStarMagOffset,
-  onChangeStarBrightnessScale,
+  nightMode,
+  isDaylight,
   onToggleGrid,
   onToggleAtmosphere,
-  onToggleConstellationArt,
+  onCycleGroundMode,
   onToggleSatellites,
   onToggleAr,
+  onToggleNightMode,
   onToggleImmersiveHud,
-  onTogglePlanner,
   onClose
 }: MobileToolsPopoverProps) {
+  const groundLabel =
+    groundMode === "translucent" ? "Ground Glass" : groundMode === "solid" ? "Ground Solid" : "Ground Off";
   const items = [
     {
-      label: "Horizon Grid",
-      hint: "Alt/Az & RA circles",
+      label: "Grid",
       active: gridEnabled,
       icon: Compass,
       onClick: onToggleGrid
     },
     {
-      label: "Atmosphere",
-      hint: "Twilight & airglow",
+      label: "Atmo",
       active: atmosphereEnabled,
       icon: CloudSun,
       onClick: onToggleAtmosphere
     },
     {
-      label: "Constellation Art",
-      hint: "Celestial figure wash",
-      active: constellationArtEnabled,
-      icon: Sparkles,
-      onClick: onToggleConstellationArt
+      label: groundLabel,
+      active: groundMode !== "off",
+      icon: Mountain,
+      onClick: onCycleGroundMode
     },
     {
-      label: "Satellites",
-      hint: "ISS & LEO passes",
+      label: "Sats",
       active: satellitesEnabled,
       icon: Satellite,
       onClick: onToggleSatellites
     },
     {
-      label: "Camera AR",
-      hint: "Live sky overlay",
+      label: "AR",
       active: arEnabled,
       icon: Camera,
       onClick: onToggleAr
     },
+    ...(isDaylight
+      ? [
+          {
+            label: "Night",
+            active: nightMode,
+            icon: Moon,
+            onClick: onToggleNightMode
+          }
+        ]
+      : []),
     {
-      label: "Immersive Sky",
-      hint: "Hide HUD bars",
-      active: immersiveHudHidden,
+      label: "Hide HUD",
+      active: false,
       icon: EyeOff,
       onClick: () => {
         onToggleImmersiveHud();
-        onClose();
-      }
-    },
-    {
-      label: "Astro Planner",
-      hint: "Wizard, reticle, targets & mount",
-      active: plannerOpen,
-      icon: Aperture,
-      spanTwo: true,
-      onClick: () => {
-        onTogglePlanner();
         onClose();
       }
     }
@@ -113,62 +99,31 @@ export function MobileToolsPopover({
     <div className="md:hidden">
       <MobileSheet
         open={open}
-        title="Sky Layers & Tools"
-        ariaLabel="Additional sky layers and tools"
+        title="Quick Controls"
+        ariaLabel="Quick sky overlay and view controls"
         icon={<Layers size={15} strokeWidth={1.5} className="text-(--skyra-accent)" aria-hidden="true" />}
         onClose={onClose}
       >
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-3 gap-1.5">
           {items.map((item) => {
             const Icon = item.icon;
-            const spanClass = "spanTwo" in item ? "col-span-2" : "";
             return (
-              <HudButton
+              <button
                 key={item.label}
-                variant="surface"
-                shape="control"
-                active={item.active}
+                type="button"
                 onClick={item.onClick}
                 aria-pressed={item.active}
-                className={`${spanClass} min-h-16 w-full flex-col items-start justify-between gap-1.5 px-3.5 py-2.5 text-left transition-transform active:scale-[0.98]`}
+                className={`flex min-h-16 flex-col items-center justify-center gap-1.5 rounded-(--skyra-radius-item) px-2 py-2.5 text-[11px] font-medium transition-colors active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-(--skyra-focus-ring) ${
+                  item.active
+                    ? "bg-sky-400/18 text-(--skyra-accent)"
+                    : "bg-(--skyra-surface-hover)/35 text-(--skyra-text-secondary) hover:bg-(--skyra-surface-hover)/70 hover:text-(--skyra-text-primary)"
+                }`}
               >
-                <div className="flex w-full items-center justify-between gap-2">
-                  <Icon
-                    size={17}
-                    strokeWidth={1.5}
-                    className={item.active ? "text-(--skyra-accent)" : "text-(--skyra-text-secondary)"}
-                    aria-hidden="true"
-                  />
-                  <span
-                    className={`rounded-full px-1.5 py-0.5 text-[9px] font-semibold tracking-wider uppercase ${
-                      item.active
-                        ? "bg-sky-400/20 text-sky-300"
-                        : "bg-(--skyra-surface-hover) text-(--skyra-text-muted)"
-                    }`}
-                  >
-                    {item.active ? "On" : "Off"}
-                  </span>
-                </div>
-                <div className="min-w-0">
-                  <p className="truncate text-xs font-semibold text-(--skyra-text-primary)">
-                    {item.label}
-                  </p>
-                  <p className="truncate text-[10px] font-normal text-(--skyra-text-muted)">
-                    {item.hint}
-                  </p>
-                </div>
-              </HudButton>
+                <Icon size={17} strokeWidth={1.5} aria-hidden="true" />
+                <span className="truncate leading-none">{item.label}</span>
+              </button>
             );
           })}
-        </div>
-
-        <div className="mt-3">
-          <StarLimitSliders
-            magOffset={starMagOffset}
-            brightnessScale={starBrightnessScale}
-            onChangeMagOffset={onChangeStarMagOffset}
-            onChangeBrightnessScale={onChangeStarBrightnessScale}
-          />
         </div>
       </MobileSheet>
     </div>

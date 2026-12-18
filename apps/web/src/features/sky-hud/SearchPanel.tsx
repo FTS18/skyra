@@ -75,8 +75,19 @@ export function SearchPanel({
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const mobileInputRef = useRef<HTMLInputElement | null>(null);
+  const categoryStripRef = useRef<HTMLDivElement | null>(null);
+  const [catScrollEdges, setCatScrollEdges] = useState({ left: false, right: false });
   const listboxId = useId();
   const isMobile = useIsMobile();
+
+  const updateCatScrollEdges = useCallback(() => {
+    const el = categoryStripRef.current;
+    if (!el) return;
+    const maxScroll = el.scrollWidth - el.clientWidth;
+    const left = el.scrollLeft > 4;
+    const right = maxScroll > 4 && el.scrollLeft < maxScroll - 4;
+    setCatScrollEdges((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
+  }, []);
 
   const open = isMobile && mobileOpen !== undefined ? mobileOpen : internalOpen;
   const setOpen = useCallback(
@@ -165,40 +176,62 @@ export function SearchPanel({
     inputRef.current?.blur();
   };
 
-  const renderCategoryStrip = (preventBlur: boolean) => (
-    <div
-      role="group"
-      aria-label="Filter targets by category"
-      className="skyra-no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-1.5"
-    >
-      {SEARCH_CATEGORIES.map((cat) => (
-        <HudButton
-          key={cat.id}
-          variant="surface"
-          shape="pill"
-          active={category === cat.id}
-          onMouseDown={
-            preventBlur
-              ? (e) => {
-                  e.preventDefault();
-                }
-              : undefined
-          }
-          onClick={() => {
-            setCategory(cat.id);
-            setActiveIndex(0);
-          }}
-          className={
-            isMobile
-              ? "min-h-8 px-3 py-1 text-xs"
-              : "min-h-6 px-2 py-0.5 text-[10px]"
-          }
-        >
-          {cat.label}
-        </HudButton>
-      ))}
-    </div>
-  );
+  useEffect(() => {
+    if (!open && !mobileMounted) return;
+    const raf = window.requestAnimationFrame(updateCatScrollEdges);
+    return () => {
+      window.cancelAnimationFrame(raf);
+    };
+  }, [mobileMounted, open, updateCatScrollEdges]);
+
+  const renderCategoryStrip = (preventBlur: boolean) => {
+    const maskImage =
+      catScrollEdges.left && catScrollEdges.right
+        ? "linear-gradient(to right, transparent, black 20px, black calc(100% - 20px), transparent)"
+        : catScrollEdges.right
+          ? "linear-gradient(to right, black 0px, black calc(100% - 24px), transparent)"
+          : catScrollEdges.left
+            ? "linear-gradient(to right, transparent, black 24px, black 100%)"
+            : undefined;
+
+    return (
+      <div
+        ref={categoryStripRef}
+        onScroll={updateCatScrollEdges}
+        style={maskImage ? { maskImage, WebkitMaskImage: maskImage } : undefined}
+        role="group"
+        aria-label="Filter targets by category"
+        className="skyra-no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-1.5"
+      >
+        {SEARCH_CATEGORIES.map((cat) => (
+          <HudButton
+            key={cat.id}
+            variant="surface"
+            shape="pill"
+            active={category === cat.id}
+            onMouseDown={
+              preventBlur
+                ? (e) => {
+                    e.preventDefault();
+                  }
+                : undefined
+            }
+            onClick={() => {
+              setCategory(cat.id);
+              setActiveIndex(0);
+            }}
+            className={
+              isMobile
+                ? "min-h-8 px-3 py-1 text-xs"
+                : "min-h-6 px-2 py-0.5 text-[10px]"
+            }
+          >
+            {cat.label}
+          </HudButton>
+        ))}
+      </div>
+    );
+  };
 
   const renderResults = (useClickSelect: boolean) => {
     if (matches.length === 0) {
@@ -364,6 +397,7 @@ export function SearchPanel({
                       mobileInputRef.current?.focus();
                     }}
                     aria-label="Clear search"
+          data-tip="Clear search"
                     className="absolute top-1/2 right-2 z-10 -translate-y-1/2 rounded-full p-1.5 text-(--skyra-text-muted) hover:bg-(--skyra-surface-hover)"
                   >
                     <X size={15} strokeWidth={1.5} aria-hidden="true" />
@@ -402,16 +436,23 @@ export function SearchPanel({
         ref={inputRef}
         type="text"
         role="combobox"
-        aria-expanded={open && matches.length > 0}
+        aria-expanded={open}
         aria-controls={listboxId}
         aria-activedescendant={
           clampedActive >= 0 ? `${listboxId}-opt-${String(clampedActive)}` : undefined
         }
         aria-label="Search celestial objects"
+        data-tip="Search stars, planets, DSOs, constellations, Nakshatras & satellites (/)"
         value={query}
         onFocus={() => {
           setOpen(true);
           setActiveIndex(0);
+        }}
+        onClick={() => {
+          if (!open) {
+            setOpen(true);
+            setActiveIndex(0);
+          }
         }}
         onBlur={() => {
           setTimeout(() => {
@@ -453,6 +494,7 @@ export function SearchPanel({
             setOpen(true);
           }}
           aria-label="Clear search"
+          data-tip="Clear search"
           className="absolute top-1/2 right-2 z-10 -translate-y-1/2 rounded p-1 text-(--skyra-text-muted) hover:bg-(--skyra-surface-hover) hover:text-(--skyra-text-primary) focus-visible:outline-2 focus-visible:outline-(--skyra-focus-ring)"
         >
           <X size={13} strokeWidth={1.5} aria-hidden="true" />
@@ -469,7 +511,7 @@ export function SearchPanel({
       {open && (
         <HudPanel
           variant="control"
-          className="absolute top-full left-0 z-30 mt-1.5 max-h-88 w-92 max-w-[calc(100vw-1.5rem)] overflow-y-auto p-1.5"
+          className="absolute top-full left-0 z-40 mt-1.5 max-h-88 w-84 max-w-[calc(100vw-2rem)] overflow-y-auto p-1.5"
         >
           <div className="border-b border-(--skyra-border) px-1 pb-1">
             {renderCategoryStrip(true)}

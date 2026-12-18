@@ -38,18 +38,20 @@ Interactive 3D WebGL planetarium, offline deep-sky planner, solar system orrery,
 - **Solar System, Shadows & Surface Rotation:** Sun, Moon (live phase lighting, libration, Earth umbra/penumbra eclipse shader, selenographic lunar features below `2.6 deg`), real geometric Saturn ring shadows, sidereal planetary spin (`Jupiter`, `Mars`), Jupiter's Great Red Spot + live Galilean moon transit shadows, Mars polar caps, active MPC comets, and 3D Heliocentric Orrery mode.
 - **Multi-Band All-Sky HiPS Surveys:** Switchable tiled sky surveys streamed over CORS from CDS Alasky (`Optical DSS2`, `Finkbeiner H-alpha`, `2MASS Near-IR`, and `Mellinger Optical`).
 - **Rayleigh Twilight, Zodiacal Light & Active Meteors:** Continuous sky-to-horizon Rayleigh/Mie dawn/dusk scattering, Belt of Venus anti-twilight band, dark-sky OH airglow + zodiacal dust cone, and radiant-aligned meteor shower streaks driven by active `METEOR_SHOWERS` peak windows (`Quadrantids`, `Perseids`, `Geminids`, etc.).
-- **Sky Cultures, Artwork & Coordinate Grids:** Switch between `Western IAU` (88 constellations + translucent celestial silhouette artwork overlay), `Indian Nakshatras`, `Chinese 28 Xiu`, and `Classical Greek` with `Alt/Az`, `RA/Dec`, and `Meridian` grids.
-- **Live Satellite Swarm:** Worker-threaded `satellite.js` SGP4 propagation with sunlit vs. Earth-shadow orbital track coloring and 72-hour overhead pass / flare predictions.
+- **Sky Cultures, Vedic Panchang & Horizon Modes:** Switch between `Western IAU` (88 constellations + translucent celestial silhouette artwork overlay), `Indian Nakshatras` (27/28 lunar mansions with optional `Abhijit`, Yogataras, and Hindi/Sanskrit aliases), `West + Vedic` blended view, `Chinese 28 Xiu`, and `Classical Greek` with `Alt/Az`, `RA/Dec`, and `Both + Meridian` grids. Includes live Lahiri-Ayanamsa Panchang (`Tithi`, `Paksha`, `Nakshatra`, `Rashi`, `Rahu/Ketu`, `Bhadra`, `Shani Sade Sati`) for Indian observer sites and a three-state Horizon mode (`Translucent` | `Solid` | `Sky 360°`) with sub-horizon Alt/Az grids and obsidian cardinal pills.
+- **Target Sky Path, Solar Analemma & Custom Catalogs:** Plot projected sky paths (`Show Path`) for targets, inspect the 1-year noon **Solar Analemma** figure-8 curve with Solstice/Equinox labels and hover date tooltips, and import custom `CSV`/text target lists (`RA`, `Dec`, `Name`) directly onto the sky dome.
+- **Live Satellite Swarm:** Worker-threaded `satellite.js` SGP4 propagation with sunlit vs. Earth-shadow orbital track coloring, 72-hour night-visible overhead pass predictions (deduplicated by station family), `ISRO` spacecraft badges, and TLE freshness indicators.
 - **Refraction-Matched Target Picking:** Pixel-accurate angular picking (`14px` mouse / `24px` touch) with inverse atmospheric refraction near the horizon so taps and clicks land directly on the rendered object.
 
-### Astrophotography & Hardware Control (`@skyra/web`)
-- **Framing, Mosaics & Polar Alignment:** Camera sensor frames, multi-panel `2x1` / `2x2` / `3x2` mosaic planner with configurable overlap and N.I.N.A JSON export, Ocular + Barlow eyepiece view, Telrad rings (`0.5° / 2° / 4°`), and live `Polaris` / `Sigma Octantis` hour-angle polar scope clock dial.
-- **"What's Tonight" Guided Wizard & Planner:** Bortle-aware and Moon-separation-ranked target recommendations filtered by optics (`Best | Eye | Binos | Scope`), night altitude & airmass curves, Meridian transit / flip countdown timer, Open-Meteo seeing forecast, local solar eclipse contacts (`C1 / Max / C4`), planet-Moon conjunctions, and IndexedDB Observation Log (`CSV` + `N.I.N.A JSON` export).
+### Astrophotography, Planning & Hardware Control (`@skyra/web`, `@skyra/api`)
+- **Unified 5-Tab Observatory Workspace (`Tonight | Log | Optics | Mount | Layers`):** Consolidated planning panel sharing one flat borderless layout across mobile sheets, desktop Dock popovers, and the desktop Sidebar.
+- **Framing, Mosaics, Polar Alignment & SNR:** Camera sensor frames, multi-panel `2x1` / `2x2` / `3x2` mosaic planner with configurable overlap and N.I.N.A JSON export, Bortle-aware sub-exposure / gain SNR estimator, Ocular + Barlow eyepiece view, Telrad rings (`0.5° / 2° / 4°`), and live `Polaris` / `Sigma Octantis` hour-angle polar scope clock dial.
+- **"What's Tonight" Guided Wizard, Darkness Timeline & Space Weather:** Bortle-aware and Moon-separation-ranked target recommendations filtered by optics (`Best | Eye | Binos | Scope`), **Astronomical Darkness & Moonless Night** timeline bar, night altitude & airmass curves (with context-aware daylight duration for the Sun), Meridian transit / flip countdown timer, Open-Meteo seeing forecast, NOAA SWPC **Space Weather** (`Kp`-index, geomagnetic scale, aurora alert, GOES X-ray class), local solar/lunar eclipse contacts with India (`IST`) visibility & penumbral semi-duration, planet-Moon conjunctions, expandable Wikipedia summaries, and IndexedDB Observation Log (`CSV` + `N.I.N.A JSON` export).
 - **GOTO Telescope Bridge:** Connect physical mounts over **ASCOM Alpaca REST** or **WebSerial LX200** for live viewport mount crosshair polling, `Slew`, `Sync`, `Park/Unpark`, and `Abort`.
 
-### Mobile & Touch UX (`@skyra/web`, `@skyra/mobile`)
-- **One-Handed Header & Dock:** Compact top header (`Alt · Az` + 1-tap `FOV` zoom stepper, Location sheet trigger, Share) paired with an aligned bottom dock featuring thumb-reachable Search and a daytime-only normal night sky preview (`Night`).
-- **Native Field Controls & PWA Install:** Android `FLAG_KEEP_SCREEN_ON` + Web WakeLock, sticky edge-to-edge immersive mode (`H` or `Immersive Sky`), hardware Volume `+/-` zoom on Android, 1-tap `Mag+Gyro Fusion` alignment (`Align Moon` / `Polaris`), and a subtle mobile PWA install prompt.
+### Desktop & Mobile UX (`@skyra/web`, `@skyra/mobile`)
+- **Switchable Desktop Workspace (`Sidebar` | `Dock`):** Toggle between a fixed right-side `Sidebar` rail (`Inspect | Tonight | Log | Optics | Mount | Layers` + inline time/location/share controls) and a compact floating `Dock` + corner `Time Pill` without touch-only `Gyro` or `AR` clutter on desktop.
+- **Bilingual Search, Global Tooltips & One-Handed Mobile HUD:** Space/hyphen-tolerant and Hindi/Sanskrit-aliased search (`M31`, `Mangal`, `Dhruva`, `Saptarishi`), single global tooltip portal, compact mobile header (`Alt · Az` + 1-tap `FOV` zoom stepper, Location & Bortle 1–9 selector, Share), daytime-only `Night` sky preview, Android `FLAG_KEEP_SCREEN_ON` + Web WakeLock, sticky edge-to-edge immersive mode (`H`), hardware Volume `+/-` zoom on Android, 1-tap `Mag+Gyro Fusion` alignment (`Align Moon` / `Polaris`), and mobile PWA install prompt.
 
 ---
 
@@ -63,7 +65,7 @@ Interactive 3D WebGL planetarium, offline deep-sky planner, solar system orrery,
 | **CDS Alasky HiPS** | Progressive all-sky FITS/JPEG tiles (`DSS2`, `H-alpha`, `2MASS`, `Mellinger`) | [CDS HiPS](https://alasky.cds.unistra.fr/) |
 | **`astronomy-engine`** | High-precision Solar System ephemerides, eclipses, phases, conjunctions | [astronomy-engine](https://github.com/cosinekitty/astronomy) |
 | **CelesTrak & MPC** | Real-time SGP4 satellite TLEs (`satellite.js`) and active bright comet elements | [CelesTrak](https://celestrak.org/) · [MPC](https://minorplanetcenter.net/) |
-| **Open-Meteo & Wikimedia** | Cloud/transparency seeing forecasts and celestial encyclopedia summaries | [Open-Meteo](https://open-meteo.com/) · [Wikipedia REST](https://www.mediawiki.org/wiki/API:REST_API) |
+| **Open-Meteo, NOAA SWPC & Wikimedia** | Cloud/wind forecasts, live `Kp`-index / GOES X-ray space weather, and target summaries | [Open-Meteo](https://open-meteo.com/) · [NOAA SWPC](https://www.swpc.noaa.gov/) · [Wikipedia REST](https://www.mediawiki.org/wiki/API:REST_API) |
 
 ---
 
@@ -72,11 +74,11 @@ Interactive 3D WebGL planetarium, offline deep-sky planner, solar system orrery,
 ```text
 skyra/
 ├── apps/
-│   ├── web/        # React + Vite + Tailwind v4 HUD, PWA, service worker
-│   ├── api/        # Hono Node server (TLE cache, MPC comets, Wikipedia proxy, pass alerts)
+│   ├── web/        # React + Vite + Tailwind v4 HUD (Sidebar/Dock + mobile), PWA, service worker
+│   ├── api/        # Hono Node server (TLE cache, MPC comets, Wikipedia proxy, NOAA space weather, alerts)
 │   └── mobile/     # Capacitor Android project & Gradle build
 ├── packages/
-│   ├── astro-core/ # Astrometry transforms, binary catalog format, HEALPix, mount & event math
+│   ├── astro-core/ # Astrometry transforms, binary catalog format, HEALPix, Panchang, darkness/path & mount math
 │   ├── sky-engine/ # Three.js WebGL layers, GLSL shaders, Web Workers, 2D canvas HUD labels
 │   └── ui/         # Shared accessible UI primitives
 └── tools/
@@ -125,12 +127,14 @@ Signed release builds in CI are configured via GitHub repository secrets: `ANDRO
 | `G` | Toggle coordinate grid |
 | `A` | Toggle atmospheric scattering & glow |
 | `S` | Toggle live satellites |
-| `Y` | Toggle device gyroscope pointing |
-| `R` | Toggle camera AR overlay |
+| `U` | Cycle horizon ground mode (`Translucent` / `Solid` / `Sky 360°`) |
+| `Y` | Toggle device gyroscope pointing *(mobile/touch only)* |
+| `R` | Toggle camera AR overlay *(mobile/touch only)* |
 | `I` | Toggle Constellation Artwork silhouette overlay |
 | `H` | Toggle Immersive Sky mode (hide/show HUD) |
-| `P` | Toggle Astro Planner drawer |
+| `P` | Toggle Astro Planner drawer *(Dock mode)* |
 | `N` | Toggle normal night sky preview *(available during daytime)* |
+| `Shift + D` | Toggle performance & telemetry overlay |
 | `Esc` | Clear active selection / close open dialogs |
 
 ---

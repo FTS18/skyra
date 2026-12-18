@@ -15,6 +15,7 @@ uniform float uNightMode;
 uniform float uAtmosphereEnabled;
 uniform float uHorizonProfile;
 uniform float uZoomGroundOpacity;
+uniform float uGroundAlpha;
 
 varying vec3 vWorldDir;
 
@@ -27,26 +28,28 @@ void main() {
   float dayFactor = smoothstep(-0.08, 0.24, sunAlt) * uAtmosphereEnabled;
   float twilightFactor = smoothstep(-0.32, -0.02, sunAlt) * (1.0 - smoothstep(-0.02, 0.14, sunAlt)) * uAtmosphereEnabled;
   float deepTwilight = smoothstep(-0.38, -0.10, sunAlt) * (1.0 - smoothstep(-0.10, 0.04, sunAlt)) * uAtmosphereEnabled;
-  float airMass = 1.0 / (max(alt, 0.0) * 3.8 + 0.22);
-  float horizonBand = clamp(exp(-max(alt, 0.0) * 3.9) * 0.72 + (airMass - 0.22) * 0.08, 0.0, 1.0);
-  float mistBand = exp(-max(alt, 0.0) * 14.0) * uAtmosphereEnabled;
+  float posAlt = max(alt, 0.0);
+  float subHorizonFade = smoothstep(-0.28, 0.0, alt);
+  float airMass = 1.0 / (posAlt * 3.8 + 0.22);
+  float horizonBand = clamp(exp(-posAlt * 3.2) * 0.72 + (airMass - 0.22) * 0.06, 0.0, 1.0) * subHorizonFade;
+  float mistBand = exp(-posAlt * 14.0) * smoothstep(-0.08, 0.0, alt) * uAtmosphereEnabled;
 
   float sunDot = max(dot(dir, sunDir), 0.0);
   float antiSun = max(dot(dir, -sunDir), 0.0);
 
-  vec3 nightZenith = vec3(0.010, 0.020, 0.048);
-  vec3 darkHorizon = vec3(0.044, 0.086, 0.158);
-  vec3 urbanGlow = vec3(0.24, 0.16, 0.11);
+  vec3 nightZenith = vec3(0.009, 0.018, 0.044);
+  vec3 darkHorizon = vec3(0.032, 0.062, 0.122);
+  vec3 urbanGlow = vec3(0.18, 0.11, 0.08);
   vec3 nightHorizon = mix(darkHorizon, urbanGlow, smoothstep(0.18, 0.95, uBortleFactor));
 
-  vec3 twilightZenith = vec3(0.032, 0.068, 0.195);
-  vec3 twilightSolar = vec3(0.84, 0.37, 0.16);
-  vec3 twilightMid = vec3(0.18, 0.24, 0.44);
-  vec3 twilightAntiSolar = vec3(0.46, 0.25, 0.40);
+  vec3 twilightZenith = vec3(0.020, 0.045, 0.135);
+  vec3 twilightSolar = vec3(0.76, 0.32, 0.13);
+  vec3 twilightMid = vec3(0.12, 0.17, 0.34);
+  vec3 twilightAntiSolar = vec3(0.36, 0.18, 0.32);
   vec3 twilightHorizon = mix(mix(twilightAntiSolar, twilightMid, 0.35), twilightSolar, pow(sunDot, 1.35));
 
-  vec3 dayZenith = vec3(0.075, 0.25, 0.62);
-  vec3 dayHorizon = vec3(0.46, 0.68, 0.88);
+  vec3 dayZenith = vec3(0.055, 0.20, 0.54);
+  vec3 dayHorizon = vec3(0.38, 0.58, 0.78);
 
   vec3 zenithCol = mix(nightZenith, twilightZenith, twilightFactor);
   zenithCol = mix(zenithCol, dayZenith, dayFactor);
@@ -55,7 +58,7 @@ void main() {
   horizonCol = mix(horizonCol, dayHorizon, dayFactor);
 
   vec3 skyCol = mix(zenithCol, horizonCol, horizonBand);
-  skyCol += horizonCol * mistBand * 0.28;
+  skyCol += horizonCol * mistBand * 0.22;
 
   // OH atmospheric airglow band around ~9 deg altitude under dark skies
   float airglowBand = exp(-pow((alt - 0.16) * 7.5, 2.0)) * (1.0 - dayFactor) * (1.0 - uBortleFactor * 0.85) * uAtmosphereEnabled;
@@ -66,13 +69,19 @@ void main() {
   float zodiacalCone = pow(sunDot, 4.2) * exp(-max(alt - 0.15, 0.0) * 2.2) * smoothstep(-0.02, 0.08, alt);
   skyCol += vec3(0.075, 0.082, 0.105) * zodiacalCone * darkSkyFactor;
 
-  // Belt of Venus anti-twilight band & Rayleigh/Mie solar scattering
+  // Directional golden-hour / sunrise-sunset horizon scattering (0..18 deg alt)
+  float lowSunStrength = smoothstep(-0.22, -0.02, sunAlt) * (1.0 - smoothstep(0.08, 0.34, sunAlt)) * uAtmosphereEnabled;
+  float warmHorizonScatter = exp(-max(alt, 0.0) * 9.5) * pow(sunDot, 2.2) * lowSunStrength * smoothstep(-0.04, 0.03, alt);
+  skyCol += vec3(0.92, 0.42, 0.14) * warmHorizonScatter * 0.58;
+
+  // Belt of Venus anti-twilight band & smooth Rayleigh/Mie solar scattering
   float venusBelt = exp(-pow((alt - 0.08) * 14.0, 2.0)) * pow(antiSun, 2.2) * max(twilightFactor, deepTwilight * 0.6);
   skyCol += vec3(0.28, 0.14, 0.22) * venusBelt;
 
-  float mieGlow = pow(sunDot, 9.0) * (0.38 * twilightFactor + 0.40 * dayFactor) + pow(sunDot, 36.0) * 0.22 * twilightFactor;
-  float sunDisk = pow(sunDot, 440.0) * (0.72 * dayFactor + 0.42 * twilightFactor);
-  skyCol += vec3(1.0, 0.76, 0.44) * mieGlow + vec3(1.0, 0.96, 0.86) * sunDisk;
+  float broadSolarScatter = pow(sunDot, 3.6) * (0.14 * dayFactor + 0.22 * twilightFactor) * smoothstep(-0.03, 0.05, alt);
+  float mieGlow = pow(sunDot, 10.0) * (0.34 * twilightFactor + 0.36 * dayFactor) + pow(sunDot, 42.0) * 0.18 * (dayFactor + twilightFactor);
+  float sunDisk = pow(sunDot, 220.0) * (0.48 * dayFactor + 0.28 * twilightFactor);
+  skyCol += vec3(0.98, 0.66, 0.36) * broadSolarScatter + vec3(1.0, 0.78, 0.48) * mieGlow + vec3(1.0, 0.96, 0.86) * sunDisk;
 
   if (uNightMode > 0.5) {
     float lum = dot(skyCol, vec3(0.299, 0.587, 0.114));
@@ -90,6 +99,7 @@ uniform float uNightMode;
 uniform float uAtmosphereEnabled;
 uniform float uHorizonProfile;
 uniform float uZoomGroundOpacity;
+uniform float uGroundAlpha;
 
 varying vec3 vWorldDir;
 
@@ -170,8 +180,8 @@ void main() {
   float ridgeH = horizonHeight(az);
   float horizonSilhouette = 1.0 - smoothstep(ridgeH - 0.0024, ridgeH + 0.0024, alt);
 
-  vec3 darkMist = vec3(0.072, 0.118, 0.205);
-  vec3 urbanMist = vec3(0.24, 0.17, 0.12);
+  vec3 darkMist = vec3(0.088, 0.145, 0.245);
+  vec3 urbanMist = vec3(0.28, 0.19, 0.14);
   vec3 nightMist = mix(darkMist, urbanMist, smoothstep(0.18, 0.95, uBortleFactor));
   vec3 horizonGlow = mix(nightMist, vec3(0.62, 0.30, 0.16), twilightFactor);
   horizonGlow = mix(horizonGlow, vec3(0.40, 0.58, 0.78), dayFactor);
@@ -185,16 +195,16 @@ void main() {
 
   float depth = clamp(ridgeH - alt, 0.0, 1.0);
   float canopyBand = smoothstep(0.0, 0.055, depth);
-  vec3 canopyCol = mix(vec3(0.012, 0.015, 0.018), vec3(0.038, 0.052, 0.044), dayFactor);
-  vec3 meadowCol = mix(vec3(0.022, 0.026, 0.024), vec3(0.065, 0.095, 0.058), dayFactor) * hillDetail(dir);
-  vec3 deepGround = mix(vec3(0.010, 0.012, 0.014), vec3(0.032, 0.046, 0.032), dayFactor);
+  vec3 canopyCol = mix(vec3(0.022, 0.030, 0.044), vec3(0.042, 0.058, 0.052), dayFactor);
+  vec3 meadowCol = mix(vec3(0.034, 0.044, 0.054), vec3(0.070, 0.102, 0.066), dayFactor) * hillDetail(dir);
+  vec3 deepGround = mix(vec3(0.018, 0.024, 0.036), vec3(0.036, 0.052, 0.038), dayFactor);
 
   vec3 groundCol = mix(canopyCol, meadowCol, smoothstep(0.02, 0.18, depth));
   groundCol = mix(groundCol, deepGround, smoothstep(0.18, 0.70, depth));
-  groundCol += horizonGlow * exp(-depth * 30.0) * 0.16 * canopyBand;
+  groundCol += horizonGlow * exp(-depth * 24.0) * 0.22 * canopyBand;
 
-  float groundAlpha = mix(0.93, 0.89, smoothstep(0.02, 0.45, depth)) * horizonSilhouette;
-  float finalAlpha = clamp(max(groundAlpha, skyScatter), 0.0, 0.94) * uZoomGroundOpacity;
+  float groundAlpha = horizonSilhouette * uGroundAlpha;
+  float finalAlpha = clamp(max(groundAlpha, skyScatter * uZoomGroundOpacity), 0.0, 1.0);
   vec3 finalCol = mix(horizonGlow * 0.76, groundCol, horizonSilhouette);
 
   if (uNightMode > 0.5) {

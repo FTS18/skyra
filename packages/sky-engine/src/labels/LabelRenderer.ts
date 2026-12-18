@@ -15,7 +15,8 @@ import {
   type MeteorShowerTarget,
   type PolarScopeAlignment,
   type SkyCultureMode,
-  type SolarSystemTarget
+  type SolarSystemTarget,
+  type TargetPathPoint
 } from "@skyra/astro-core";
 import type { ConstellationCatalogItem } from "../core/ConstellationLayer.ts";
 import type { DsoCatalogItem } from "../core/DsoLayer.ts";
@@ -57,11 +58,27 @@ interface ConstellationHitBox {
   readonly y2: number;
 }
 
+interface SatelliteHitBox {
+  readonly noradId: number;
+  readonly x1: number;
+  readonly y1: number;
+  readonly x2: number;
+  readonly y2: number;
+}
+
 interface PlacedBox {
   x1: number;
   y1: number;
   x2: number;
   y2: number;
+}
+
+interface PathMarkerItem {
+  readonly unitHorizontal: CartesianVec3;
+  readonly altDeg: number;
+  readonly shortDate: string;
+  readonly hoverTitle: string;
+  readonly seasonLabel: string | null;
 }
 
 const MAX_PLACED_LABELS = 112;
@@ -84,6 +101,7 @@ export class LabelRenderer {
   private readonly identityQuat = new Quaternion();
   private readonly seenNames = new Set<string>();
   private readonly constellationHitBoxes: ConstellationHitBox[] = [];
+  private readonly satelliteHitBoxes: SatelliteHitBox[] = [];
   private readonly placedBoxes: PlacedBox[] = Array.from(
     { length: MAX_PLACED_LABELS },
     () => ({ x1: 0, y1: 0, x2: 0, y2: 0 })
@@ -99,6 +117,7 @@ export class LabelRenderer {
   private satellites: readonly SatelliteVisibleEntry[] = [];
   private satellitesEnabled = true;
   private showSubHorizon = false;
+  private dimSubHorizon = false;
   private nightMode = false;
   private selectedPosition: CartesianVec3 | null = null;
   private selectedLabel = "";
@@ -111,9 +130,15 @@ export class LabelRenderer {
   private galileanMoons: readonly GalileanMoonLabelEntry[] = [];
   private selectedConstellationName = "";
   private skyCulture: SkyCultureMode = "western";
+  private rightInsetPx = 0;
+  private bottomLeftReserved = true;
   private enabled = true;
   private onOffscreenGuide: ((guide: OffscreenTargetGuide | null) => void) | undefined;
   private lastGuideKey = "";
+  private pathKind: "diurnal" | "analemma" | null = null;
+  private pathMarkers: readonly PathMarkerItem[] = [];
+  private pointerX: number | null = null;
+  private pointerY: number | null = null;
 
   public constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -129,6 +154,91 @@ export class LabelRenderer {
     if (!enabled && this.ctx) {
       this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
     }
+  }
+
+  public setRightInsetPx(px: number): void {
+    this.rightInsetPx = Math.max(0, px);
+  }
+
+  public setBottomLeftCardReserved(reserved: boolean): void {
+    this.bottomLeftReserved = reserved;
+  }
+
+  public setPointerScreen(x: number | null, y: number | null): void {
+    this.pointerX = x;
+    this.pointerY = y;
+  }
+
+  public setPathMarkers(points: readonly TargetPathPoint[], kind: "diurnal" | "analemma" | null): void {
+    this.pathKind = kind;
+    if (!kind || points.length === 0) {
+      this.pathMarkers = [];
+      return;
+    }
+
+    const items: PathMarkerItem[] = [];
+    if (kind === "analemma") {
+      const seasonTargets: ReadonlyArray<{ readonly month: number; readonly day: number; readonly label: string }> = [
+        { month: 2, day: 20, label: "20 Mar Eq" },
+        { month: 5, day: 21, label: "21 Jun Sol" },
+        { month: 8, day: 22, label: "22 Sep Eq" },
+        { month: 11, day: 21, label: "21 Dec Sol" }
+      ];
+      const seasonBestIdx = new Map<number, string>();
+      for (const target of seasonTargets) {
+        let bestIdx = -1;
+        let bestDiffDays = 999;
+        for (let i = 0; i < points.length; i += 1) {
+          const pt = points[i];
+          if (!pt) continue;
+          const d = new Date(pt.timeMs);
+          const candidate = Date.UTC(d.getUTCFullYear(), target.month, target.day);
+          const diffDays = Math.abs(pt.timeMs - candidate) / 86_400_000;
+          if (diffDays < bestDiffDays) {
+            bestDiffDays = diffDays;
+            bestIdx = i;
+          }
+        }
+        if (bestIdx >= 0 && bestDiffDays <= 5.5 && !seasonBestIdx.has(bestIdx)) {
+          seasonBestIdx.set(bestIdx, target.label);
+        }
+      }
+
+      for (let i = 0; i < points.length; i += 1) {
+        const pt = points[i];
+        if (!pt) continue;
+        const seasonLabel = seasonBestIdx.get(i) ?? null;
+        const isDot = i === 0 || (Math.abs(pt.offsetHours) > 0.01 && Math.abs(pt.offsetHours % 2) < 0.01);
+        if (!isDot && !seasonLabel) continue;
+        const d = new Date(pt.timeMs);
+        const altDeg = (Math.asin(Math.max(-1, Math.min(1, pt.unitHorizontal.y))) * 180) / Math.PI;
+        const shortDate = d.toLocaleDateString(undefined, { day: "2-digit", month: "short" });
+        const fullDate = d.toLocaleDateString(undefined, { day: "2-digit", month: "short", year: "numeric" });
+        items.push({
+          unitHorizontal: pt.unitHorizontal,
+          altDeg,
+          shortDate,
+          hoverTitle: seasonLabel ? `${seasonLabel} · Alt ${altDeg.toFixed(1)}°` : `${fullDate} · Alt ${altDeg.toFixed(1)}°`,
+          seasonLabel
+        });
+      }
+    } else {
+      for (const pt of points) {
+        if (Math.abs(pt.offsetHours) <= 0.01 || Math.abs(pt.offsetHours % 2) >= 0.01) continue;
+        const d = new Date(pt.timeMs);
+        const altDeg = (Math.asin(Math.max(-1, Math.min(1, pt.unitHorizontal.y))) * 180) / Math.PI;
+        const hm = d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hour12: false });
+        items.push({
+          unitHorizontal: pt.unitHorizontal,
+          altDeg,
+          shortDate: hm,
+          hoverTitle: `${hm} · Alt ${altDeg.toFixed(1)}°`,
+          seasonLabel: null
+        });
+      }
+    }
+
+    this.pathMarkers = items;
   }
 
   public setOffscreenGuideListener(
@@ -195,6 +305,18 @@ export class LabelRenderer {
     for (const box of this.constellationHitBoxes) {
       if (px >= box.x1 && px <= box.x2 && py >= box.y1 && py <= box.y2) {
         return box.name;
+      }
+    }
+    return null;
+  }
+
+  public pickSatelliteAtNdc(ndcX: number, ndcY: number): number | null {
+    if (!this.satellitesEnabled || this.width <= 0 || this.height <= 0) return null;
+    const px = (ndcX * 0.5 + 0.5) * this.width;
+    const py = (-ndcY * 0.5 + 0.5) * this.height;
+    for (const box of this.satelliteHitBoxes) {
+      if (px >= box.x1 && px <= box.x2 && py >= box.y1 && py <= box.y2) {
+        return box.noradId;
       }
     }
     return null;
@@ -279,10 +401,12 @@ export class LabelRenderer {
     comets: readonly CometTarget[] = [],
     meteorShowers: readonly MeteorShowerTarget[] = [],
     simDate = new Date(),
-    starMagOffset = 0
+    starMagOffset = 0,
+    dimSubHorizon = false
   ): void {
     this.nightMode = nightMode;
     this.showSubHorizon = showSubHorizon;
+    this.dimSubHorizon = dimSubHorizon;
     const ctx = this.ctx;
     if (!ctx || this.width <= 0 || this.height <= 0) return;
 
@@ -290,6 +414,7 @@ export class LabelRenderer {
     ctx.clearRect(0, 0, this.width, this.height);
     this.seenNames.clear();
     this.constellationHitBoxes.length = 0;
+    this.satelliteHitBoxes.length = 0;
 
     let placedCount = this.reserveHudZones();
 
@@ -299,6 +424,10 @@ export class LabelRenderer {
 
     if (this.mountUnitEq) {
       this.drawMountCrosshair(ctx, camera, skyQuat, this.mountUnitEq, nightMode);
+    }
+
+    if (this.pathMarkers.length > 0) {
+      this.drawPathMarkersAndTooltip(ctx, camera, nightMode);
     }
 
     if (this.selectedPosition) {
@@ -332,7 +461,16 @@ export class LabelRenderer {
       const selColor = nightMode ? "#fca5a5" : "#f8fafc";
       const selQuat = this.selectedIsWorldSpace ? this.identityQuat : skyQuat;
       if (
-        this.tryDrawLabel(ctx, camera, selQuat, this.selectedPosition, this.selectedLabel, selColor, placedCount)
+        this.tryDrawLabel(
+          ctx,
+          camera,
+          selQuat,
+          this.selectedPosition,
+          this.selectedLabel,
+          selColor,
+          placedCount,
+          true
+        )
       ) {
         placedCount += 1;
       }
@@ -342,7 +480,16 @@ export class LabelRenderer {
       if (placedCount >= MAX_PLACED_LABELS) break;
       const color = nightMode ? "#f87171" : planet.colorHex;
       if (
-        this.tryDrawLabel(ctx, camera, skyQuat, planet.unitPosition, planet.name, color, placedCount, true)
+        this.tryDrawLabel(
+          ctx,
+          camera,
+          skyQuat,
+          planet.unitPosition,
+          planet.name,
+          color,
+          placedCount,
+          planet.name === this.selectedLabel
+        )
       ) {
         placedCount += 1;
       }
@@ -353,7 +500,7 @@ export class LabelRenderer {
       const moonColor = nightMode ? "#fca5a5" : "#fef3c7";
       for (const gm of this.galileanMoons) {
         if (placedCount >= MAX_PLACED_LABELS) break;
-        if (this.tryDrawLabel(ctx, camera, skyQuat, gm.unitEq, gm.name, moonColor, placedCount, true)) {
+        if (this.tryDrawLabel(ctx, camera, skyQuat, gm.unitEq, gm.name, moonColor, placedCount, false)) {
           placedCount += 1;
         }
       }
@@ -395,7 +542,7 @@ export class LabelRenderer {
             feat.name,
             featColor,
             placedCount,
-            true
+            false
           )
         ) {
           placedCount += 1;
@@ -418,7 +565,7 @@ export class LabelRenderer {
               comet.name,
               cometColor,
               placedCount,
-              comet.magnitude < 7.5 || comet.name === this.selectedLabel
+              comet.name === this.selectedLabel
             )
           ) {
             placedCount += 1;
@@ -444,7 +591,9 @@ export class LabelRenderer {
               shower.unitPosition,
               `${shower.name} Radiant`,
               showerColor,
-              placedCount
+              placedCount,
+              false,
+              active
             )
           ) {
             placedCount += 1;
@@ -459,6 +608,23 @@ export class LabelRenderer {
         const isSelected = sat.name === this.selectedLabel;
         if (sat.category === "starlink" && camera.fov > 28 && !isSelected) continue;
         if (sat.category === "visual" && camera.fov > 62 && !isSelected) continue;
+        if (this.showSubHorizon || sat.unitHorizontal.y >= 0) {
+          this.scratchVec.set(sat.unitHorizontal.x, sat.unitHorizontal.y, sat.unitHorizontal.z);
+          this.scratchVec.multiplyScalar(SKY_RADIUS).project(camera);
+          if (this.scratchVec.z <= 1) {
+            const sx = (this.scratchVec.x * 0.5 + 0.5) * this.width;
+            const sy = (-this.scratchVec.y * 0.5 + 0.5) * this.height;
+            if (sx >= 16 && sx <= this.width - 16 && sy >= 56 && sy <= this.height - 64) {
+              this.satelliteHitBoxes.push({
+                noradId: sat.noradId,
+                x1: sx - 12,
+                y1: sy - 12,
+                x2: sx + 12,
+                y2: sy + 12
+              });
+            }
+          }
+        }
         const color = nightMode
           ? "#f87171"
           : sat.category === "station" || isSelected
@@ -475,6 +641,16 @@ export class LabelRenderer {
             placedCount
           )
         ) {
+          const placed = this.placedBoxes[placedCount];
+          if (placed) {
+            this.satelliteHitBoxes.push({
+              noradId: sat.noradId,
+              x1: placed.x1,
+              y1: placed.y1 - 4,
+              x2: placed.x2,
+              y2: placed.y2 + 4
+            });
+          }
           placedCount += 1;
         }
       }
@@ -599,10 +775,11 @@ export class LabelRenderer {
 
   private reserveHudZones(): number {
     let count = 0;
-    this.pushBox(count++, 0, 0, this.width, 64);
-    this.pushBox(count++, 0, Math.max(0, this.height - 76), this.width, this.height);
+    this.pushBox(count++, 0, 0, this.width, 72);
+    const bottomReserve = this.width < 640 ? 124 : 84;
+    this.pushBox(count++, 0, Math.max(0, this.height - bottomReserve), this.width, this.height);
     if (this.selectedPosition) {
-      this.pushBox(count++, 0, Math.max(0, this.height - 420), 408, this.height);
+      this.pushBox(count++, 0, Math.max(0, this.height - 460), 408, this.height);
     }
     return count;
   }
@@ -624,12 +801,13 @@ export class LabelRenderer {
     text: string,
     color: string,
     placedCount: number,
-    allowDimSubHorizon = false
+    allowDimSubHorizon = false,
+    allowFlipLeft = false
   ): boolean {
     if (this.seenNames.has(text)) return false;
 
     this.scratchVec.set(unitEq.x, unitEq.y, unitEq.z).applyQuaternion(skyQuat);
-    const isBelowGround = this.scratchVec.y < 0.018;
+    const isBelowGround = this.scratchVec.y < 0.0;
     if (isBelowGround && !this.showSubHorizon && !allowDimSubHorizon) return false;
     this.scratchVec.multiplyScalar(SKY_RADIUS).project(camera);
     if (this.scratchVec.z > 1) return false;
@@ -639,34 +817,52 @@ export class LabelRenderer {
     const edgeMargin = 36;
 
     const isSelected = text === this.selectedLabel;
-    const lx = isSelected ? sx + RETICLE_PADDING + 4 : sx + 9;
     const ly = isSelected ? sy : sy - 7;
+    if (ly - 8 < 64 || ly + 8 > this.height - 76) return false;
     const textWidth = ctx.measureText(text).width;
+
+    const candidatesX = isSelected
+      ? [sx + RETICLE_PADDING + 4]
+      : allowFlipLeft
+        ? [sx + 9, sx - textWidth - 10]
+        : [sx + 9];
+
+    let chosenX: number | null = null;
+    for (const candidateLx of candidatesX) {
+      if (candidateLx - 3 < edgeMargin || candidateLx + textWidth + 3 > this.width - edgeMargin) {
+        continue;
+      }
+      const x1 = candidateLx - LABEL_PAD_X;
+      const y1 = ly - LABEL_PAD_Y;
+      const x2 = candidateLx + textWidth + LABEL_PAD_X;
+      const y2 = ly + LABEL_PAD_Y;
+      let overlaps = false;
+      for (let i = 0; i < placedCount; i += 1) {
+        const box = this.placedBoxes[i];
+        if (!box) continue;
+        if (x1 < box.x2 && x2 > box.x1 && y1 < box.y2 && y2 > box.y1) {
+          overlaps = true;
+          break;
+        }
+      }
+      if (!overlaps) {
+        chosenX = candidateLx;
+        break;
+      }
+    }
+    if (chosenX === null) return false;
+
+    const lx = chosenX;
     const x1 = lx - LABEL_PAD_X;
     const y1 = ly - LABEL_PAD_Y;
     const x2 = lx + textWidth + LABEL_PAD_X;
     const y2 = ly + LABEL_PAD_Y;
 
-    if (
-      lx - 3 < edgeMargin ||
-      lx + textWidth + 3 > this.width - edgeMargin ||
-      ly - 8 < 64 ||
-      ly + 8 > this.height - 76
-    ) {
-      return false;
-    }
-
-    for (let i = 0; i < placedCount; i += 1) {
-      const box = this.placedBoxes[i];
-      if (!box) continue;
-      if (x1 < box.x2 && x2 > box.x1 && y1 < box.y2 && y2 > box.y1) return false;
-    }
-
     this.seenNames.add(text);
     this.pushBox(placedCount, x1, y1, x2, y2);
     const prevAlpha = ctx.globalAlpha;
-    if (isBelowGround && !this.showSubHorizon) {
-      ctx.globalAlpha = 0.42;
+    if (isBelowGround && (!this.showSubHorizon || this.dimSubHorizon)) {
+      ctx.globalAlpha = 0.44;
     }
     ctx.lineJoin = "round";
     ctx.lineWidth = 2.5;
@@ -688,8 +884,12 @@ export class LabelRenderer {
     ctx.textBaseline = "middle";
     ctx.fillStyle = nightMode ? "rgba(239, 68, 68, 0.52)" : "rgba(148, 163, 184, 0.58)";
 
+    const altSteps = this.showSubHorizon
+      ? [...GRID_ALT_STEPS, -15, -30, -45, -60, -75]
+      : [...GRID_ALT_STEPS];
+
     for (const az of GRID_CARDINAL_AZS) {
-      for (const alt of GRID_ALT_STEPS) {
+      for (const alt of altSteps) {
         const pt = horizontalToUnitCartesian(alt, az);
         this.scratchVec.set(pt.x, pt.y, pt.z).multiplyScalar(SKY_RADIUS).project(camera);
         if (this.scratchVec.z > 1) continue;
@@ -711,6 +911,13 @@ export class LabelRenderer {
         }
         if (overlaps) continue;
 
+        ctx.fillStyle = nightMode
+          ? alt < 0 && this.dimSubHorizon
+            ? "rgba(239, 68, 68, 0.36)"
+            : "rgba(239, 68, 68, 0.52)"
+          : alt < 0 && this.dimSubHorizon
+            ? "rgba(148, 163, 184, 0.38)"
+            : "rgba(148, 163, 184, 0.58)";
         ctx.fillText(`${String(alt)}°`, lx, ly);
       }
     }
@@ -749,16 +956,20 @@ export class LabelRenderer {
       const angle = Math.atan2(-viewDir.y, viewDir.x);
       const dirX = Math.cos(angle);
       const dirY = Math.sin(angle);
-      const topSafe = 74;
-      const bottomSafe = this.width < 640 ? Math.max(topSafe + 80, this.height - 262) : Math.max(topSafe + 80, this.height - 118);
-      const sidePad = Math.min(82, this.width * 0.22);
+      const topSafe = 82;
+      const bottomSafe = this.width < 640 ? Math.max(topSafe + 80, this.height - 320) : Math.max(topSafe + 80, this.height - 118);
+      const sidePad = Math.min(88, this.width * 0.22);
       const minX = sidePad;
-      const maxX = Math.max(minX + 40, this.width - sidePad);
+      const maxX = Math.max(minX + 40, this.width - Math.max(sidePad, this.rightInsetPx));
       const tPosX = dirX > 0.001 ? (maxX - cx) / dirX : dirX < -0.001 ? (minX - cx) / dirX : 1e6;
       const tPosY = dirY > 0.001 ? (bottomSafe - cy) / dirY : dirY < -0.001 ? (topSafe - cy) / dirY : 1e6;
       const rayT = Math.max(24, Math.min(tPosX, tPosY));
       const x = Math.max(minX, Math.min(maxX, cx + dirX * rayT));
-      const y = Math.max(topSafe, Math.min(bottomSafe, cy + dirY * rayT));
+      let y = Math.max(topSafe, Math.min(bottomSafe, cy + dirY * rayT));
+      // Keep the offscreen indicator clear of floating bottom-left ObjectInfoCard when active.
+      if (this.bottomLeftReserved && this.width >= 640 && x < 424 && y > this.height - 560) {
+        y = Math.max(topSafe, this.height - 560);
+      }
       this.emitOffscreenGuide({
         label: this.selectedLabel || "Target",
         angularDeg,
@@ -771,8 +982,19 @@ export class LabelRenderer {
 
     this.emitOffscreenGuide(null);
 
+    const isBelowGround = worldDir.y < 0;
+    ctx.save();
+    if (isBelowGround) {
+      ctx.setLineDash([4, 3]);
+    }
     const arm = 5;
-    ctx.strokeStyle = nightMode ? "#f87171" : "rgba(125, 211, 252, 0.92)";
+    ctx.strokeStyle = nightMode
+      ? isBelowGround
+        ? "rgba(248, 113, 113, 0.72)"
+        : "#f87171"
+      : isBelowGround
+        ? "rgba(125, 211, 252, 0.68)"
+        : "rgba(125, 211, 252, 0.92)";
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.moveTo(sx - RETICLE_RADIUS, sy - RETICLE_RADIUS + arm);
@@ -788,7 +1010,110 @@ export class LabelRenderer {
     ctx.lineTo(sx - RETICLE_RADIUS, sy + RETICLE_RADIUS);
     ctx.lineTo(sx - RETICLE_RADIUS, sy + RETICLE_RADIUS - arm);
     ctx.stroke();
+    if (isBelowGround) {
+      ctx.setLineDash([]);
+      ctx.fillStyle = nightMode ? "rgba(248, 113, 113, 0.72)" : "rgba(125, 211, 252, 0.68)";
+      ctx.beginPath();
+      ctx.arc(sx, sy, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.font = `500 9px ${this.fontSans}`;
+      ctx.textBaseline = "top";
+      ctx.fillText("Below horizon", sx - 28, sy + RETICLE_RADIUS + 4);
+    }
+    ctx.restore();
     return { x: sx, y: sy };
+  }
+
+  private drawPathMarkersAndTooltip(
+    ctx: CanvasRenderingContext2D,
+    camera: PerspectiveCamera,
+    nightMode: boolean
+  ): void {
+    let hovered: { readonly x: number; readonly y: number; readonly marker: PathMarkerItem } | null = null;
+    let bestDist = 18;
+
+    ctx.save();
+    ctx.font = `500 9.5px ${this.fontSans}`;
+    ctx.textBaseline = "middle";
+
+    for (const marker of this.pathMarkers) {
+      const vec = this.scratchVec.set(
+        marker.unitHorizontal.x,
+        marker.unitHorizontal.y,
+        marker.unitHorizontal.z
+      );
+      const viewDir = this.scratchViewDir.copy(vec).transformDirection(camera.matrixWorldInverse);
+      const proj = this.scratchProjVec.copy(vec).multiplyScalar(SKY_RADIUS).project(camera);
+      if (viewDir.z >= 0 || proj.z > 1) continue;
+
+      const sx = (proj.x * 0.5 + 0.5) * this.width;
+      const sy = (-proj.y * 0.5 + 0.5) * this.height;
+      if (!Number.isFinite(sx) || !Number.isFinite(sy) || sx < 12 || sx > this.width - 12 || sy < 52 || sy > this.height - 64) {
+        continue;
+      }
+
+      if (this.pointerX !== null && this.pointerY !== null) {
+        const dist = Math.hypot(sx - this.pointerX, sy - this.pointerY);
+        if (dist < bestDist) {
+          bestDist = dist;
+          hovered = { x: sx, y: sy, marker };
+        }
+      }
+
+      if (marker.seasonLabel) {
+        const above = marker.unitHorizontal.y >= 0;
+        ctx.fillStyle = nightMode
+          ? "rgba(252, 165, 165, 0.85)"
+          : above
+            ? "rgba(253, 224, 71, 0.82)"
+            : "rgba(148, 163, 184, 0.62)";
+        ctx.beginPath();
+        ctx.arc(sx, sy, 2.4, 0, Math.PI * 2);
+        ctx.fill();
+
+        const lblX = sx + 6;
+        const lblY = sy - 4;
+        ctx.lineJoin = "round";
+        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = nightMode ? "rgba(10, 2, 4, 0.78)" : "rgba(4, 7, 15, 0.78)";
+        ctx.strokeText(marker.seasonLabel, lblX, lblY);
+        ctx.fillText(marker.seasonLabel, lblX, lblY);
+      }
+    }
+
+    if (hovered) {
+      const { x, y, marker } = hovered;
+      ctx.strokeStyle = nightMode
+        ? "#f87171"
+        : this.pathKind === "analemma"
+          ? "#fbbf24"
+          : "#38bdf8";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(x, y, 4.5, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.font = `600 10.5px ${this.fontSans}`;
+      const textW = ctx.measureText(marker.hoverTitle).width;
+      const boxW = textW + 14;
+      const boxH = 22;
+      const boxX = Math.max(12, Math.min(this.width - boxW - 12, x + 10));
+      const boxY = Math.max(60, Math.min(this.height - boxH - 64, y - 28));
+
+      ctx.fillStyle = "rgba(8, 13, 25, 0.92)";
+      ctx.strokeStyle = nightMode ? "rgba(248, 113, 113, 0.45)" : "rgba(148, 163, 184, 0.35)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(boxX, boxY, boxW, boxH, 6);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = "#f8fafc";
+      ctx.textBaseline = "middle";
+      ctx.fillText(marker.hoverTitle, boxX + 7, boxY + boxH * 0.5 + 0.5);
+    }
+
+    ctx.restore();
   }
 
   private drawCometMarker(

@@ -14,6 +14,9 @@ export interface AstroWeatherState {
   readonly loading: boolean;
   readonly hours: readonly SeeingHour[];
   readonly unavailable: boolean;
+  readonly stale: boolean;
+  readonly updatedAtMs: number | null;
+  readonly retry: () => void;
 }
 
 interface ApiWeatherResponse {
@@ -36,13 +39,14 @@ const WEATHER_CACHE_MAX_ENTRIES = 32;
 
 interface CachedWeatherEntry {
   readonly fetchedAtMs: number;
+  readonly stale: boolean;
   readonly hours: readonly SeeingHour[];
 }
 
 const weatherCache = new Map<string, CachedWeatherEntry>();
 let weatherProxyRetryAfterMs = 0;
 
-function readWeatherCache(key: string): readonly SeeingHour[] | null {
+function readWeatherCache(key: string): CachedWeatherEntry | null {
   const entry = weatherCache.get(key);
   if (!entry) return null;
   if (Date.now() - entry.fetchedAtMs > WEATHER_CACHE_TTL_MS) {
@@ -51,10 +55,10 @@ function readWeatherCache(key: string): readonly SeeingHour[] | null {
   }
   weatherCache.delete(key);
   weatherCache.set(key, entry);
-  return entry.hours;
+  return entry;
 }
 
-function writeWeatherCache(key: string, hours: readonly SeeingHour[]): void {
+function writeWeatherCache(key: string, hours: readonly SeeingHour[], stale = false): void {
   if (weatherCache.has(key)) {
     weatherCache.delete(key);
   }
@@ -63,7 +67,7 @@ function writeWeatherCache(key: string, hours: readonly SeeingHour[]): void {
     if (oldest === undefined) break;
     weatherCache.delete(oldest);
   }
-  weatherCache.set(key, { fetchedAtMs: Date.now(), hours });
+  weatherCache.set(key, { fetchedAtMs: Date.now(), stale, hours });
 }
 
 async function fetchDirectOpenMeteo(
@@ -103,24 +107,57 @@ export function useAstroWeather(
   enabled: boolean
 ): AstroWeatherState {
   const cacheKey = `${observer.latitudeDeg.toFixed(1)}_${observer.longitudeDeg.toFixed(1)}`;
-  const [state, setState] = useState<AstroWeatherState>(() => ({
-    loading: false,
-    hours: readWeatherCache(cacheKey) ?? [],
-    unavailable: false
-  }));
+  const [retryToken, setRetryToken] = useState(0);
+  const [state, setState] = useState<{
+    readonly loading: boolean;
+    readonly hours: readonly SeeingHour[];
+    readonly unavailable: boolean;
+    readonly stale: boolean;
+    readonly updatedAtMs: number | null;
+  }>(() => {
+    const initial = readWeatherCache(cacheKey);
+    return {
+      loading: false,
+      hours: initial?.hours ?? [],
+      unavailable: false,
+      stale: initial?.stale ?? false,
+      updatedAtMs: initial ? initial.fetchedAtMs : null
+    };
+  });
+
+  const retry = () => {
+    weatherCache.delete(cacheKey);
+    weatherProxyRetryAfterMs = 0;
+    setRetryToken((prev) => prev + 1);
+  };
 
   useEffect(() => {
     if (!enabled) return;
-    const hit = readWeatherCache(cacheKey);
-    if (hit) {
-      setState({ loading: false, hours: hit, unavailable: hit.length === 0 });
-      return;
+    if (retryToken === 0) {
+      const hit = readWeatherCache(cacheKey);
+      if (hit) {
+        setState({
+          loading: false,
+          hours: hit.hours,
+          unavailable: hit.hours.length === 0,
+          stale: hit.stale,
+          updatedAtMs: hit.fetchedAtMs
+        });
+        return;
+      }
     }
 
     const controller = new AbortController();
-    setState({ loading: true, hours: [], unavailable: false });
+    setState((prev) => ({
+      loading: true,
+      hours: prev.hours,
+      unavailable: false,
+      stale: prev.stale,
+      updatedAtMs: prev.updatedAtMs
+    }));
 
     const run = async () => {
+      let staleBackupHours: readonly SeeingHour[] = [];
       if (shouldUseBackendApi() && Date.now() >= weatherProxyRetryAfterMs) {
         try {
           const res = await fetch(
@@ -130,12 +167,15 @@ export function useAstroWeather(
           if (res.ok) {
             const payload = (await res.json()) as ApiWeatherResponse;
             const list = Array.isArray(payload.hours) ? payload.hours : [];
-            if (list.length > 0) {
-              writeWeatherCache(cacheKey, list);
+            if (list.length > 0 && payload.source !== "unavailable") {
+              writeWeatherCache(cacheKey, list, false);
               if (!controller.signal.aborted) {
-                setState({ loading: false, hours: list, unavailable: false });
+                setState({ loading: false, hours: list, unavailable: false, stale: false, updatedAtMs: Date.now() });
               }
               return;
+            }
+            if (list.length > 0) {
+              staleBackupHours = list;
             }
           } else if (res.status >= 500) {
             weatherProxyRetryAfterMs = Date.now() + 60_000;
@@ -148,11 +188,28 @@ export function useAstroWeather(
       try {
         const direct = await fetchDirectOpenMeteo(observer, controller.signal);
         if (controller.signal.aborted) return;
-        writeWeatherCache(cacheKey, direct);
-        setState({ loading: false, hours: direct, unavailable: direct.length === 0 });
+        writeWeatherCache(cacheKey, direct, false);
+        setState({
+          loading: false,
+          hours: direct,
+          unavailable: direct.length === 0,
+          stale: false,
+          updatedAtMs: direct.length > 0 ? Date.now() : null
+        });
       } catch {
         if (!controller.signal.aborted) {
-          setState({ loading: false, hours: [], unavailable: true });
+          if (staleBackupHours.length > 0) {
+            writeWeatherCache(cacheKey, staleBackupHours, true);
+            setState({
+              loading: false,
+              hours: staleBackupHours,
+              unavailable: false,
+              stale: true,
+              updatedAtMs: Date.now()
+            });
+            return;
+          }
+          setState({ loading: false, hours: [], unavailable: true, stale: false, updatedAtMs: null });
         }
       }
     };
@@ -161,7 +218,7 @@ export function useAstroWeather(
     return () => {
       controller.abort();
     };
-  }, [cacheKey, enabled, observer.latitudeDeg, observer.longitudeDeg]);
+  }, [cacheKey, enabled, observer.latitudeDeg, observer.longitudeDeg, retryToken]);
 
-  return state;
+  return { ...state, retry };
 }

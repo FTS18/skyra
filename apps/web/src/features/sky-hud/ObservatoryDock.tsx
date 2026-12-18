@@ -1,11 +1,16 @@
+import type { GroundMode } from "@skyra/sky-engine";
 import { HudButton, HudPanel } from "@skyra/ui";
 import {
   Aperture,
   Calendar,
   Camera,
+  ChevronLeft,
+  ChevronRight,
   CloudSun,
   Compass,
+  EyeOff,
   Moon,
+  Mountain,
   Navigation,
   Orbit,
   Pause,
@@ -35,29 +40,26 @@ const TIME_SCALES = [1, 60, 1000, 10000] as const;
 export interface ObservatoryDockProps {
   readonly labelsEnabled: boolean;
   readonly constellationsEnabled: boolean;
-  readonly constellationArtEnabled: boolean;
   readonly gridEnabled: boolean;
   readonly atmosphereEnabled: boolean;
+  readonly groundMode: GroundMode;
   readonly satellitesEnabled: boolean;
   readonly gyroEnabled: boolean;
   readonly arEnabled: boolean;
-  readonly immersiveHudHidden: boolean;
   readonly plannerOpen: boolean;
   readonly nightMode: boolean;
   readonly isDaylight?: boolean;
   readonly simulationTimeMs: number;
   readonly lstHours: number;
-  readonly starMagOffset: number;
-  readonly starBrightnessScale: number;
-  readonly onChangeStarMagOffset: (offset: number) => void;
-  readonly onChangeStarBrightnessScale: (scale: number) => void;
+  readonly paused: boolean;
+  readonly scaleIdx: number;
   readonly onOpenSearch?: () => void;
   readonly onResetToNow?: () => void;
   readonly onToggleLabels: () => void;
   readonly onToggleConstellations: () => void;
-  readonly onToggleConstellationArt: () => void;
   readonly onToggleGrid: () => void;
   readonly onToggleAtmosphere: () => void;
+  readonly onCycleGroundMode: () => void;
   readonly onToggleSatellites: () => void;
   readonly onToggleGyro: () => void;
   readonly onToggleAr: () => void;
@@ -95,29 +97,26 @@ function formatScale(scale: number): string {
 export function ObservatoryDock({
   labelsEnabled,
   constellationsEnabled,
-  constellationArtEnabled,
   gridEnabled,
   atmosphereEnabled,
+  groundMode,
   satellitesEnabled,
   gyroEnabled,
   arEnabled,
-  immersiveHudHidden,
   plannerOpen,
   nightMode,
   isDaylight = false,
   simulationTimeMs,
   lstHours,
-  starMagOffset,
-  starBrightnessScale,
-  onChangeStarMagOffset,
-  onChangeStarBrightnessScale,
+  paused,
+  scaleIdx,
   onOpenSearch,
   onResetToNow,
   onToggleLabels,
   onToggleConstellations,
-  onToggleConstellationArt,
   onToggleGrid,
   onToggleAtmosphere,
+  onCycleGroundMode,
   onToggleSatellites,
   onToggleGyro,
   onToggleAr,
@@ -126,8 +125,6 @@ export function ObservatoryDock({
   onToggleNightMode,
   onUpdateTime
 }: ObservatoryDockProps) {
-  const [paused, setPaused] = useState(false);
-  const [scaleIdx, setScaleIdx] = useState(0);
   const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
   const [timePopoverOpen, setTimePopoverOpen] = useState(false);
   const [scrubbingTime, setScrubbingTime] = useState(false);
@@ -204,9 +201,7 @@ export function ObservatoryDock({
     triggerHaptic("light");
     const nextIdx = (scaleIdx + 1) % TIME_SCALES.length;
     const nextScale = TIME_SCALES[nextIdx] ?? 1;
-    setScaleIdx(nextIdx);
-    setPaused(false);
-    onUpdateTime({ timeScale: nextScale, paused: false });
+    onUpdateTime({ timeScale: nextScale });
   };
 
   const handleClockPointerDown = (e: ReactPointerEvent<HTMLButtonElement>) => {
@@ -231,7 +226,6 @@ export function ObservatoryDock({
       scrub.didDrag = true;
       setScrubbingTime(true);
       setTimePopoverOpen(false);
-      setPaused(true);
       triggerHaptic("light");
     }
     const nextMs = scrub.startTimeMs + dx * 120_000;
@@ -258,6 +252,10 @@ export function ObservatoryDock({
     }
   };
 
+  const scrollDockBy = (deltaPx: number) => {
+    scrollContainerRef.current?.scrollBy({ left: deltaPx, behavior: "smooth" });
+  };
+
   return (
     <div className="pointer-events-auto relative w-full max-w-full md:w-auto">
       <MobileToolsPopover
@@ -265,22 +263,18 @@ export function ObservatoryDock({
         triggerRef={toolsTriggerRef}
         gridEnabled={gridEnabled}
         atmosphereEnabled={atmosphereEnabled}
-        constellationArtEnabled={constellationArtEnabled}
+        groundMode={groundMode}
         satellitesEnabled={satellitesEnabled}
         arEnabled={arEnabled}
-        immersiveHudHidden={immersiveHudHidden}
-        plannerOpen={plannerOpen}
-        starMagOffset={starMagOffset}
-        starBrightnessScale={starBrightnessScale}
-        onChangeStarMagOffset={onChangeStarMagOffset}
-        onChangeStarBrightnessScale={onChangeStarBrightnessScale}
+        nightMode={nightMode}
+        isDaylight={isDaylight}
         onToggleGrid={onToggleGrid}
         onToggleAtmosphere={onToggleAtmosphere}
-        onToggleConstellationArt={onToggleConstellationArt}
+        onCycleGroundMode={onCycleGroundMode}
         onToggleSatellites={onToggleSatellites}
         onToggleAr={onToggleAr}
+        onToggleNightMode={onToggleNightMode}
         onToggleImmersiveHud={onToggleImmersiveHud}
-        onTogglePlanner={onTogglePlanner}
         onClose={() => {
           setMobileToolsOpen(false);
         }}
@@ -290,13 +284,8 @@ export function ObservatoryDock({
         open={timePopoverOpen}
         triggerRef={timeTriggerRef}
         simulationTimeMs={simulationTimeMs}
-        currentScale={currentScale}
-        paused={paused}
-        onUpdateTime={(cfg) => {
-          if (cfg.paused !== undefined) setPaused(cfg.paused);
-          onUpdateTime(cfg);
-        }}
-        onSelectScaleIndex={setScaleIdx}
+        lstHours={lstHours}
+        onUpdateTime={onUpdateTime}
         onClose={() => {
           setTimePopoverOpen(false);
         }}
@@ -309,14 +298,25 @@ export function ObservatoryDock({
         className="w-full overflow-hidden p-1.5 md:w-auto md:px-2.5 md:py-1.5"
       >
         <div className="flex w-full flex-col items-center md:flex-row md:flex-nowrap md:gap-1.5">
+        <div className="order-2 flex w-full min-w-0 items-center md:order-1 md:w-auto">
+          {scrollEdges.left && (
+            <button
+              type="button"
+              onClick={() => {
+                scrollDockBy(-120);
+              }}
+              aria-label="Scroll sky controls left"
+              className="hidden h-7 w-6 shrink-0 items-center justify-center rounded-full text-(--skyra-text-muted) hover:bg-(--skyra-surface-hover) hover:text-(--skyra-text-primary) md:inline-flex"
+            >
+              <ChevronLeft size={14} strokeWidth={1.5} aria-hidden="true" />
+            </button>
+          )}
         <div
           ref={scrollContainerRef}
           onScroll={updateScrollEdges}
           onWheel={handleHorizontalWheel}
           style={scrollMaskStyle}
-          className={`order-2 grid w-full min-w-0 ${
-            isDaylight ? "grid-cols-5" : "grid-cols-4"
-          } items-center gap-1 pt-1.5 md:order-1 md:flex md:w-auto md:max-w-44 md:snap-x md:snap-proximity md:justify-start md:overflow-x-auto md:overscroll-x-contain md:pt-0 md:touch-pan-x [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:[&>button]:snap-start lg:max-w-84 xl:max-w-84 2xl:max-w-84`}
+          className="grid w-full min-w-0 grid-cols-5 items-center gap-1 pt-1.5 md:flex md:w-auto md:max-w-none md:snap-x md:snap-proximity md:justify-start md:overflow-x-auto md:overscroll-x-contain md:pt-0 md:touch-pan-x [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:[&>button]:snap-start"
         >
           <HudButton
             variant="dock"
@@ -325,12 +325,12 @@ export function ObservatoryDock({
             onClick={onToggleLabels}
             aria-pressed={labelsEnabled}
             aria-label="Toggle star and planet labels (L)"
-            title="Labels (L)"
-            className="min-h-12 w-full flex-col gap-1 px-1 py-1.5 transition-transform active:scale-[0.97] md:min-h-8 md:w-auto md:flex-row md:gap-1.5 md:px-3 md:py-1.5"
+            data-tip="Toggle star & object labels (L)"
+            className="min-h-12 w-full flex-col gap-1 px-1 py-1.5 transition-transform active:scale-[0.97] md:min-h-8 md:w-auto md:flex-row md:gap-1.5 md:px-2.5 md:py-1.5 xl:px-3"
           >
             <Tag size={15} strokeWidth={1.5} aria-hidden="true" />
             <span className="text-[10px] font-medium leading-none md:hidden">Labels</span>
-            <span className="hidden lg:inline">Labels</span>
+            <span className="hidden xl:inline">Labels</span>
           </HudButton>
 
           <HudButton
@@ -340,12 +340,12 @@ export function ObservatoryDock({
             onClick={onToggleConstellations}
             aria-pressed={constellationsEnabled}
             aria-label="Toggle constellation lines (C)"
-            title="Constellations (C)"
-            className="min-h-12 w-full flex-col gap-1 px-1 py-1.5 transition-transform active:scale-[0.97] md:min-h-8 md:w-auto md:flex-row md:gap-1.5 md:px-3 md:py-1.5"
+            data-tip="Toggle constellation & culture lines (C)"
+            className="min-h-12 w-full flex-col gap-1 px-1 py-1.5 transition-transform active:scale-[0.97] md:min-h-8 md:w-auto md:flex-row md:gap-1.5 md:px-2.5 md:py-1.5 xl:px-3"
           >
             <Orbit size={15} strokeWidth={1.5} aria-hidden="true" />
             <span className="text-[10px] font-medium leading-none md:hidden">Lines</span>
-            <span className="hidden lg:inline">Lines</span>
+            <span className="hidden xl:inline">Lines</span>
           </HudButton>
 
           <HudButton
@@ -354,11 +354,11 @@ export function ObservatoryDock({
             onClick={onToggleGrid}
             aria-pressed={gridEnabled}
             aria-label="Toggle horizon grid (G)"
-            title="Horizon Grid (G)"
-            className="hidden md:inline-flex"
+            data-tip="Toggle Alt/Az & RA/Dec coordinate grid (G)"
+            className="hidden md:inline-flex md:px-2.5 xl:px-3"
           >
             <Compass size={15} strokeWidth={1.5} aria-hidden="true" />
-            <span className="hidden lg:inline">Grid</span>
+            <span className="hidden xl:inline">Grid</span>
           </HudButton>
 
           <HudButton
@@ -367,11 +367,32 @@ export function ObservatoryDock({
             onClick={onToggleAtmosphere}
             aria-pressed={atmosphereEnabled}
             aria-label="Toggle atmospheric sky glow (A)"
-            title="Atmosphere (A)"
-            className="hidden md:inline-flex"
+            data-tip="Toggle twilight glow & refraction (A)"
+            className="hidden md:inline-flex md:px-2.5 xl:px-3"
           >
             <CloudSun size={15} strokeWidth={1.5} aria-hidden="true" />
-            <span className="hidden lg:inline">Atmo</span>
+            <span className="hidden xl:inline">Atmo</span>
+          </HudButton>
+
+          <HudButton
+            variant="dock"
+            active={groundMode !== "off"}
+            onClick={onCycleGroundMode}
+            aria-pressed={groundMode !== "off"}
+            aria-label={`Horizon ground mode: ${groundMode} (U)`}
+            data-tip={
+              groundMode === "translucent"
+                ? "Horizon: Translucent (dimmed below-horizon sky · click for Solid) (U)"
+                : groundMode === "solid"
+                  ? "Horizon: Solid opaque earth (click for Off / 360° sky) (U)"
+                  : "Horizon: Off / 360° sky (click for Translucent) (U)"
+            }
+            className="hidden md:inline-flex md:px-2.5 xl:px-3"
+          >
+            <Mountain size={15} strokeWidth={1.5} aria-hidden="true" />
+            <span className="hidden xl:inline">
+              {groundMode === "solid" ? "Solid" : groundMode === "off" ? "Sky 360°" : "Horizon"}
+            </span>
           </HudButton>
 
           <HudButton
@@ -380,11 +401,11 @@ export function ObservatoryDock({
             onClick={onToggleSatellites}
             aria-pressed={satellitesEnabled}
             aria-label="Toggle live satellites overlay (S)"
-            title="Satellites (S)"
-            className="hidden md:inline-flex"
+            data-tip="Toggle live satellites & space stations (S)"
+            className="hidden md:inline-flex md:px-2.5 xl:px-3"
           >
             <Satellite size={15} strokeWidth={1.5} aria-hidden="true" />
-            <span className="hidden lg:inline">Sats</span>
+            <span className="hidden xl:inline">Sats</span>
           </HudButton>
 
           <HudButton
@@ -394,12 +415,11 @@ export function ObservatoryDock({
             onClick={onToggleGyro}
             aria-pressed={gyroEnabled}
             aria-label="Toggle gyroscope sky pointing (Y)"
-            title="Gyroscope (Y)"
-            className="min-h-12 w-full flex-col gap-1 px-1 py-1.5 transition-transform active:scale-[0.97] md:min-h-8 md:w-auto md:flex-row md:gap-1.5 md:px-3 md:py-1.5"
+            data-tip="Toggle gyroscope pointing (Y)"
+            className="min-h-12 w-full flex-col gap-1 px-1 py-1.5 transition-transform active:scale-[0.97] md:min-h-8 md:w-auto md:flex-row md:gap-1.5 md:px-2.5 md:py-1.5 lg:hidden"
           >
             <Navigation size={15} strokeWidth={1.5} aria-hidden="true" />
             <span className="text-[10px] font-medium leading-none md:hidden">Gyro</span>
-            <span className="hidden lg:inline">Gyro</span>
           </HudButton>
 
           <HudButton
@@ -408,67 +428,84 @@ export function ObservatoryDock({
             onClick={onToggleAr}
             aria-pressed={arEnabled}
             aria-label="Toggle live camera AR mode (R)"
-            title="Camera AR (R)"
-            className="hidden md:inline-flex"
+            data-tip="Toggle live camera AR overlay (R)"
+            className="hidden md:inline-flex md:px-2.5 lg:hidden"
           >
             <Camera size={15} strokeWidth={1.5} aria-hidden="true" />
-            <span className="hidden lg:inline">AR</span>
           </HudButton>
 
           <HudButton
             variant="dock"
+            shape={dockShape}
             active={plannerOpen}
             onClick={onTogglePlanner}
             aria-pressed={plannerOpen}
             aria-label="Toggle astrophotography and seeing planner (P)"
-            title="Astro Planner (P)"
-            className="hidden md:inline-flex"
+            data-tip="Open Astro Planner, Optics, Mount & Sky Layers (P)"
+            className="min-h-12 w-full flex-col gap-1 px-1 py-1.5 transition-transform active:scale-[0.97] md:min-h-8 md:w-auto md:flex-row md:gap-1.5 md:px-2.5 md:py-1.5 xl:px-3"
           >
             <Aperture size={15} strokeWidth={1.5} aria-hidden="true" />
-            <span className="hidden lg:inline">Plan</span>
+            <span className="text-[10px] font-medium leading-none md:hidden">Plan</span>
+            <span className="hidden xl:inline">Plan</span>
           </HudButton>
 
           {isDaylight && (
             <HudButton
               variant="dock"
-              shape={dockShape}
               active={nightMode}
               onClick={onToggleNightMode}
               aria-pressed={nightMode}
               aria-label="Preview normal night sky during daytime (N)"
-              title="Night Sky (N)"
-              className="min-h-12 w-full flex-col gap-1 px-1 py-1.5 transition-transform active:scale-[0.97] md:min-h-8 md:w-auto md:flex-row md:gap-1.5 md:px-3 md:py-1.5"
+              data-tip="Preview dark night sky during daytime (N)"
+              className="hidden md:inline-flex md:px-2.5 xl:px-3"
             >
               <Moon size={15} strokeWidth={1.5} aria-hidden="true" />
-              <span className="text-[10px] font-medium leading-none md:hidden">Night</span>
-              <span className="hidden lg:inline">Night</span>
+              <span className="hidden xl:inline">Night</span>
             </HudButton>
           )}
+
+          <HudButton
+            variant="dock"
+            onClick={onToggleImmersiveHud}
+            aria-label="Hide sky HUD controls (H)"
+            data-tip="Hide HUD controls for full-screen sky (H)"
+            className="hidden md:inline-flex md:px-2"
+          >
+            <EyeOff size={15} strokeWidth={1.5} aria-hidden="true" />
+          </HudButton>
 
           <HudButton
             ref={toolsTriggerRef}
             variant="dock"
             shape={dockShape}
-            active={mobileToolsOpen || arEnabled || plannerOpen}
+            active={mobileToolsOpen || arEnabled || (isDaylight && nightMode)}
             onClick={() => {
               setMobileToolsOpen((prev) => !prev);
             }}
             aria-expanded={mobileToolsOpen}
-            aria-label="More sky layers and tools"
-            title="Layers & Tools"
+            aria-label="Quick overlay and display controls"
+            data-tip="Quick sky controls"
             className="min-h-12 w-full flex-col gap-1 px-1 py-1.5 transition-transform active:scale-[0.97] md:hidden"
           >
             <SlidersHorizontal size={15} strokeWidth={1.5} aria-hidden="true" />
             <span className="text-[10px] font-medium leading-none">More</span>
           </HudButton>
         </div>
+        {scrollEdges.right && (
+          <button
+            type="button"
+            onClick={() => {
+              scrollDockBy(120);
+            }}
+            aria-label="Scroll sky controls right"
+            className="hidden h-7 w-6 shrink-0 items-center justify-center rounded-full text-(--skyra-text-muted) hover:bg-(--skyra-surface-hover) hover:text-(--skyra-text-primary) md:inline-flex"
+          >
+            <ChevronRight size={14} strokeWidth={1.5} aria-hidden="true" />
+          </button>
+        )}
+        </div>
 
-        <span
-          aria-hidden="true"
-          className="order-2 mx-1 hidden h-4 w-px shrink-0 bg-(--skyra-border-strong) md:inline-block"
-        />
-
-        <div className="order-1 flex w-full shrink-0 items-center justify-between gap-1.5 border-b border-(--skyra-border) pb-1.5 md:order-3 md:w-auto md:justify-start md:gap-1 md:border-b-0 md:pb-0">
+        <div className="order-1 flex w-full shrink-0 items-center justify-between gap-1.5 border-b border-(--skyra-border) pb-1.5 md:hidden">
           <div className="flex min-w-0 flex-1 items-center gap-1 md:flex-none">
             <HudButton
               variant="dock"
@@ -476,13 +513,11 @@ export function ObservatoryDock({
               active={paused}
               onClick={() => {
                 triggerHaptic("light");
-                const next = !paused;
-                setPaused(next);
-                onUpdateTime({ paused: next });
+                onUpdateTime({ paused: !paused });
               }}
               aria-pressed={paused}
               aria-label={paused ? "Resume simulation time" : "Pause simulation time"}
-              title={paused ? "Resume" : "Pause"}
+              data-tip={paused ? "Resume sky time (Space)" : "Pause sky time (Space)"}
               className="h-9 min-h-0 min-w-9 shrink-0 border border-(--skyra-border) bg-(--skyra-surface-hover)/45 px-0 transition-transform active:scale-95 md:h-auto md:min-h-8 md:min-w-0 md:border-transparent md:bg-transparent md:px-3"
             >
               {paused ? (
@@ -510,7 +545,7 @@ export function ObservatoryDock({
               }}
               aria-expanded={timePopoverOpen}
               aria-label="Open date picker or slide horizontally to scrub time"
-              title="Tap for date/time or drag left/right to scrub"
+              data-tip="Click to pick date/time or drag horizontally to scrub"
               className={`inline-flex h-9 min-w-0 flex-1 touch-none items-center justify-center gap-1 overflow-hidden whitespace-nowrap rounded-(--skyra-radius-control) border px-2 py-1 text-[11px] font-medium tabular-nums text-(--skyra-text-primary) transition-all hover:bg-(--skyra-surface-hover) active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-(--skyra-focus-ring) md:h-auto md:min-h-0 md:flex-none md:shrink-0 md:justify-start md:gap-1.5 md:px-1.5 md:py-0.5 ${
                 scrubbingTime
                   ? "scale-[1.03] border-sky-400/60 bg-sky-500/20"
@@ -544,7 +579,7 @@ export function ObservatoryDock({
               active={currentScale > 1}
               onClick={cycleSpeed}
               aria-label={`Simulation speed ${formatScale(currentScale)}, click to cycle`}
-              title="Cycle time speed"
+              data-tip="Cycle simulation speed (1×, 60×, 1kx, 10kx)"
               className="h-9 min-h-0 min-w-10 shrink-0 border border-(--skyra-border) bg-(--skyra-surface-hover)/45 px-2 text-[11px] tabular-nums transition-transform active:scale-95 md:h-auto md:min-h-8 md:min-w-0 md:border-transparent md:bg-transparent md:px-3 md:text-xs"
             >
               {formatScale(currentScale)}
@@ -555,13 +590,11 @@ export function ObservatoryDock({
               shape={dockShape}
               onClick={() => {
                 triggerHaptic("medium");
-                setScaleIdx(0);
-                setPaused(false);
                 onUpdateTime({ simulationTimeMs: Date.now(), timeScale: 1, paused: false });
                 onResetToNow?.();
               }}
               aria-label="Reset to current time"
-              title="Reset to now"
+              data-tip="Reset clock to live time"
               className="h-9 min-h-0 min-w-9 shrink-0 border border-(--skyra-border) bg-(--skyra-surface-hover)/45 px-0 transition-transform active:scale-95 md:h-auto md:min-h-8 md:min-w-0 md:border-transparent md:bg-transparent md:px-3"
             >
               <RotateCcw size={14} strokeWidth={1.5} aria-hidden="true" />
@@ -573,7 +606,7 @@ export function ObservatoryDock({
                 shape={dockShape}
                 onClick={onOpenSearch}
                 aria-label="Search celestial objects"
-                title="Search sky"
+                data-tip="Search stars, planets, DSOs & satellites"
                 className="h-9 min-h-0 min-w-9 shrink-0 border border-(--skyra-border) bg-(--skyra-surface-hover)/45 px-0 transition-transform active:scale-95 sm:hidden"
               >
                 <Search size={14} strokeWidth={1.5} aria-hidden="true" />

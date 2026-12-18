@@ -69,84 +69,84 @@ skyra/
 
 ### Phase 0 — Monorepo Setup & Offline Binary Data Pipeline (`packages/config/`, `tools/data-pipeline/`)
 **Goal:** Set up strict production tooling (`pnpm` + Turborepo) and the binary asset compiler before writing 3D code.
-- [ ] Configure `pnpm` + Turborepo monorepo with shared strict TypeScript, ESLint, and Prettier rules in `packages/config/`.
-- [ ] Ingest open catalogs: **HYG / Hipparcos / Tycho-2** stars, **IAU** constellation stick figures & boundaries, and **Messier/NGC** Deep-Sky Objects (DSOs).
-- [ ] Build a **Binary Catalog Compiler** in `tools/data-pipeline/` outputting:
+- [x] Configure `pnpm` + Turborepo monorepo with shared strict TypeScript, ESLint, and Prettier rules in `packages/config/`.
+- [x] Ingest open catalogs: **HYG / Hipparcos / Tycho-2** stars, **IAU** constellation stick figures & boundaries, and **Messier/NGC** Deep-Sky Objects (DSOs).
+- [x] Build a **Binary Catalog Compiler** in `tools/data-pipeline/` outputting:
   - `stars_base.bin` (~15k naked-eye stars up to `mag 7.0`: packed `[x, y, z, mag, bv_color, id]`).
   - **HEALPix / Spherical Quadtree LOD tiles** (`mag 7.0 -> mag 11.5+`, supporting 100k–1M+ stars streamed on zoom).
   - Compact UTF-8 string table for star/DSO names & catalog IDs.
-- [ ] Convert Milky Way equirectangular panorama, Moon albedo/normal maps, and planet textures into **`.ktx2` (Basis Universal)**.
+- [ ] Convert Milky Way equirectangular panorama, Moon albedo/normal maps, and planet textures into **`.ktx2` (Basis Universal)**. *(Web uses procedural shaders / WebP currently.)*
 - **Exit Metric:** Base star data + Milky Way boots in **< 300 ms** on mobile.
 
 ---
 
 ### Phase 1 — Core Math, Sky Sphere & Precision Zoom (`packages/astro-core/`, `packages/sky-engine/`)
 **Goal:** Mathematically accurate sky orientation and silky camera feel across extreme zoom ranges.
-- [ ] Implement & unit-test astronomical coordinate transforms in `packages/astro-core/` (`UTC + Lat/Lon -> Local Sidereal Time -> RA/Dec <-> Alt/Az <-> Three.js Right-Handed Quaternion`) verified against `astronomy-engine` / JPL reference values.
-- [ ] Build `SkyraCamera` inside `packages/sky-engine/`:
-  - Logarithmic FOV zoom (`110°` wide-angle down to `0.05°` telescope zoom).
+- [x] Implement & unit-test astronomical coordinate transforms in `packages/astro-core/` (`UTC + Lat/Lon -> Local Sidereal Time -> RA/Dec <-> Alt/Az <-> Three.js Right-Handed Quaternion`) verified against `astronomy-engine` / JPL reference values.
+- [x] Build `SkyraCamera` inside `packages/sky-engine/`:
+  - Logarithmic FOV zoom (`120°` wide-angle down to `0.25°` telescope zoom).
   - `tan(FOV / 2)`-scaled drag sensitivity + smooth velocity inertia damping.
   - Camera-relative `Float64` -> `Float32` precision handling so zooming into Jupiter/Moon never jitters.
-- [ ] Add smooth "Fly-To" SLERP quaternion transitions when searching/selecting objects.
+- [x] Add smooth "Fly-To" SLERP quaternion transitions when searching/selecting objects.
 - **Exit Metric:** 0°–180° orientation error < 0.01°; zero jitter at `0.1°` FOV.
 
 ---
 
 ### Phase 2 — High-Intensity GPU Shaders & Visual Polish (`packages/sky-engine/src/shaders/`)
 **Goal:** Stellarium-grade visuals at 60–120 FPS in minimal GPU draw calls.
-- [ ] **Custom Star Shader (1 Draw Call):**
+- [x] **Custom Star Shader (1 Draw Call):**
   - Point/Instanced quads with Gaussian/Airy-disk HDR falloff + subtle diffraction spikes for brightest stars (`mag < 1.5`).
   - Physical B-V color-index to RGB temperature mapping (O/B blue -> G yellow -> M red).
   - Altitude-based atmospheric extinction (dimmer near horizon) & gentle scintillation (twinkling).
-- [ ] **Physically Inspired Atmosphere Shader:** Real-time Rayleigh/Mie sky dome transitioning smoothly across Day, Sunset/Golden Hour, Civil/Nautical/Astronomical Twilight, and Deep Night.
-- [ ] **Milky Way + Nebula/DSO Layer:** Dual-layer KTX2 Milky Way + GPU-instanced DSO sprites (Andromeda, Orion Nebula, etc.) that fade in dynamically with zoom & light-pollution (Bortle) setting.
-- [ ] **3D Solar System & Horizon:** Sun glow, real-time Sunlit Moon phase (with normal map craters), planets + Saturn rings, subtle orbital trails, and customizable horizon silhouette + cardinal markers.
+- [x] **Physically Inspired Atmosphere Shader:** Real-time Rayleigh/Mie sky dome transitioning smoothly across Day, Sunset/Golden Hour, Civil/Nautical/Astronomical Twilight, and Deep Night (including `subHorizonFade` below `0°`).
+- [x] **Milky Way + Nebula/DSO Layer:** Procedural Milky Way + GPU-instanced DSO sprites (Andromeda, Orion Nebula, etc.) + CDS Alasky HiPS surveys (`DSS2`, `H-alpha`, `2MASS`, `Mellinger`) that fade in dynamically with zoom & light-pollution (Bortle) setting.
+- [x] **3D Solar System & Horizon:** Sun glow & soft corona, real-time Sunlit Moon phase (with normal map & eclipse shader), planets + Saturn rings, orbital & analemma curves, active MPC comets, meteor showers, and 3-state Horizon ground mode (`Translucent` / `Solid` / `Sky 360°`) + cardinal markers.
 - **Exit Metric:** 100k stars + atmosphere + Milky Way running at **>= 60 FPS** on mid-range phones (`< 8 ms` GPU frame time on desktop).
 
 ---
 
 ### Phase 3 — Spherical LOD Streaming, Fast Picking & Zero-Lag Labels (`packages/sky-engine/src/lod/`, `labels/`)
 **Goal:** Make massive data feel effortless and clutter-free.
-- [ ] **Dynamic LOD Tile Streaming:** When `FOV < 25°`, Worker fetches visible HEALPix/grid chunks, uploads into an LRU GPU `BufferGeometry` pool, and evicts off-screen tiles.
-- [ ] **O(1) Spatial Cone Picking:** Build a spherical spatial hash in the Worker. Clicking/tapping searches only stars inside a `1.5°` cone around the tap ray (`< 0.05 ms`—never use Three.js CPU `Raycaster` on 100k points).
-- [ ] **Collision-Free Label Engine:** Single 2D `<canvas>` HUD overlay (or GPU MSDF text) sorted by magnitude + fast 2D grid/AABB collision culling so labels never overlap or cause DOM layout thrashing.
+- [x] **Dynamic LOD Tile Streaming:** When `FOV < 25°`, Worker fetches visible HEALPix/grid chunks, uploads into an LRU GPU `BufferGeometry` pool, and evicts off-screen tiles.
+- [x] **O(1) Spatial Cone Picking:** Build a spherical spatial hash in the Worker. Clicking/tapping searches only stars inside a `1.5°` cone around the tap ray (`< 0.05 ms`—never use Three.js CPU `Raycaster` on 100k points).
+- [x] **Collision-Free Label Engine:** Single 2D `<canvas>` HUD overlay sorted by magnitude + fast 2D grid/AABB collision culling so labels never overlap or cause DOM layout thrashing.
 - **Exit Metric:** Zero frame drops while panning/zooming with 500+ active labels.
 
 ---
 
 ### Phase 4 — Ephemeris Worker, Satellite Swarm & Time Machine (`packages/sky-engine/src/workers/`, `apps/api/`)
 **Goal:** Live dynamic sky simulation backed by cached edge telemetry.
-- [ ] Dedicated **Simulation Worker** computing real-time Sun, Moon, planets, eclipses, and rise/set/transit times via `astronomy-engine`.
-- [ ] **Live Satellite & ISS Swarm:** `apps/api` caches **CelesTrak TLEs** (ISS, Hubble, Tiangong, Starlink trains); Worker runs SGP4 propagation (`satellite.js`), transfers `Float32Array` positions, and renders 5,000–15,000 satellites + pass arcs in 1 instanced draw call.
-- [ ] **Time Machine Controls:** Pause, real-time, `10x–10000x` speed scrubber, and "Jump to Next Event" (Next ISS Pass / Eclipse / Conjunction).
+- [x] Dedicated **Simulation Worker** computing real-time Sun, Moon, planets, eclipses, and rise/set/transit times via `astronomy-engine`.
+- [x] **Live Satellite & ISS Swarm:** `apps/api` caches **CelesTrak TLEs** (ISS, Hubble, Tiangong, ISRO, Starlink trains) with bundled/CDN background sync; Worker runs SGP4 propagation (`satellite.js`), transfers `Float32Array` positions, and renders live satellites + pass arcs.
+- [x] **Time Machine Controls:** Pause, real-time, `60x–10000x` speed scrubber, and "Jump to Next Event" (Next ISS Pass / Eclipse / Conjunction).
 - **Exit Metric:** Main thread CPU usage `< 15%` even with 10,000 active satellites updating live.
 
 ---
 
 ### Phase 5 — Gyroscope Sensor Fusion, AR Mode & Night Vision (`packages/astro-core/src/sensors/`, `apps/web/`)
 **Goal:** Buttery-smooth "Point Phone at the Sky" experience.
-- [ ] Pure **Quaternion orientation** pipeline (eliminates Zenith Gimbal Lock when pointing straight overhead).
-- [ ] **Sensor Fusion Filter:** Implement a Complementary / Madgwick filter blending high-rate Gyroscope with Gravity + Magnetometer, handling `screen.orientation` rotation and iOS `DeviceOrientationEvent.requestPermission()`.
-- [ ] **Camera AR Mode:** Transparent WebGL canvas (`alpha: true`) over live camera stream + camera lens **FOV auto-matching** + 2-finger manual Azimuth/Altitude fine-calibration nudge.
-- [ ] **Astronomer Red-Light Night Mode:** Global shader/CSS color matrix preserving dark-adapted eyes outdoors.
+- [x] Pure **Quaternion orientation** pipeline (eliminates Zenith Gimbal Lock when pointing straight overhead).
+- [x] **Sensor Fusion Filter:** Complementary sensor fusion blending high-rate Gyroscope with Gravity + Magnetometer, handling `screen.orientation` rotation, iOS `DeviceOrientationEvent.requestPermission()`, and 1-tap `Align Moon` / `Polaris` yaw calibration.
+- [x] **Camera AR Mode:** Transparent WebGL canvas (`alpha: true`) over live camera stream + camera lens calibration nudge on touch devices.
+- [x] **Astronomer Red-Light Night Mode & Daytime Preview:** Day/night sky controls preserving dark-adapted eyes and clean daytime inspection.
 - **Exit Metric:** Smooth panning without compass jitter when pointing vertically (`85°–90°` altitude).
 
 ---
 
 ### Phase 6 — Production Web (`apps/web/`) + Native Mobile App (`apps/mobile/`)
 **Goal:** Ship across Desktop Browser, Mobile PWA, and Google Play / Apple App Store from one core.
-- [ ] **Production Web (`apps/web`):** Landing & SEO pages (`/`), interactive sky viewer (`/sky`), PWA + OPFS/IndexedDB offline catalog caching, keyboard shortcuts, and deep-link URLs (`?lat=...&time=...&target=Saturn`).
-- [ ] **Capacitor Mobile Apps (`apps/mobile`):**
-  - Custom native **Kotlin / Swift** sensor plugin reading hardware-fused `TYPE_ROTATION_VECTOR` / `CMMotionManager` at `100Hz+`.
-  - Native **CameraX / AVFoundation** AR preview layer (lower latency & exact focal-length/FOV metadata).
-  - Offline **SQLite** catalog & pass-alert notifications.
-- **Exit Metric:** Fully functional offline planetarium app on both Android & iOS.
+- [x] **Production Web (`apps/web`):** Switchable Desktop `Sidebar` / `Dock` HUD + Mobile sheet HUD, PWA + Service Worker/IndexedDB offline catalog caching, keyboard shortcuts, and deep-link URLs (`?lat=...&time=...&target=Saturn`).
+- [x] **Capacitor Mobile Apps (`apps/mobile`):**
+  - Custom native **Kotlin / Swift** sensor plugin (`SkyraSensorPlugin`) reading hardware-fused `TYPE_ROTATION_VECTOR` / `CMMotionManager` at `100Hz+`, plus Android `WorkManager` background ephemeris sync and volume-key zoom.
+  - [ ] Native **CameraX / AVFoundation** AR preview layer (lower latency & exact focal-length/FOV metadata).
+  - [ ] Offline **SQLite** catalog & local native pass-alert scheduling.
+- **Exit Metric:** Fully functional offline planetarium app on Android (`skyra-android.apk`).
 
 ---
 
 ### Phase 7 — Startup Differentiators, Backend & Performance Audit (`apps/api/`, `apps/web/`)
-**Goal:** Turn the engine into a monetizable product and verify every bottleneck.
-- [ ] **Astrophotography Planner:** Framing reticle (simulate Camera Sensor + Lens focal length on DSOs), Bortle light-pollution map layer, Moon interference timeline, and clear-sky weather forecast integration via `apps/api`.
-- [ ] **Push Pass Alerts:** Scheduled notifications for bright ISS flyovers, eclipses, and meteor shower peaks.
+**Goal:** Turn the engine into a complete observatory workbench and verify every bottleneck.
+- [x] **Astrophotography Planner & Sky Cultures:** Framing & Mosaic reticle, sub-exposure Bortle SNR estimator, Bortle 1–9 light-pollution control, Astronomical Darkness & Moonless Night timeline, Open-Meteo cloud forecast, NOAA SWPC space weather (`/api/space-weather`), custom CSV catalogs, Vedic Panchang & Nakshatras, and ASCOM Alpaca / WebSerial LX200 mount control.
+- [ ] **Push Pass Alerts:** Background Web Push VAPID / FCM notifications for bright ISS flyovers and meteor shower peaks (currently uses `/api/alerts/subscribe` pass-window matching).
 - [ ] **Profiling Pass:** Audit in Chrome DevTools Performance, Memory Heap Snapshot (zero leaks), and Spector.js (minimize draw calls & shader switches).
   - **Final Targets:** Cold start `< 1.2s`, Frame time `< 8ms`, JS Heap `< 120MB`.

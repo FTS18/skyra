@@ -10,9 +10,16 @@ export {
   buildAstroSummary,
   expandConstellationCode,
   formatDsoType,
+  getDsoFilterRecommendation,
+  parseAngularSizeArcmin,
   spectralColorHex,
+  type ParsedAngularSize,
   type StarMetadataEntry
 } from "./catalogs/astroNotes.ts";
+export {
+  parseCustomCatalogText,
+  type CustomTargetEntry
+} from "./catalogs/customCatalog.ts";
 export {
   buildWikiSearchCandidates,
   isAstronomicalWikiSummary,
@@ -42,6 +49,7 @@ export {
   computeFramingMetrics,
   computeMosaicPanels,
   computeOcularMetrics,
+  estimateBortleSubExposure,
   EYEPIECE_FOCAL_PRESETS_MM,
   FOCAL_LENGTH_PRESETS_MM,
   OCULAR_PRESETS,
@@ -51,7 +59,8 @@ export {
   type FramingMode,
   type MosaicPanelSpec,
   type OcularOpticalMetrics,
-  type OcularPreset
+  type OcularPreset,
+  type SubExposureEstimate
 } from "./sensors/astroFraming.ts";
 export {
   FALLBACK_COMET_SEEDS,
@@ -65,6 +74,7 @@ export {
   type MeteorShowerTarget
 } from "./catalogs/transientPhenomena.ts";
 export {
+  ABHIJIT_NAKSHATRA,
   CHINESE_MANSIONS,
   CLASSICAL_GREEK_ASTERISMS,
   INDIAN_NAKSHATRAS,
@@ -72,6 +82,16 @@ export {
   type NakshatraAsterism,
   type SkyCultureMode
 } from "./catalogs/nakshatras.ts";
+export {
+  computeLahiriAyanamsaDeg,
+  computeVedicPanchang,
+  isIndiaLocation,
+  isIndianSpacecraft,
+  VEDIC_RASHIS,
+  type LunarNodeSnapshot,
+  type RashiInfo,
+  type VedicPanchangSnapshot
+} from "./catalogs/panchang.ts";
 export {
   LUNAR_FEATURES,
   selenographicToMoonLocal,
@@ -109,6 +129,18 @@ export {
   type GalileanMoonTarget,
   type SolarSystemTarget
 } from "./coords/solarSystem.ts";
+export {
+  computeSolarAnalemmaPath,
+  computeTargetSkyPath,
+  type TargetPathPoint
+} from "./coords/targetPath.ts";
+export {
+  computeNightDarknessSummary,
+  computeTargetImagingWindow,
+  type NightDarknessSummary,
+  type NightDarknessWindow,
+  type TargetImagingWindow
+} from "./coords/darknessWindow.ts";
 export {
   getUpcomingAstroEvents,
   getUpcomingConjunctions,

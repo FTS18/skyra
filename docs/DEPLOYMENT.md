@@ -5,8 +5,8 @@
 pnpm install
 pnpm dev
 ```
-- Web PWA: `http://localhost:5173`
-- API Service: `http://localhost:8787` (`/health`, `/api/tle`, `/api/wiki`, `/api/weather`, `/api/alerts`)
+- Web PWA: `http://localhost:5173` (workspace packages `@skyra/sky-engine`, `@skyra/astro-core`, and `@skyra/ui` are excluded from Vite `optimizeDeps` for direct HMR)
+- API Service: `http://localhost:8787` (`/health`, `/api/tle`, `/api/comets`, `/api/wiki`, `/api/weather`, `/api/space-weather`, `/api/alerts`)
 
 ## 2. Cloudflare Edge Deployment
 
@@ -38,3 +38,9 @@ npx cap sync android
 npx cap sync ios
 ```
 Register `SkyraSensorPlugin.kt` (Android) / `SkyraSensorPlugin.swift` (iOS) in the Capacitor app shell for 100 Hz native fused orientation.
+
+## 4. Tag-Driven CI & Signed Android APK Release
+Pushing a semantic version tag (`v*`, e.g., `v0.4.6` or `v0.5.0`) triggers `.github/workflows/ci-release.yml` to:
+1. Run `pnpm test`, `pnpm typecheck`, `pnpm lint`, `pnpm build`, and the source-tree zero-emoji check.
+2. Build and sign `skyra-android.apk` with semantic `versionCode` and tag `versionName`.
+3. Publish the GitHub Release and update `latest_release.json` on the `ephemeris-data` branch for in-app update checks.

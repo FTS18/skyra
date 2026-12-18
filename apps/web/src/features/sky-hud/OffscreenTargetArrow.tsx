@@ -25,7 +25,7 @@ export function OffscreenTargetArrow({ guide, onFocusTarget }: OffscreenTargetAr
       }}
       aria-label={`Center view on ${guide.label}, ${String(guide.angularDeg)} degrees away`}
       title={`Tap to jump to ${guide.label}`}
-      className="pointer-events-auto fixed z-20 inline-flex items-center gap-1.5 rounded-full border border-sky-400/50 bg-slate-950/88 px-3 py-1.5 text-[11px] font-medium whitespace-nowrap text-slate-100 shadow-lg backdrop-blur-xl transition-transform active:scale-95 hover:border-sky-300/80 hover:bg-slate-900/95 focus-visible:outline-2 focus-visible:outline-(--skyra-focus-ring)"
+      className="pointer-events-auto fixed z-10 inline-flex items-center gap-1.5 rounded-full border border-sky-400/50 bg-slate-950/88 px-3 py-1.5 text-[11px] font-medium whitespace-nowrap text-slate-100 shadow-lg backdrop-blur-xl transition-transform active:scale-95 hover:border-sky-300/80 hover:bg-slate-900/95 focus-visible:outline-2 focus-visible:outline-(--skyra-focus-ring)"
     >
       <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-sky-400" aria-hidden="true" />
       <span className="max-w-32 truncate">{guide.label}</span>

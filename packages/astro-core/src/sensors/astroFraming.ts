@@ -30,6 +30,7 @@ export interface FramingConfig {
   readonly sensorWidthMm: number;
   readonly sensorHeightMm: number;
   readonly focalLengthMm: number;
+  readonly apertureMm?: number;
   readonly rotationDeg: number;
   readonly mosaicCols?: number;
   readonly mosaicRows?: number;
@@ -177,4 +178,62 @@ export function computeMosaicPanels(
     }
   }
   return panels;
+}
+
+const BORTLE_SQM: Readonly<Record<number, number>> = {
+  1: 21.9,
+  2: 21.7,
+  3: 21.4,
+  4: 20.8,
+  5: 20.1,
+  6: 19.3,
+  7: 18.7,
+  8: 18.1,
+  9: 17.6
+};
+
+export interface SubExposureEstimate {
+  readonly fRatio: number;
+  readonly sqmApprox: number;
+  readonly broadbandMinSec: number;
+  readonly broadbandMaxSec: number;
+  readonly narrowbandMinSec: number;
+  readonly narrowbandMaxSec: number;
+}
+
+/**
+ * Estimates practical sub-exposure ranges before sky-fog dominates read noise for the current Bortle site & f-ratio.
+ */
+export function estimateBortleSubExposure(options: {
+  readonly bortleClass: number;
+  readonly focalLengthMm: number;
+  readonly apertureMm?: number;
+  readonly pixelSizeUm?: number;
+}): SubExposureEstimate {
+  const safeBortle = Math.max(1, Math.min(9, Math.round(options.bortleClass)));
+  const sqmApprox = BORTLE_SQM[safeBortle] ?? 19.3;
+  const aperture = Math.max(20, options.apertureMm ?? Math.round(options.focalLengthMm / 5));
+  const fRatio = Math.max(1.4, Math.min(16, options.focalLengthMm / aperture));
+  const pixelUm = Math.max(1.5, Math.min(9, options.pixelSizeUm ?? 3.76));
+
+  // Sky-background photon flux scales as 10^(-0.4 * (sqm - 21.9)) / f^2 * (pixel / 3.76)^2.
+  const darknessFactor = Math.pow(10, 0.4 * (sqmApprox - 20.1));
+  const opticSpeedFactor = Math.pow(fRatio / 5.0, 2);
+  const pixelAreaFactor = Math.pow(3.76 / pixelUm, 2);
+
+  const rawRgb = 48 * darknessFactor * opticSpeedFactor * pixelAreaFactor;
+  const broadbandMinSec = Math.max(8, Math.min(300, Math.round((rawRgb * 0.7) / 5) * 5));
+  const broadbandMaxSec = Math.max(broadbandMinSec + 10, Math.min(600, Math.round((rawRgb * 1.4) / 5) * 5));
+
+  const narrowbandMinSec = Math.max(45, Math.min(420, Math.round((broadbandMinSec * 3.5) / 15) * 15));
+  const narrowbandMaxSec = Math.max(narrowbandMinSec + 30, Math.min(900, Math.round((broadbandMaxSec * 3.8) / 15) * 15));
+
+  return {
+    fRatio,
+    sqmApprox,
+    broadbandMinSec,
+    broadbandMaxSec,
+    narrowbandMinSec,
+    narrowbandMaxSec
+  };
 }

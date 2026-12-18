@@ -11,7 +11,7 @@ uniform float uViewportHeight;
 uniform float uFovDeg;
 uniform float uDaylightFade;
 uniform float uBortleDimming;
-uniform float uHorizonClip;
+uniform float uSubHorizonVis;
 
 varying float vAlpha;
 varying vec3 vColor;
@@ -25,7 +25,7 @@ void main() {
   float altitude = normalize(worldPos.xyz).y;
   gl_Position = projectionMatrix * viewMatrix * worldPos;
 
-  float horizonFade = uHorizonClip > 0.5 ? smoothstep(-0.01, 0.12, altitude) : 1.0;
+  float horizonFade = mix(uSubHorizonVis, 1.0, smoothstep(-0.015, 0.09, altitude));
   float zoomLimit = 5.6 + max(0.0, 75.0 - uFovDeg) * 0.095;
   float limitingMag = zoomLimit - uBortleDimming * 2.4 - uDaylightFade * 8.0;
   float vis = smoothstep(-0.6, 1.2, limitingMag - aMagnitude) * horizonFade;

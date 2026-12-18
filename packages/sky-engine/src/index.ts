@@ -3,7 +3,7 @@ export {
   type CameraViewState
 } from "./camera/SkyraCamera.ts";
 export type { ConstellationCatalogItem } from "./core/ConstellationLayer.ts";
-export type { HorizonProfile } from "./core/AtmosphereDome.ts";
+export type { GroundMode, HorizonProfile } from "./core/AtmosphereDome.ts";
 export type { DsoCatalogItem } from "./core/DsoLayer.ts";
 export type { HipsSurveyBand } from "./core/HipsSurveyLayer.ts";
 export type { GridMode } from "./core/HorizonOverlay.ts";

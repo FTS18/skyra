@@ -61,6 +61,26 @@ function createGlowTexture(): CanvasTexture {
   return new CanvasTexture(canvas);
 }
 
+function createSunCoronaTexture(): CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d");
+  if (ctx) {
+    const grad = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
+    grad.addColorStop(0.0, "rgba(255, 253, 240, 1.0)");
+    grad.addColorStop(0.08, "rgba(255, 244, 200, 0.92)");
+    grad.addColorStop(0.2, "rgba(253, 214, 130, 0.45)");
+    grad.addColorStop(0.45, "rgba(251, 168, 72, 0.14)");
+    grad.addColorStop(0.75, "rgba(249, 130, 44, 0.03)");
+    grad.addColorStop(1.0, "rgba(249, 115, 22, 0.0)");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+  }
+  return new CanvasTexture(canvas);
+}
+
 function createSaturnRingFallback(): CanvasTexture {
   const size = 128;
   const canvas = document.createElement("canvas");
@@ -117,6 +137,7 @@ function createPlanetMaterial(kind: number): ShaderMaterial {
 export class SolarSystemLayer {
   public readonly group = new Group();
   private readonly glowTexture: CanvasTexture;
+  private readonly sunCoronaTexture: CanvasTexture;
   private readonly saturnRingFallback: CanvasTexture;
   private readonly textureLoader = new TextureLoader();
   private readonly loadedTextures: Texture[] = [];
@@ -144,6 +165,7 @@ export class SolarSystemLayer {
 
   public constructor() {
     this.glowTexture = createGlowTexture();
+    this.sunCoronaTexture = createSunCoronaTexture();
     this.saturnRingFallback = createSaturnRingFallback();
     this.planetGeo = new SphereGeometry(0.42, 32, 32);
     const loader = this.textureLoader;
@@ -247,7 +269,9 @@ export class SolarSystemLayer {
     galileanMoons: readonly GalileanMoonTarget[] = [],
     zenithEq?: Vector3,
     skyQuat?: Quaternion,
-    simTimeMs = Date.now()
+    simTimeMs = Date.now(),
+    subHorizonVis = 0.35,
+    selectedBodyId: string | null = null
   ): void {
     const syncShaderUniforms = (material: ShaderMaterial): void => {
       const sunUniform = material.uniforms["uSunDir"];
@@ -297,10 +321,13 @@ export class SolarSystemLayer {
       const py = this.scratchBodyDir.y * BODY_RADIUS;
       const pz = this.scratchBodyDir.z * BODY_RADIUS;
       const isAboveHorizon = target.horizontal.altitudeDeg > -1.5;
+      const isGhostSelected = !isAboveHorizon && selectedBodyId === target.id && subHorizonVis < 0.05;
+      const bodyVisible = isAboveHorizon || subHorizonVis > 0.05 || isGhostSelected;
+      const dimFactor = isAboveHorizon ? 1.0 : Math.max(0.32, Math.min(1.0, subHorizonVis));
 
       if (target.id === "moon") {
         this.moonMesh.position.set(px, py, pz);
-        this.moonMesh.visible = isAboveHorizon;
+        this.moonMesh.visible = isAboveHorizon || subHorizonVis > 0.85;
         this.scratchX.set(-px, -py, -pz).normalize();
         this.scratchZ.crossVectors(this.scratchX, this.moonNorthEq);
         if (this.scratchZ.lengthSq() < 1e-6) {
@@ -323,19 +350,21 @@ export class SolarSystemLayer {
           this.moonMesh.material.uniforms["uMoonDistKm"].value = target.distanceKm ?? 384400;
         }
         this.moonHalo.position.set(px, py, pz);
-        this.moonHalo.visible = isAboveHorizon && wideHaloBlend > 0.02;
+        const showGhostHalo = !isAboveHorizon && (subHorizonVis > 0.05 || isGhostSelected);
+        this.moonHalo.visible = (isAboveHorizon && wideHaloBlend > 0.02) || showGhostHalo;
+        this.moonHalo.renderOrder = isGhostSelected ? 9 : 2;
         this.moonHalo.material.color.setHex(nightMode ? 0xef4444 : 0xe2e8f0);
-        this.moonHalo.material.opacity = 0.42 * wideHaloBlend;
+        this.moonHalo.material.opacity = isAboveHorizon ? 0.42 * wideHaloBlend : dimFactor * 0.48;
         continue;
       }
 
-      if (isAboveHorizon && discBlend > 0.01) {
+      if (bodyVisible && discBlend > 0.01) {
         this.loadPlanetTextureIfNeeded(target.id);
       }
 
       if (target.id === "saturn") {
         this.saturnGroup.position.set(px, py, pz);
-        this.saturnGroup.visible = isAboveHorizon && discBlend > 0.05;
+        this.saturnGroup.visible = (isAboveHorizon || subHorizonVis > 0.85) && discBlend > 0.05;
         const satScale = 0.55 + 0.55 * discBlend;
         this.saturnGroup.scale.setScalar(satScale);
         this.saturnGroup.lookAt(0, 0, 0);
@@ -354,7 +383,7 @@ export class SolarSystemLayer {
         const planetMesh = this.planetMeshes.get(target.id);
         if (planetMesh) {
           planetMesh.position.set(px, py, pz);
-          planetMesh.visible = isAboveHorizon && discBlend > 0.08;
+          planetMesh.visible = (isAboveHorizon || subHorizonVis > 0.85) && discBlend > 0.08;
           const zoomMultiplier =
             target.id === "jupiter" ? 1.15 : target.id === "uranus" || target.id === "neptune" || target.id === "mercury" ? 0.56 : 0.72;
           planetMesh.scale.set(
@@ -409,7 +438,7 @@ export class SolarSystemLayer {
       if (!sprite) {
         sprite = new Sprite(
           new SpriteMaterial({
-            map: this.glowTexture,
+            map: target.id === "sun" ? this.sunCoronaTexture : this.glowTexture,
             color: new Color(target.colorHex),
             transparent: true,
             depthWrite: false
@@ -420,11 +449,19 @@ export class SolarSystemLayer {
       }
 
       const hasDisc = this.planetMeshes.has(target.id);
-      sprite.visible = isAboveHorizon && (!hasDisc || discBlend < 0.92);
+      const discRendered = (isAboveHorizon || subHorizonVis > 0.85) && hasDisc && discBlend >= 0.92;
+      sprite.visible = bodyVisible && !discRendered;
+      sprite.renderOrder = isGhostSelected ? 9 : 2;
       sprite.position.set(px, py, pz);
-      sprite.material.color.set(nightMode ? "#ef4444" : target.colorHex);
-      sprite.material.opacity = hasDisc ? 1 - discBlend * 0.85 : 1;
-      const scale = target.id === "sun" ? 9.5 : 3.0 * zoomSpriteScale;
+      sprite.material.color.set(nightMode ? "#ef4444" : target.id === "sun" ? "#fff7ed" : target.colorHex);
+      sprite.material.opacity = isAboveHorizon
+        ? hasDisc
+          ? 1 - discBlend * 0.85
+          : target.id === "sun"
+            ? 0.92
+            : 1
+        : dimFactor * 0.55;
+      const scale = target.id === "sun" ? 15.0 : 3.0 * zoomSpriteScale;
       sprite.scale.set(scale, scale, 1);
     }
   }
@@ -482,6 +519,7 @@ export class SolarSystemLayer {
     for (const sprite of this.sprites.values()) sprite.material.dispose();
     this.sprites.clear();
     this.glowTexture.dispose();
+    this.sunCoronaTexture.dispose();
     this.saturnRingFallback.dispose();
   }
 

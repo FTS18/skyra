@@ -45,6 +45,7 @@ export class SkyraCamera {
 
   private azimuthRad = 0;
   private altitudeRad = 0.35;
+  private minDragAltRad = -0.55;
   private velAzimuth = 0;
   private velAltitude = 0;
   private currentFovDeg = INITIAL_FOV_DEG;
@@ -69,6 +70,15 @@ export class SkyraCamera {
     this.threeCamera.updateProjectionMatrix();
   }
 
+  public setSubHorizonUnlocked(unlocked: boolean): void {
+    this.minDragAltRad = unlocked ? MIN_ALT_RAD : -0.55;
+    if (!unlocked && this.altitudeRad < this.minDragAltRad) {
+      this.altitudeRad = this.minDragAltRad;
+      this.velAltitude = 0;
+      this.syncThreeCamera();
+    }
+  }
+
   public applyDragDelta(dxPixels: number, dyPixels: number, viewportHeight: number): void {
     this.flyTo = null;
     const height = Math.max(200, viewportHeight);
@@ -79,7 +89,7 @@ export class SkyraCamera {
     const dAlt = dyPixels * radPerPixel;
 
     this.azimuthRad = (this.azimuthRad + dAz + TWO_PI) % TWO_PI;
-    this.altitudeRad = Math.max(MIN_ALT_RAD, Math.min(MAX_ALT_RAD, this.altitudeRad + dAlt));
+    this.altitudeRad = Math.max(this.minDragAltRad, Math.min(MAX_ALT_RAD, this.altitudeRad + dAlt));
     this.velAzimuth = dAz * 18;
     this.velAltitude = dAlt * 18;
   }
@@ -120,7 +130,7 @@ export class SkyraCamera {
     this.flyTo = null;
     this.velAzimuth = 0;
     this.velAltitude = 0;
-    this.altitudeRad = Math.max(-89.5, Math.min(89.5, altitudeDeg)) * DEG_TO_RAD;
+    this.altitudeRad = Math.max(MIN_ALT_RAD, Math.min(MAX_ALT_RAD, altitudeDeg * DEG_TO_RAD));
     this.azimuthRad = (((azimuthDeg % 360) + 360) % 360) * DEG_TO_RAD;
     this.syncThreeCamera();
   }
@@ -131,7 +141,7 @@ export class SkyraCamera {
     targetFovDeg?: number,
     durationMs = 850
   ): void {
-    const clampedAlt = Math.max(-89.5, Math.min(89.5, altitudeDeg)) * DEG_TO_RAD;
+    const clampedAlt = Math.max(MIN_ALT_RAD, Math.min(MAX_ALT_RAD, altitudeDeg * DEG_TO_RAD));
     const normAz = (((azimuthDeg % 360) + 360) % 360) * DEG_TO_RAD;
 
     this.velAzimuth = 0;
@@ -210,7 +220,7 @@ export class SkyraCamera {
     }
     this.azimuthRad = (this.azimuthRad + this.velAzimuth * dtSeconds + TWO_PI) % TWO_PI;
     this.altitudeRad = Math.max(
-      MIN_ALT_RAD,
+      this.minDragAltRad,
       Math.min(MAX_ALT_RAD, this.altitudeRad + this.velAltitude * dtSeconds)
     );
     const decay = Math.exp(-DRAG_DAMPING * dtSeconds);

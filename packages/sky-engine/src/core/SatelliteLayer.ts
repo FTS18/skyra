@@ -42,6 +42,7 @@ export class SatelliteLayer {
 
   private trackLine: Line<BufferGeometry, LineBasicMaterial> | null = null;
   private trackMaterial: LineBasicMaterial;
+  private trackVisible = true;
 
   public constructor() {
     const geometry = createDiamondGeometry();
@@ -133,7 +134,15 @@ export class SatelliteLayer {
     geometry.setAttribute("position", new BufferAttribute(coords, 3));
     geometry.setAttribute("color", new BufferAttribute(colors, 3));
     this.trackLine = new Line(geometry, this.trackMaterial);
+    this.trackLine.visible = this.trackVisible;
     this.group.add(this.trackLine);
+  }
+
+  public setTrackVisible(visible: boolean): void {
+    this.trackVisible = visible;
+    if (this.trackLine) {
+      this.trackLine.visible = visible;
+    }
   }
 
   public updateUniforms(

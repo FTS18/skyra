@@ -14,6 +14,13 @@ void test("buildWikiSearchCandidates disambiguates Mercury, Capella, DSOs, and I
   const m31 = buildWikiSearchCandidates({ name: "M 031", kind: "dso" });
   assert.equal(m31[0], "Messier_31");
 
+  const m42 = buildWikiSearchCandidates({ name: "M 42 (Orion Nebula)", kind: "dso" });
+  assert.ok(m42.includes("Messier_42"));
+  assert.ok(m42.includes("Orion_Nebula"));
+
+  const lmc = buildWikiSearchCandidates({ name: "LMC (Large Magellanic Cloud)", kind: "dso" });
+  assert.ok(lmc.includes("Large_Magellanic_Cloud"));
+
   const iss = buildWikiSearchCandidates({ name: "ISS (ZARYA)", kind: "satellite", noradId: 25544 });
   assert.equal(iss[0], "International_Space_Station");
 });

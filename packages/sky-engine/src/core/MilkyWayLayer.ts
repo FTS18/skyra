@@ -38,7 +38,7 @@ export class MilkyWayLayer {
         uHasMap: { value: 0 },
         uVisibility: { value: 0.7 },
         uNightMode: { value: 0 },
-        uHorizonClip: { value: 1 }
+        uSubHorizonVis: { value: 0.28 }
       }
     });
     this.mesh = new Mesh(this.geometry, this.material);
@@ -72,15 +72,15 @@ export class MilkyWayLayer {
     );
   }
 
-  public update(visibility: number, nightMode: boolean, horizonClip = true): void {
+  public update(visibility: number, nightMode: boolean, subHorizonVis = 0): void {
     if (this.material.uniforms["uVisibility"]) {
       this.material.uniforms["uVisibility"].value = visibility;
     }
     if (this.material.uniforms["uNightMode"]) {
       this.material.uniforms["uNightMode"].value = nightMode ? 1 : 0;
     }
-    if (this.material.uniforms["uHorizonClip"]) {
-      this.material.uniforms["uHorizonClip"].value = horizonClip ? 1 : 0;
+    if (this.material.uniforms["uSubHorizonVis"]) {
+      this.material.uniforms["uSubHorizonVis"].value = subHorizonVis;
     }
   }
 

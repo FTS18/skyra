@@ -1,3 +1,9 @@
+import {
+  ABHIJIT_NAKSHATRA,
+  INDIAN_NAKSHATRAS,
+  isIndianSpacecraft,
+  type VedicPanchangSnapshot
+} from "@skyra/astro-core";
 import { HudButton, HudPanel } from "@skyra/ui";
 import {
   Bookmark,
@@ -7,28 +13,39 @@ import {
   Crosshair,
   ExternalLink,
   Lock,
+  Route,
+  Sparkles,
   Unlock,
   X
 } from "lucide-react";
 import { useState } from "react";
 import { useIsMobile } from "../../hooks/useIsMobile.ts";
 import type { EnrichedSelection } from "../../hooks/useSkyraEngine.ts";
+import type { SpaceWeatherData } from "../../hooks/useSpaceWeather.ts";
 import { useWikiSummary } from "../../hooks/useWikiSummary.ts";
 
 export interface ObjectInfoCardProps {
   readonly selection: EnrichedSelection;
   readonly isTracking: boolean;
+  readonly pathVisible?: boolean;
+  readonly pathMode?: "24h" | "analemma" | null;
+  readonly trackDisabledReason?: string;
   readonly isSavedInLog: boolean;
   readonly currentFovDeg: number;
+  readonly embedded?: boolean;
+  readonly panchang?: VedicPanchangSnapshot | null;
+  readonly spaceWeather?: SpaceWeatherData;
   readonly onZoomIn: () => void;
   readonly onToggleTrack: () => void;
+  readonly onTogglePath?: () => void;
+  readonly onToggleAnalemma?: () => void;
   readonly onSaveToLog: () => void;
   readonly onJumpToNextPass?: (noradId: number) => void;
   readonly onSelectFov: (fovDeg: number) => void;
   readonly onClose: () => void;
 }
 
-const FOV_PRESETS = [1, 10, 40, 70, 110] as const;
+const FOV_PRESETS = [1, 10, 40, 70, 120] as const;
 
 function formatRa(hours: number): string {
   const h = Math.floor(hours);
@@ -54,10 +71,18 @@ function formatTimeShort(ms: number): string {
 export function ObjectInfoCard({
   selection,
   isTracking,
+  pathVisible = false,
+  pathMode = null,
+  trackDisabledReason,
   isSavedInLog,
   currentFovDeg,
+  embedded = false,
+  panchang = null,
+  spaceWeather,
   onZoomIn,
   onToggleTrack,
+  onTogglePath,
+  onToggleAnalemma,
   onSaveToLog,
   onJumpToNextPass,
   onSelectFov,
@@ -68,8 +93,10 @@ export function ObjectInfoCard({
   const [failedThumbUrl, setFailedThumbUrl] = useState<string | null>(null);
   const [loadedThumbUrl, setLoadedThumbUrl] = useState<string | null>(null);
   const [expandedTargetId, setExpandedTargetId] = useState<string | null>(null);
+  const [wikiExpandedId, setWikiExpandedId] = useState<string | null>(null);
   const isMobile = useIsMobile();
   const showFullDetails = !isMobile || expandedTargetId === target.id;
+  const showFullWiki = wikiExpandedId === target.id;
 
   const aboveHorizon = target.horizontal.altitudeDeg >= 0;
   const hasSatellitePassAction =
@@ -79,22 +106,30 @@ export function ObjectInfoCard({
     wiki.summary?.thumbnailUrl && wiki.summary.thumbnailUrl !== failedThumbUrl
       ? wiki.summary.thumbnailUrl
       : undefined;
-  const narrativeText = wiki.summary?.extract ?? summary;
+  const nakshatraMatch = target.id.startsWith("nak-")
+    ? [ABHIJIT_NAKSHATRA, ...INDIAN_NAKSHATRAS].find((n) => `nak-${n.id}` === target.id)
+    : undefined;
+  const lunarNodeMatch =
+    panchang && target.id === "node-rahu"
+      ? panchang.rahu
+      : panchang && target.id === "node-ketu"
+        ? panchang.ketu
+        : undefined;
+  const isIsroSat = target.kind === "satellite" && isIndianSpacecraft(target.name);
+  const narrativeText = nakshatraMatch
+    ? `${nakshatraMatch.name} (${nakshatraMatch.sanskrit}) Nakshatra spans ${nakshatraMatch.rashi} Rashi around ${nakshatraMatch.groupLabel}. Presiding deity: ${nakshatraMatch.deity}; ruling graha: ${nakshatraMatch.ruler}.`
+    : lunarNodeMatch
+      ? `${lunarNodeMatch.name} (${lunarNodeMatch.sanskrit}) is the ${lunarNodeMatch.name === "Rahu" ? "ascending" : "descending"} lunar ecliptic node, currently transiting ${lunarNodeMatch.rashi.name} (${lunarNodeMatch.nakshatra.name} Pada ${String(lunarNodeMatch.pada)}).`
+      : (wiki.summary?.extract ?? summary);
   const catalogIds: string[] = [];
   if (target.rawNumericId !== undefined && target.rawNumericId < 2_000_000) {
     catalogIds.push(`HIP ${String(target.rawNumericId)}`);
   }
   if (selection.hdId !== undefined) catalogIds.push(`HD ${String(selection.hdId)}`);
 
-  return (
-    <HudPanel
-      role="region"
-      aria-label={`${target.name} telemetry`}
-      className={`pointer-events-auto flex w-full select-text flex-col overflow-hidden transition-[max-height] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] sm:max-h-[min(70vh,520px)] sm:w-96 ${
-        showFullDetails ? "max-h-[64dvh]" : "max-h-[44dvh]"
-      }`}
-    >
-      <div className="flex items-start justify-between gap-2 px-4 pt-3.5 pb-2 sm:pt-4">
+  const cardBody = (
+    <>
+      <div className={`flex items-start justify-between gap-2 ${embedded ? "pb-2.5" : "px-4 pt-3.5 pb-2 sm:pt-4"}`}>
         <div className="flex items-center gap-2.5">
           <span
             aria-hidden="true"
@@ -102,15 +137,29 @@ export function ObjectInfoCard({
             style={{ backgroundColor: colorHex }}
           />
           <div>
-            <h2 className="text-sm font-semibold leading-tight text-(--skyra-text-primary)">
-              {target.name}
-            </h2>
+            <div className="flex items-center gap-1.5">
+              <h2 className="text-sm font-semibold leading-tight text-(--skyra-text-primary)">
+                {target.name}
+              </h2>
+              {isIsroSat && (
+                <span
+                  data-tip="Indian Space Research Organisation spacecraft"
+                  className="rounded bg-amber-400/20 px-1.5 py-0.5 text-[9px] font-semibold text-amber-200"
+                >
+                  ISRO
+                </span>
+              )}
+            </div>
             <p className="mt-0.5 text-[10px] uppercase tracking-wider text-(--skyra-text-muted)">
               {target.id === "moon"
                 ? "Natural Satellite"
                 : target.id === "sun"
                   ? "Star"
-                  : (selection.dsoTypeLabel ?? target.kind)}
+                  : nakshatraMatch
+                    ? "Indian Nakshatra"
+                    : lunarNodeMatch
+                      ? "Lunar Ecliptic Node"
+                      : (selection.dsoTypeLabel ?? target.kind)}
               {selection.constellationName ? ` · ${selection.constellationName}` : ""} ·{" "}
               {aboveHorizon ? "Above horizon" : "Below horizon"}
             </p>
@@ -123,7 +172,7 @@ export function ObjectInfoCard({
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
-          {isMobile && (
+          {!embedded && isMobile && (
             <HudButton
               variant="ghost"
               onClick={() => {
@@ -144,6 +193,7 @@ export function ObjectInfoCard({
             variant="ghost"
             onClick={onClose}
             aria-label="Close object telemetry"
+            data-tip="Close telemetry panel (Esc)"
             className="min-h-9 min-w-9 rounded-full p-0 sm:min-h-7 sm:min-w-7 sm:rounded-(--skyra-radius-item) sm:px-1.5 sm:py-1"
           >
             <X size={15} strokeWidth={1.5} aria-hidden="true" />
@@ -151,9 +201,10 @@ export function ObjectInfoCard({
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-3.5">
+      <div className={embedded ? "space-y-3 pb-3" : "min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-3.5"}>
         {isMobile && (
           <div
+            aria-hidden={showFullDetails}
             className={`grid transition-[grid-template-rows,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
               !showFullDetails
                 ? "grid-rows-[1fr] opacity-100"
@@ -187,17 +238,27 @@ export function ObjectInfoCard({
         )}
 
         <div
-          className={`grid transition-[grid-template-rows,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-            showFullDetails
-              ? "grid-rows-[1fr] opacity-100"
-              : "pointer-events-none grid-rows-[0fr] opacity-0"
-          }`}
+          aria-hidden={embedded ? false : !showFullDetails}
+          className={
+            embedded || !isMobile
+              ? "block"
+              : `grid transition-[grid-template-rows,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                  showFullDetails
+                    ? "grid-rows-[1fr] opacity-100"
+                    : "pointer-events-none grid-rows-[0fr] opacity-0"
+                }`
+          }
         >
           <div className="min-h-0 overflow-hidden">
         <dl className="mt-1 grid grid-cols-2 gap-x-4 gap-y-1 text-[11px] tabular-nums">
           {target.kind !== "constellation" && target.kind !== "meteor" && (
             <>
-              <dt className="text-(--skyra-text-muted)">MAG</dt>
+              <dt
+                data-tip="Apparent visual magnitude (lower/negative = brighter)"
+                className="text-(--skyra-text-muted)"
+              >
+                MAG
+              </dt>
               <dd className="text-right text-(--skyra-text-primary)">
                 {target.magnitude.toFixed(2)}
                 {selection.absMag !== undefined ? ` (Abs ${selection.absMag.toFixed(1)})` : ""}
@@ -241,11 +302,95 @@ export function ObjectInfoCard({
             </>
           )}
 
+          {selection.filterRecommendation && (
+            <>
+              <dt
+                data-tip="Recommended imaging or visual filter band"
+                className="text-(--skyra-text-muted)"
+              >
+                FILTER
+              </dt>
+              <dd className="text-right text-cyan-200">{selection.filterRecommendation}</dd>
+            </>
+          )}
+
+          {target.id === "sun" && spaceWeather && !spaceWeather.loading && (!spaceWeather.unavailable || spaceWeather.kpIndex !== null) && (
+            <>
+              <dt
+                data-tip="Live NOAA SWPC GOES X-ray flare class and Planetary Kp index"
+                className="text-(--skyra-text-muted)"
+              >
+                SOLAR ACT
+              </dt>
+              <dd className="text-right text-amber-200">
+                {spaceWeather.xrayFlareClass ? `Flare ${spaceWeather.xrayFlareClass}` : "Solar"}
+                {spaceWeather.kpIndex !== null ? ` · Kp ${spaceWeather.kpIndex.toFixed(1)}` : ""}
+              </dd>
+            </>
+          )}
+
+          {target.id === "sun" && onToggleAnalemma && (
+            <>
+              <dt
+                data-tip="Trace 1-year figure-8 solar analemma curve at this local clock time"
+                className="text-(--skyra-text-muted)"
+              >
+                ANALEMMA
+              </dt>
+              <dd className="text-right">
+                <button
+                  type="button"
+                  onClick={onToggleAnalemma}
+                  aria-pressed={pathMode === "analemma"}
+                  className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium transition ${
+                    pathMode === "analemma"
+                      ? "bg-amber-400/20 text-amber-200"
+                      : "bg-(--skyra-surface-hover) text-(--skyra-text-secondary) hover:text-(--skyra-text-primary)"
+                  }`}
+                >
+                  <Sparkles size={11} strokeWidth={1.5} aria-hidden="true" />
+                  <span>{pathMode === "analemma" ? "1y Curve On" : "Show 1y Curve"}</span>
+                </button>
+              </dd>
+            </>
+          )}
+
           {target.phaseFraction !== undefined && target.id === "moon" && (
             <>
               <dt className="text-(--skyra-text-muted)">PHASE</dt>
               <dd className="text-right text-(--skyra-text-primary)">
                 {(target.phaseFraction * 100).toFixed(0)}% lit
+              </dd>
+            </>
+          )}
+
+          {panchang && target.id === "moon" && (
+            <>
+              <dt className="text-(--skyra-text-muted)">PANCHANG</dt>
+              <dd className="text-right text-amber-200">
+                {panchang.paksha} {panchang.tithiName} · {panchang.moonNakshatra.name} P{panchang.moonPada}
+              </dd>
+            </>
+          )}
+
+          {nakshatraMatch && (
+            <>
+              <dt className="text-(--skyra-text-muted)">RASHI / RULER</dt>
+              <dd className="text-right text-(--skyra-text-primary)">
+                {nakshatraMatch.rashi} · {nakshatraMatch.ruler}
+              </dd>
+              <dt className="text-(--skyra-text-muted)">DEITY</dt>
+              <dd className="text-right text-(--skyra-text-primary)">
+                {nakshatraMatch.deity}
+              </dd>
+            </>
+          )}
+
+          {lunarNodeMatch && (
+            <>
+              <dt className="text-(--skyra-text-muted)">NAKSHATRA</dt>
+              <dd className="text-right text-(--skyra-text-primary)">
+                {lunarNodeMatch.rashi.name} · {lunarNodeMatch.nakshatra.name} P{lunarNodeMatch.pada}
               </dd>
             </>
           )}
@@ -326,14 +471,45 @@ export function ObjectInfoCard({
             <>
               <dt className="text-(--skyra-text-muted)">ILLUMINATION</dt>
               <dd className="text-right text-(--skyra-text-primary)">
-                {selection.isSunlit ? "Sunlit (visible pass)" : "In Earth Shadow"}
+                {selection.isSunlit
+                  ? aboveHorizon
+                    ? "Sunlit (visible pass)"
+                    : "Sunlit (below horizon)"
+                  : "In Earth Shadow"}
+              </dd>
+            </>
+          )}
+
+          {hasSatellitePassAction && onTogglePath && (
+            <>
+              <dt className="text-(--skyra-text-muted)">ORBIT PATH</dt>
+              <dd className="text-right">
+                <button
+                  type="button"
+                  onClick={onTogglePath}
+                  aria-pressed={pathVisible}
+                  data-tip={pathVisible ? "Hide orbital ground track" : "Show orbital ground track"}
+                  className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium transition ${
+                    pathVisible
+                      ? "bg-cyan-500/20 text-cyan-200"
+                      : "bg-(--skyra-surface-hover) text-(--skyra-text-secondary) hover:text-(--skyra-text-primary)"
+                  }`}
+                >
+                  <Route size={11} strokeWidth={1.5} aria-hidden="true" />
+                  <span>{pathVisible ? "Shown" : "Hidden"}</span>
+                </button>
               </dd>
             </>
           )}
 
           {selection.moonSeparationDeg !== undefined && (
             <>
-              <dt className="text-(--skyra-text-muted)">MOON SEP</dt>
+              <dt
+                data-tip="Angular separation from the Moon (wider reduces glare)"
+                className="text-(--skyra-text-muted)"
+              >
+                MOON SEP
+              </dt>
               <dd className="text-right text-(--skyra-text-primary)">
                 {selection.moonSeparationDeg.toFixed(1)}°
               </dd>
@@ -342,7 +518,12 @@ export function ObjectInfoCard({
 
           {target.kind !== "satellite" && (
             <>
-              <dt className="text-(--skyra-text-muted)">MERIDIAN</dt>
+              <dt
+                data-tip="Time until or past highest meridian transit"
+                className="text-(--skyra-text-muted)"
+              >
+                MERIDIAN
+              </dt>
               <dd className="text-right text-(--skyra-text-primary)">
                 {selection.meridian.side === "east"
                   ? `East · ${String(Math.abs(selection.meridian.minutesToTransit))}m to flip`
@@ -366,36 +547,90 @@ export function ObjectInfoCard({
         </dl>
 
         {target.kind !== "satellite" && selection.nightCurve.length >= 2 && (
-          <div className="mt-3 border-t border-(--skyra-border) pt-2.5">
-            <div className="flex items-center justify-between text-[10px] uppercase tracking-wider text-(--skyra-text-muted)">
+          <div className="mt-3.5 border-t border-(--skyra-border) pt-3">
+            <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px] uppercase tracking-wider text-(--skyra-text-muted)">
               <span>Altitude &amp; Airmass (+10h)</span>
               <span className="tabular-nums text-(--skyra-text-secondary)">
                 Peak {Math.max(...selection.nightCurve.map((p) => p.altitudeDeg)).toFixed(0)}°
               </span>
             </div>
             <svg
-              viewBox="0 0 220 44"
-              className="mt-1.5 h-11 w-full overflow-visible rounded-(--skyra-radius-item) border border-(--skyra-border) bg-(--skyra-surface-solid)/70 px-1 py-1"
+              viewBox="0 0 220 56"
+              className="mt-2 h-14 w-full overflow-visible rounded-(--skyra-radius-item) border border-(--skyra-border) bg-(--skyra-surface-solid)/70 px-1.5 py-1.5"
               aria-hidden="true"
             >
-              <line x1="0" y1="36" x2="220" y2="36" stroke="rgba(148,163,184,0.28)" strokeDasharray="3 3" />
+              <line x1="0" y1="46" x2="220" y2="46" stroke="rgba(148,163,184,0.28)" strokeDasharray="3 3" />
+              <line x1="0" y1="32.7" x2="220" y2="32.7" stroke="rgba(52,211,153,0.25)" strokeDasharray="2 3" />
               <polyline
                 fill="none"
                 stroke="#38bdf8"
-                strokeWidth="1.6"
+                strokeWidth="1.75"
                 points={selection.nightCurve
                   .map((pt, idx) => {
                     const x = (idx / Math.max(1, selection.nightCurve.length - 1)) * 220;
-                    const y = 36 - (Math.max(-15, Math.min(90, pt.altitudeDeg)) / 90) * 32;
+                    const y = 46 - (Math.max(-15, Math.min(90, pt.altitudeDeg)) / 90) * 40;
                     return `${x.toFixed(1)},${y.toFixed(1)}`;
                   })
                   .join(" ")}
               />
             </svg>
+            {target.id === "sun" ? (
+              schedule.status === "rises_and_sets" && (
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5 text-[10px] tabular-nums">
+                  <span className="rounded bg-amber-400/12 px-2 py-0.5 font-medium text-amber-200">
+                    Daylight{" "}
+                    {(() => {
+                      const spanMin = Math.max(
+                        0,
+                        Math.round(((schedule.setTimeMs - schedule.riseTimeMs + 86_400_000) % 86_400_000) / 60_000)
+                      );
+                      return `${String(Math.floor(spanMin / 60))}h ${String(spanMin % 60).padStart(2, "0")}m`;
+                    })()}
+                  </span>
+                  <span className="rounded bg-(--skyra-surface-hover)/60 px-2 py-0.5 font-medium text-(--skyra-text-secondary)">
+                    Solar Noon {formatTimeShort(schedule.transitTimeMs)}
+                  </span>
+                </div>
+              )
+            ) : (
+              (selection.imagingWindow || (selection.meridian.side === "east" && selection.meridian.minutesToTransit > 0)) && (
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5 text-[10px] tabular-nums">
+                  {selection.imagingWindow ? (
+                    <span
+                      data-tip={`Clean-air dark window above ${String(selection.imagingWindow.thresholdDeg)}° altitude`}
+                      className={`rounded px-2 py-0.5 font-medium ${
+                        selection.imagingWindow.activeNow
+                          ? "bg-emerald-500/15 text-emerald-300"
+                          : "bg-(--skyra-surface-hover)/60 text-(--skyra-text-secondary)"
+                      }`}
+                    >
+                      Img {formatTimeShort(selection.imagingWindow.startMs)}–{formatTimeShort(selection.imagingWindow.endMs)} (≥{selection.imagingWindow.thresholdDeg}°)
+                    </span>
+                  ) : (
+                    <span className="text-(--skyra-text-muted)">Above dark threshold N/A</span>
+                  )}
+                  {selection.meridian.side === "east" && selection.meridian.minutesToTransit > 0 && (
+                    <span
+                      data-tip="Time until target crosses meridian (EQ mount flip)"
+                      className={`rounded px-2 py-0.5 font-medium ${
+                        selection.meridian.minutesToTransit <= 30
+                          ? "bg-amber-500/20 text-amber-300"
+                          : "bg-(--skyra-surface-hover)/60 text-(--skyra-text-secondary)"
+                      }`}
+                    >
+                      Flip{" "}
+                      {selection.meridian.minutesToTransit >= 60
+                        ? `${String(Math.floor(selection.meridian.minutesToTransit / 60))}h ${String(selection.meridian.minutesToTransit % 60)}m`
+                        : `${String(selection.meridian.minutesToTransit)}m`}
+                    </span>
+                  )}
+                </div>
+              )
+            )}
           </div>
         )}
 
-          <div className="mt-3 border-t border-(--skyra-border) pt-2.5">
+          <div className="mt-3.5 border-t border-(--skyra-border) pt-3.5 pb-1.5">
             {wiki.loading ? (
               <div className="space-y-1.5" aria-label="Loading encyclopedia details">
                 <div className="h-2.5 w-5/6 animate-pulse rounded bg-(--skyra-surface-hover)" />
@@ -421,25 +656,40 @@ export function ObjectInfoCard({
                     }`}
                   />
                 )}
-                <p>{narrativeText}</p>
-                {wiki.summary?.pageUrl && (
-                  <a
-                    href={wiki.summary.pageUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-medium text-sky-300 hover:text-sky-200 focus-visible:outline-2 focus-visible:outline-(--skyra-focus-ring)"
-                  >
-                    <span>More on Wikipedia</span>
-                    <ExternalLink size={10} strokeWidth={1.5} aria-hidden="true" />
-                  </a>
-                )}
+                <p className={showFullWiki ? "" : "line-clamp-4"}>{narrativeText}</p>
+                <div className="mt-2.5 flex items-center justify-between gap-3">
+                  {narrativeText.length > 180 ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setWikiExpandedId((prev) => (prev === target.id ? null : target.id));
+                      }}
+                      className="text-[10px] font-medium text-(--skyra-text-muted) hover:text-(--skyra-text-primary) focus-visible:outline-2 focus-visible:outline-(--skyra-focus-ring)"
+                    >
+                      {showFullWiki ? "Show less" : "Read more"}
+                    </button>
+                  ) : (
+                    <span />
+                  )}
+                  {wiki.summary?.pageUrl && (
+                    <a
+                      href={wiki.summary.pageUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-[10px] font-medium text-sky-300 hover:text-sky-200 focus-visible:outline-2 focus-visible:outline-(--skyra-focus-ring)"
+                    >
+                      <span>More on Wikipedia</span>
+                      <ExternalLink size={10} strokeWidth={1.5} aria-hidden="true" />
+                    </a>
+                  )}
+                </div>
               </div>
             )}
           </div>
           </div>
         </div>
 
-        <div className="mt-2.5 flex items-center justify-between gap-2 sm:mt-3">
+        <div className="mt-3.5 flex items-center justify-between gap-2 sm:mt-4">
           <span className="shrink-0 text-[10px] font-medium tracking-wider uppercase text-(--skyra-text-muted)">
             FOV
           </span>
@@ -448,11 +698,12 @@ export function ObjectInfoCard({
               <HudButton
                 key={fov}
                 variant="dock"
-                active={Math.abs(currentFovDeg - fov) <= Math.max(0.25, fov * 0.15)}
+                active={Math.abs(currentFovDeg - fov) <= Math.max(0.25, fov * 0.08)}
                 onClick={() => {
                   onSelectFov(fov);
                 }}
-                className="min-h-8 px-2.5 py-0.5 text-[11px] tabular-nums sm:min-h-6 sm:px-2 sm:text-[10px]"
+                data-tip={`Set field of view to ${String(fov)}°`}
+                className="min-h-8 rounded-(--skyra-radius-item) px-2.5 py-0.5 text-[11px] tabular-nums sm:min-h-6 sm:px-2 sm:text-[10px]"
               >
                 {fov}°
               </HudButton>
@@ -463,12 +714,17 @@ export function ObjectInfoCard({
 
       <div
         className={`grid ${
-          hasSatellitePassAction ? "grid-cols-4" : "grid-cols-3"
-        } border-t border-(--skyra-border) bg-(--skyra-surface-hover)`}
+          hasSatellitePassAction || onTogglePath ? "grid-cols-4" : "grid-cols-3"
+        } ${
+          embedded
+            ? "gap-1 rounded-(--skyra-radius-item) bg-(--skyra-surface-hover)/40 p-1"
+            : "border-t border-(--skyra-border) bg-(--skyra-surface-hover)"
+        }`}
       >
         <HudButton
           variant="ghost"
           onClick={onZoomIn}
+          data-tip="Fly camera to center & zoom on target"
           className="min-h-11 rounded-none border-r border-(--skyra-border) py-2.5 text-(--skyra-text-secondary) sm:min-h-9 sm:py-2"
         >
           <Crosshair size={13} strokeWidth={1.5} aria-hidden="true" />
@@ -477,11 +733,17 @@ export function ObjectInfoCard({
 
         <HudButton
           variant="ghost"
-          active={isTracking}
+          active={isTracking && !trackDisabledReason}
           onClick={onToggleTrack}
-          aria-pressed={isTracking}
+          aria-pressed={isTracking && !trackDisabledReason}
+          aria-disabled={Boolean(trackDisabledReason)}
+          data-tip={trackDisabledReason ?? (isTracking ? "Unlock camera tracking" : "Lock camera onto moving target")}
           className={`min-h-11 rounded-none border-r border-(--skyra-border) py-2.5 sm:min-h-9 sm:py-2 ${
-            isTracking ? "text-(--skyra-text-primary)" : "text-(--skyra-text-secondary)"
+            trackDisabledReason
+              ? "text-(--skyra-text-muted) opacity-55"
+              : isTracking
+                ? "text-(--skyra-text-primary)"
+                : "text-(--skyra-text-secondary)"
           }`}
         >
           {isTracking ? (
@@ -492,10 +754,33 @@ export function ObjectInfoCard({
           <span>{isTracking ? "Tracking" : "Track"}</span>
         </HudButton>
 
+        {!hasSatellitePassAction && onTogglePath && (
+          <HudButton
+            variant="ghost"
+            active={pathMode !== null ? pathMode === "24h" : pathVisible}
+            onClick={onTogglePath}
+            aria-pressed={pathMode !== null ? pathMode === "24h" : pathVisible}
+            data-tip={
+              (pathMode !== null ? pathMode === "24h" : pathVisible)
+                ? "Hide 24h sky trajectory (-6h to +18h)"
+                : "Show 24h sky trajectory (-6h to +18h)"
+            }
+            className={`min-h-11 rounded-none border-r border-(--skyra-border) py-2.5 sm:min-h-9 sm:py-2 ${
+              (pathMode !== null ? pathMode === "24h" : pathVisible)
+                ? "text-cyan-300"
+                : "text-(--skyra-text-secondary)"
+            }`}
+          >
+            <Route size={13} strokeWidth={1.5} aria-hidden="true" />
+            <span>Path</span>
+          </HudButton>
+        )}
+
         <HudButton
           variant="ghost"
           active={isSavedInLog}
           onClick={onSaveToLog}
+          data-tip={isSavedInLog ? "Saved in observation log" : "Save target to observation log"}
           className={`min-h-11 rounded-none py-2.5 sm:min-h-9 sm:py-2 ${
             isSavedInLog ? "text-sky-300" : "text-(--skyra-text-secondary)"
           } ${hasSatellitePassAction ? "border-r border-(--skyra-border)" : ""}`}
@@ -512,6 +797,7 @@ export function ObjectInfoCard({
                 onJumpToNextPass(selection.noradId);
               }
             }}
+            data-tip="Jump simulation time to next overhead pass"
             className="min-h-11 rounded-none py-2.5 text-(--skyra-text-secondary) sm:min-h-9 sm:py-2"
           >
             <Clock size={13} strokeWidth={1.5} aria-hidden="true" />
@@ -519,6 +805,26 @@ export function ObjectInfoCard({
           </HudButton>
         )}
       </div>
+    </>
+  );
+
+  if (embedded) {
+    return (
+      <section aria-label={`${target.name} telemetry`} className="flex flex-col">
+        {cardBody}
+      </section>
+    );
+  }
+
+  return (
+    <HudPanel
+      role="region"
+      aria-label={`${target.name} telemetry`}
+      className={`pointer-events-auto flex w-full select-text flex-col overflow-hidden transition-[max-height] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] sm:max-h-[min(70vh,520px)] sm:w-96 ${
+        showFullDetails ? "max-h-[64dvh]" : "max-h-[44dvh]"
+      }`}
+    >
+      {cardBody}
     </HudPanel>
   );
 }

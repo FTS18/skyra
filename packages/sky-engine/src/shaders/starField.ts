@@ -10,7 +10,7 @@ uniform float uDaylightFade;
 uniform float uBortleDimming;
 uniform float uTime;
 uniform float uEpochYears;
-uniform float uHorizonClip;
+uniform float uSubHorizonVis;
 uniform float uAtmosphereEnabled;
 uniform float uMagOffset;
 
@@ -55,7 +55,7 @@ void main() {
   vec4 mvPosition = viewMatrix * worldPos;
   gl_Position = projectionMatrix * mvPosition;
 
-  float horizonFade = uHorizonClip > 0.5 ? smoothstep(-0.015, 0.14, altitude) : 1.0;
+  float horizonFade = mix(uSubHorizonVis, 1.0, smoothstep(-0.02, 0.09, altitude));
   float positiveAlt = max(altitude, 0.02);
   float airmass = 1.0 / max(positiveAlt + 0.10, 0.10);
   float extinctionMag = altitude > 0.0 ? clamp((airmass - 1.0) * 0.11, 0.0, 1.25) : 0.0;

@@ -48,13 +48,13 @@ void main() {
 const ART_FRAGMENT_SHADER = `
 uniform vec3 uColor;
 uniform float uOpacity;
-uniform float uHorizonClip;
+uniform float uSubHorizonVis;
 
 varying float vAlpha;
 varying float vWorldAlt;
 
 void main() {
-  float horizonMask = uHorizonClip > 0.5 ? smoothstep(0.014, 0.055, vWorldAlt) : 1.0;
+  float horizonMask = mix(uSubHorizonVis, 1.0, smoothstep(-0.01, 0.055, vWorldAlt));
   float alpha = uOpacity * vAlpha * horizonMask;
   if (alpha <= 0.004) discard;
   gl_FragColor = vec4(uColor, alpha);
@@ -135,14 +135,14 @@ void main() {
 const LINE_FRAGMENT_SHADER = `
 uniform vec3 uColor;
 uniform float uOpacity;
-uniform float uHorizonClip;
+uniform float uSubHorizonVis;
 uniform float uGapStrength;
 
 varying float vWorldAltitude;
 varying float vSegT;
 
 void main() {
-  float horizonMask = uHorizonClip > 0.5 ? smoothstep(0.014, 0.055, vWorldAltitude) : 1.0;
+  float horizonMask = mix(uSubHorizonVis, 1.0, smoothstep(-0.01, 0.055, vWorldAltitude));
   float endGap = mix(1.0, smoothstep(0.0, 0.05, vSegT) * smoothstep(1.0, 0.95, vSegT), uGapStrength);
   float alpha = uOpacity * horizonMask * endGap;
   if (alpha <= 0.01) discard;
@@ -210,7 +210,7 @@ export class ConstellationLayer {
       uniforms: {
         uColor: { value: new Color(0x60a5fa) },
         uOpacity: { value: 0.14 },
-        uHorizonClip: { value: 0 }
+        uSubHorizonVis: { value: 0.32 }
       }
     });
     this.material = new ShaderMaterial({
@@ -221,7 +221,7 @@ export class ConstellationLayer {
       uniforms: {
         uColor: { value: new Color(0x38bdf8) },
         uOpacity: { value: 0.24 },
-        uHorizonClip: { value: 0 },
+        uSubHorizonVis: { value: 0.32 },
         uGapStrength: { value: 1 }
       }
     });
@@ -234,7 +234,7 @@ export class ConstellationLayer {
       uniforms: {
         uColor: { value: new Color(0xe0f2fe) },
         uOpacity: { value: 0.92 },
-        uHorizonClip: { value: 0 },
+        uSubHorizonVis: { value: 0.45 },
         uGapStrength: { value: 1 }
       }
     });
@@ -247,7 +247,7 @@ export class ConstellationLayer {
       uniforms: {
         uColor: { value: new Color(0xfbbf24) },
         uOpacity: { value: 0.56 },
-        uHorizonClip: { value: 0 },
+        uSubHorizonVis: { value: 0.32 },
         uGapStrength: { value: 1 }
       }
     });
@@ -260,7 +260,7 @@ export class ConstellationLayer {
       uniforms: {
         uColor: { value: new Color(0x2dd4bf) },
         uOpacity: { value: 0.54 },
-        uHorizonClip: { value: 0 },
+        uSubHorizonVis: { value: 0.32 },
         uGapStrength: { value: 1 }
       }
     });
@@ -273,7 +273,7 @@ export class ConstellationLayer {
       uniforms: {
         uColor: { value: new Color(0xc4b5fd) },
         uOpacity: { value: 0.52 },
-        uHorizonClip: { value: 0 },
+        uSubHorizonVis: { value: 0.32 },
         uGapStrength: { value: 1 }
       }
     });
@@ -348,7 +348,7 @@ export class ConstellationLayer {
     visible: boolean,
     daylightFade: number,
     nightMode: boolean,
-    horizonClip = false
+    subHorizonVis = 0.32
   ): void {
     const hasSelection = this.selectedName !== null;
     const showWestern = visible && (this.skyCulture === "western" || this.skyCulture === "both");
@@ -375,8 +375,8 @@ export class ConstellationLayer {
         baseOpacity * (1 - daylightFade * 0.85)
       );
     }
-    if (this.material.uniforms["uHorizonClip"]) {
-      this.material.uniforms["uHorizonClip"].value = horizonClip ? 1 : 0;
+    if (this.material.uniforms["uSubHorizonVis"]) {
+      this.material.uniforms["uSubHorizonVis"].value = subHorizonVis;
     }
 
     const nakColor = this.nakshatraMaterial.uniforms["uColor"];
@@ -389,15 +389,15 @@ export class ConstellationLayer {
         0.54 * (1 - daylightFade * 0.82)
       );
     }
-    if (this.nakshatraMaterial.uniforms["uHorizonClip"]) {
-      this.nakshatraMaterial.uniforms["uHorizonClip"].value = horizonClip ? 1 : 0;
+    if (this.nakshatraMaterial.uniforms["uSubHorizonVis"]) {
+      this.nakshatraMaterial.uniforms["uSubHorizonVis"].value = subHorizonVis;
     }
 
     const syncAltCulture = (mat: ShaderMaterial, dayHex: number): void => {
       const col = mat.uniforms["uColor"];
       if (col?.value instanceof Color) col.value.setHex(nightMode ? 0xf87171 : dayHex);
       if (mat.uniforms["uOpacity"]) mat.uniforms["uOpacity"].value = Math.max(0.08, 0.54 * (1 - daylightFade * 0.82));
-      if (mat.uniforms["uHorizonClip"]) mat.uniforms["uHorizonClip"].value = horizonClip ? 1 : 0;
+      if (mat.uniforms["uSubHorizonVis"]) mat.uniforms["uSubHorizonVis"].value = subHorizonVis;
     };
     syncAltCulture(this.chineseMaterial, 0x2dd4bf);
     syncAltCulture(this.classicalMaterial, 0xc4b5fd);
@@ -412,13 +412,16 @@ export class ConstellationLayer {
         0.92 * (1 - daylightFade * 0.72)
       );
     }
+    if (this.selectedLineMaterial.uniforms["uSubHorizonVis"]) {
+      this.selectedLineMaterial.uniforms["uSubHorizonVis"].value = Math.max(0.42, subHorizonVis);
+    }
     this.boundaryMaterial.color.setHex(nightMode ? 0xef4444 : 0x94a3b8);
     this.boundaryMaterial.opacity = Math.max(0.14, 0.52 * (1 - daylightFade * 0.72));
     if (this.artMaterial.uniforms["uOpacity"]) {
       this.artMaterial.uniforms["uOpacity"].value = Math.max(0.02, 0.14 * (1 - daylightFade * 0.9));
     }
-    if (this.artMaterial.uniforms["uHorizonClip"]) {
-      this.artMaterial.uniforms["uHorizonClip"].value = horizonClip ? 1 : 0;
+    if (this.artMaterial.uniforms["uSubHorizonVis"]) {
+      this.artMaterial.uniforms["uSubHorizonVis"].value = subHorizonVis;
     }
   }
 

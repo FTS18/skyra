@@ -24,7 +24,7 @@ const inFlight = new SingleFlightCoalescer<string, WikiSummaryPayload | null>();
 
 const querySchema = z.object({
   name: z.string().trim().min(1).max(80),
-  kind: z.enum(["planet", "dso", "star", "satellite"]),
+  kind: z.enum(["planet", "dso", "star", "constellation", "comet", "meteor", "satellite"]),
   hdId: z.coerce.number().int().positive().optional(),
   noradId: z.coerce.number().int().positive().optional()
 });

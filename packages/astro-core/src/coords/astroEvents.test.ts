@@ -30,6 +30,11 @@ void test("getUpcomingAstroEvents includes local solar eclipse contact timeline 
   if (solar) {
     assert.ok(solar.contactTimeline && solar.contactTimeline.includes("C1"));
   }
+  const lunar = events.find((e) => e.focusTargetId === "moon" && e.title.includes("Penumbral"));
+  if (lunar) {
+    assert.ok(!lunar.detail.includes("Obscuration 0%"));
+    assert.ok(lunar.detail.includes("Semi-duration"));
+  }
 });
 
 void test("computeOcularMetrics scales magnification and TFOV accurately with Barlow factor", () => {

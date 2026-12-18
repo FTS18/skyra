@@ -12,7 +12,6 @@ import {
   type MountProtocol,
   type SerialPortLike
 } from "@skyra/astro-core";
-import { HudButton } from "@skyra/ui";
 import { Compass, Radio, StopCircle } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { EnrichedSelection } from "../../hooks/useSkyraEngine.ts";
@@ -26,6 +25,19 @@ interface NavigatorWithSerial {
 export interface MountControlSectionProps {
   readonly selection: EnrichedSelection | null;
   readonly onMountPointerChange?: (raHours: number | null, decDeg: number | null) => void;
+}
+
+function formatMountError(err: unknown, fallback: string): string {
+  if (!(err instanceof Error)) return fallback;
+  const msg = err.message;
+  if (msg.includes("No port selected")) return "Serial port selection canceled.";
+  if (msg.includes("Failed to fetch") || msg.includes("NetworkError")) {
+    return "Mount endpoint unreachable. Check Alpaca server URL.";
+  }
+  if (msg.includes("timed out") || msg.includes("AbortError")) {
+    return "Mount connection timed out.";
+  }
+  return msg;
 }
 
 export function MountControlSection({
@@ -87,7 +99,7 @@ export function MountControlSection({
       }
     } catch (err: unknown) {
       setConnectedLabel(null);
-      setStatusText(err instanceof Error ? err.message : "Mount connection failed");
+      setStatusText(formatMountError(err, "Mount connection failed"));
     } finally {
       setBusy(false);
     }
@@ -169,34 +181,48 @@ export function MountControlSection({
   return (
     <section
       aria-label="GOTO telescope mount bridge"
-      className="space-y-2 border-t border-(--skyra-border) pt-3"
+      className="space-y-2.5"
     >
       <div className="flex items-center justify-between gap-2">
         <span className="flex items-center gap-1.5 text-[10px] font-medium tracking-wider uppercase text-(--skyra-text-muted)">
           <Radio size={12} strokeWidth={1.5} aria-hidden="true" />
           <span>GOTO Telescope Bridge</span>
         </span>
-        <div className="flex items-center gap-1">
-          <HudButton
-            variant="dock"
-            active={protocol === "alpaca"}
+        <div
+          role="group"
+          aria-label="Mount protocol"
+          className="grid grid-cols-2 gap-0.5 rounded-(--skyra-radius-item) bg-(--skyra-surface-hover)/40 p-0.5"
+        >
+          <button
+            type="button"
             onClick={() => {
               setProtocol("alpaca");
             }}
-            className="min-h-6 px-2 py-0.5 text-[10px]"
+            aria-pressed={protocol === "alpaca"}
+            data-tip="Connect via ASCOM Alpaca REST API over Wi-Fi/LAN"
+            className={`min-h-6 rounded px-2.5 py-0.5 text-[10px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-(--skyra-focus-ring) ${
+              protocol === "alpaca"
+                ? "bg-sky-400/18 text-(--skyra-text-primary)"
+                : "text-(--skyra-text-muted) hover:text-(--skyra-text-primary)"
+            }`}
           >
             Alpaca
-          </HudButton>
-          <HudButton
-            variant="dock"
-            active={protocol === "webserial"}
+          </button>
+          <button
+            type="button"
             onClick={() => {
               setProtocol("webserial");
             }}
-            className="min-h-6 px-2 py-0.5 text-[10px]"
+            aria-pressed={protocol === "webserial"}
+            data-tip="Connect via Meade LX200 USB-Serial (WebSerial)"
+            className={`min-h-6 rounded px-2.5 py-0.5 text-[10px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-(--skyra-focus-ring) ${
+              protocol === "webserial"
+                ? "bg-sky-400/18 text-(--skyra-text-primary)"
+                : "text-(--skyra-text-muted) hover:text-(--skyra-text-primary)"
+            }`}
           >
             LX200
-          </HudButton>
+          </button>
         </div>
       </div>
 
@@ -210,69 +236,72 @@ export function MountControlSection({
             setAlpacaUrl(e.target.value);
           }}
           aria-label="ASCOM Alpaca endpoint URL"
-          className="w-full rounded-(--skyra-radius-item) border border-(--skyra-border) bg-(--skyra-surface-solid) px-2.5 py-1 text-[11px] text-(--skyra-text-primary)"
+          className="w-full rounded-(--skyra-radius-item) border border-(--skyra-border) bg-(--skyra-surface-solid) px-2.5 py-1.5 text-[11px] text-(--skyra-text-primary) focus-visible:outline-2 focus-visible:outline-(--skyra-focus-ring)"
         />
       )}
 
       <div className="flex flex-wrap items-center gap-1.5">
-        <HudButton
-          variant="surface"
-          shape="control"
-          active={connectedLabel !== null}
+        <button
+          type="button"
           disabled={busy}
           onClick={() => {
             void handleConnect();
           }}
-          className="min-h-8 px-2.5 py-1 text-[11px] sm:min-h-7 sm:text-[10px]"
+          data-tip="Establish connection with telescope mount"
+          className={`min-h-8 rounded-(--skyra-radius-item) px-2.5 py-1 text-[11px] font-medium transition-colors disabled:pointer-events-none disabled:opacity-45 sm:min-h-7 sm:text-[10px] ${
+            connectedLabel !== null
+              ? "bg-sky-400/18 text-(--skyra-accent)"
+              : "bg-(--skyra-surface-hover)/45 text-(--skyra-text-primary) hover:bg-(--skyra-surface-hover)/80"
+          }`}
         >
           {connectedLabel ? "Reconnect" : "Connect Mount"}
-        </HudButton>
-        <HudButton
-          variant="surface"
-          shape="control"
+        </button>
+        <button
+          type="button"
           disabled={busy || !connectedLabel || !selection}
           onClick={() => {
             void handleSlew();
           }}
-          className="min-h-8 px-2.5 py-1 text-[11px] sm:min-h-7 sm:text-[10px]"
+          data-tip="Move telescope mount to selected sky target"
+          className="min-h-8 rounded-(--skyra-radius-item) bg-(--skyra-surface-hover)/45 px-2.5 py-1 text-[11px] font-medium text-(--skyra-text-primary) transition-colors hover:bg-(--skyra-surface-hover)/80 disabled:pointer-events-none disabled:opacity-45 sm:min-h-7 sm:text-[10px]"
         >
           {selection ? `Slew ${selection.target.name}` : "Select Target"}
-        </HudButton>
-        <HudButton
-          variant="surface"
-          shape="control"
+        </button>
+        <button
+          type="button"
           disabled={busy || !connectedLabel || !selection}
           onClick={() => {
             void handleSync();
           }}
-          className="min-h-8 px-2.5 py-1 text-[11px] sm:min-h-7 sm:text-[10px]"
+          data-tip="Calibrate mount alignment using selected object"
+          className="inline-flex min-h-8 items-center gap-1 rounded-(--skyra-radius-item) bg-(--skyra-surface-hover)/45 px-2.5 py-1 text-[11px] font-medium text-(--skyra-text-primary) transition-colors hover:bg-(--skyra-surface-hover)/80 disabled:pointer-events-none disabled:opacity-45 sm:min-h-7 sm:text-[10px]"
         >
           <Compass size={11} strokeWidth={1.5} aria-hidden="true" />
           <span>Sync</span>
-        </HudButton>
-        <HudButton
-          variant="surface"
-          shape="control"
+        </button>
+        <button
+          type="button"
           disabled={busy || !connectedLabel}
           onClick={() => {
             void handleParkToggle();
           }}
-          className="min-h-8 px-2.5 py-1 text-[11px] sm:min-h-7 sm:text-[10px]"
+          data-tip={liveTelemetry?.atPark ? "Unpark mount for slewing" : "Slew mount to home park position"}
+          className="min-h-8 rounded-(--skyra-radius-item) bg-(--skyra-surface-hover)/45 px-2.5 py-1 text-[11px] font-medium text-(--skyra-text-primary) transition-colors hover:bg-(--skyra-surface-hover)/80 disabled:pointer-events-none disabled:opacity-45 sm:min-h-7 sm:text-[10px]"
         >
           {liveTelemetry?.atPark ? "Unpark" : "Park"}
-        </HudButton>
-        <HudButton
-          variant="surface"
-          shape="control"
+        </button>
+        <button
+          type="button"
           disabled={busy || !connectedLabel}
           onClick={() => {
             void handleAbort();
           }}
-          className="min-h-8 border-(--skyra-danger-border) px-2.5 py-1 text-[11px] text-(--skyra-danger-text) sm:min-h-7 sm:text-[10px]"
+          data-tip="Immediately halt mount slew"
+          className="inline-flex min-h-8 items-center gap-1 rounded-(--skyra-radius-item) bg-rose-500/15 px-2.5 py-1 text-[11px] font-medium text-(--skyra-danger-text) transition-colors hover:bg-rose-500/25 disabled:pointer-events-none disabled:opacity-45 sm:min-h-7 sm:text-[10px]"
         >
           <StopCircle size={11} strokeWidth={1.5} aria-hidden="true" />
           <span>Abort</span>
-        </HudButton>
+        </button>
       </div>
 
       {liveTelemetry && (

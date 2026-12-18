@@ -1,5 +1,5 @@
 import { HudButton, HudPanel } from "@skyra/ui";
-import { Calendar, Clock, RotateCcw } from "lucide-react";
+import { Calendar } from "lucide-react";
 import { useEffect, useRef, type RefObject } from "react";
 import { useIsMobile } from "../../hooks/useIsMobile.ts";
 import { MobileSheet } from "./MobileSheet.tsx";
@@ -8,23 +8,20 @@ export interface DateTimePopoverProps {
   readonly open: boolean;
   readonly triggerRef: RefObject<HTMLButtonElement | null>;
   readonly simulationTimeMs: number;
-  readonly currentScale: number;
-  readonly paused: boolean;
+  readonly lstHours?: number;
   readonly onUpdateTime: (config: {
     readonly simulationTimeMs?: number;
     readonly timeScale?: number;
     readonly paused?: boolean;
   }) => void;
-  readonly onSelectScaleIndex: (idx: number) => void;
   readonly onClose: () => void;
 }
 
-const SPEED_OPTIONS = [
-  { label: "1x", scale: 1, index: 0 },
-  { label: "60x", scale: 60, index: 1 },
-  { label: "1kx", scale: 1000, index: 2 },
-  { label: "10kx", scale: 10000, index: 3 }
-] as const;
+function formatLst(hours: number): string {
+  const wholeHours = Math.floor(hours);
+  const mins = Math.floor((hours - wholeHours) * 60);
+  return `${String(wholeHours).padStart(2, "0")}:${String(mins).padStart(2, "0")}`;
+}
 
 function toLocalDateTimeInputValue(ms: number): string {
   const d = new Date(ms);
@@ -36,10 +33,8 @@ export function DateTimePopover({
   open,
   triggerRef,
   simulationTimeMs,
-  currentScale,
-  paused,
+  lstHours,
   onUpdateTime,
-  onSelectScaleIndex,
   onClose
 }: DateTimePopoverProps) {
   const panelRef = useRef<HTMLDivElement | null>(null);
@@ -65,13 +60,12 @@ export function DateTimePopover({
     };
   }, [isMobile, onClose, open, triggerRef]);
 
-  if (!isMobile && !open) return null;
+  if (!open) return null;
 
-  const setLocalHour = (hour: number, addDays = 0) => {
-    const d = new Date(simulationTimeMs);
-    d.setDate(d.getDate() + addDays);
-    d.setHours(hour, 0, 0, 0);
-    onUpdateTime({ simulationTimeMs: d.getTime() });
+  const jumpToLocalHour = (hour: number) => {
+    const target = new Date(simulationTimeMs);
+    target.setHours(hour, 0, 0, 0);
+    onUpdateTime({ simulationTimeMs: target.getTime() });
   };
 
   const quickSteps = [
@@ -90,13 +84,13 @@ export function DateTimePopover({
     {
       label: "9 PM",
       onClick: () => {
-        setLocalHour(21);
+        jumpToLocalHour(21);
       }
     },
     {
       label: "Dawn",
       onClick: () => {
-        setLocalHour(5, 1);
+        jumpToLocalHour(5);
       }
     },
     {
@@ -108,27 +102,15 @@ export function DateTimePopover({
     {
       label: "+1 Month",
       onClick: () => {
-        onUpdateTime({ simulationTimeMs: simulationTimeMs + 30 * 86_400_000 });
+        const next = new Date(simulationTimeMs);
+        next.setMonth(next.getMonth() + 1);
+        onUpdateTime({ simulationTimeMs: next.getTime() });
       }
     }
-  ] as const;
-
-  const nowButton = (
-    <HudButton
-      variant="dock"
-      onClick={() => {
-        onSelectScaleIndex(0);
-        onUpdateTime({ simulationTimeMs: Date.now(), timeScale: 1, paused: false });
-      }}
-      className={isMobile ? "min-h-9 px-3 py-1 text-xs" : "min-h-6 px-2 py-0.5 text-[10px]"}
-    >
-      <RotateCcw size={isMobile ? 13 : 11} strokeWidth={1.5} aria-hidden="true" />
-      <span>Now</span>
-    </HudButton>
-  );
+  ];
 
   const controls = (
-    <div className="space-y-3.5 text-xs">
+    <div className="space-y-3 text-xs">
       <label className="block">
         <span className="sr-only">Simulation date and time</span>
         <input
@@ -152,46 +134,12 @@ export function DateTimePopover({
             variant="surface"
             shape="control"
             onClick={step.onClick}
+            data-tip={`Jump simulation clock to ${step.label}`}
             className="min-h-10 px-2 py-1.5 text-xs sm:min-h-7 sm:py-1 sm:text-[10px]"
           >
             {step.label}
           </HudButton>
         ))}
-      </div>
-
-      <div className="border-t border-(--skyra-border) pt-2.5 sm:pt-2">
-        <div className="mb-2 flex items-center gap-1.5 text-[10px] font-medium tracking-wider uppercase text-(--skyra-text-muted) sm:mb-1.5">
-          <Clock size={11} strokeWidth={1.5} aria-hidden="true" />
-          <span>Simulation Rate</span>
-        </div>
-        <div className="grid grid-cols-5 gap-1.5 sm:gap-1">
-          <HudButton
-            variant="surface"
-            shape="control"
-            active={paused}
-            onClick={() => {
-              onUpdateTime({ paused: !paused });
-            }}
-            className="min-h-10 px-1.5 py-1 text-xs sm:min-h-7 sm:py-0.5 sm:text-[10px]"
-          >
-            Pause
-          </HudButton>
-          {SPEED_OPTIONS.map((opt) => (
-            <HudButton
-              key={opt.label}
-              variant="surface"
-              shape="control"
-              active={!paused && currentScale === opt.scale}
-              onClick={() => {
-                onSelectScaleIndex(opt.index);
-                onUpdateTime({ timeScale: opt.scale, paused: false });
-              }}
-              className="min-h-10 px-1.5 py-1 text-xs tabular-nums sm:min-h-7 sm:py-0.5 sm:text-[10px]"
-            >
-              {opt.label}
-            </HudButton>
-          ))}
-        </div>
       </div>
     </div>
   );
@@ -203,7 +151,6 @@ export function DateTimePopover({
         title="Date & Time"
         ariaLabel="Observation date and time"
         icon={<Calendar size={15} strokeWidth={1.5} className="text-(--skyra-accent)" aria-hidden="true" />}
-        headerRight={nowButton}
         panelRef={panelRef}
         onClose={onClose}
       >
@@ -215,15 +162,22 @@ export function DateTimePopover({
   return (
     <div
       ref={panelRef}
-      className="absolute right-0 bottom-full z-30 mb-2 w-72 max-w-[calc(100vw-1.5rem)]"
+      className="absolute right-0 bottom-full z-40 mb-2 w-72 max-w-[calc(100vw-1.5rem)]"
     >
       <HudPanel role="dialog" aria-label="Observation date and time" className="space-y-3 p-3.5 text-xs">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <span className="flex items-center gap-1.5 text-[10px] font-semibold tracking-wider uppercase text-(--skyra-text-muted)">
             <Calendar size={12} strokeWidth={1.5} aria-hidden="true" />
             <span>Date &amp; Time</span>
           </span>
-          {nowButton}
+          {lstHours !== undefined && (
+            <span
+              data-tip="Local Sidereal Time (RA currently crossing meridian)"
+              className="text-[10px] font-medium tabular-nums text-(--skyra-text-secondary)"
+            >
+              LST {formatLst(lstHours)}
+            </span>
+          )}
         </div>
         {controls}
       </HudPanel>

@@ -11,6 +11,7 @@ export default defineConfig({
   },
   plugins: [react(), tailwindcss()],
   optimizeDeps: {
+    exclude: ["@skyra/sky-engine", "@skyra/astro-core", "@skyra/ui"],
     esbuildOptions: {
       target: "es2022",
     },

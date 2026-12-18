@@ -146,11 +146,17 @@ async function fetchDirectWikipedia(
   }
 }
 
+const PROXY_SUPPORTED_KINDS = new Set(["planet", "dso", "star", "satellite"]);
+
 async function resolveWikiSummary(
   query: WikiLookupQuery,
   signal: AbortSignal
 ): Promise<WikiSummaryPayload | null> {
-  if (shouldUseBackendApi() && Date.now() >= apiProxyRetryAfterMs) {
+  if (
+    PROXY_SUPPORTED_KINDS.has(query.kind) &&
+    shouldUseBackendApi() &&
+    Date.now() >= apiProxyRetryAfterMs
+  ) {
     const params = new URLSearchParams({
       name: query.name,
       kind: query.kind

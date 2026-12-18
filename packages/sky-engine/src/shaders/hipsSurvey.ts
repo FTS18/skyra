@@ -16,14 +16,14 @@ uniform float uOpacity;
 uniform float uDaylightFade;
 uniform float uBortleDimming;
 uniform float uNightMode;
-uniform float uHorizonClip;
+uniform float uSubHorizonVis;
 
 varying vec2 vUv;
 varying vec3 vWorldDir;
 
 void main() {
   if (uOpacity <= 0.01) discard;
-  float horizonFade = uHorizonClip > 0.5 ? smoothstep(-0.01, 0.11, vWorldDir.y) : 1.0;
+  float horizonFade = mix(uSubHorizonVis, 1.0, smoothstep(-0.015, 0.09, vWorldDir.y));
   if (horizonFade <= 0.01) discard;
 
   vec3 tex = texture2D(uMap, vUv).rgb;

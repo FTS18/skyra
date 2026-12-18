@@ -15,7 +15,7 @@ uniform sampler2D uMilkyWayMap;
 uniform float uHasMap;
 uniform float uVisibility;
 uniform float uNightMode;
-uniform float uHorizonClip;
+uniform float uSubHorizonVis;
 
 varying vec3 vEqDir;
 varying vec3 vWorldDir;
@@ -52,7 +52,7 @@ float fbm(vec3 p) {
 
 void main() {
   if (uVisibility <= 0.01) discard;
-  float horizonFade = uHorizonClip > 0.5 ? smoothstep(-0.02, 0.16, vWorldDir.y) : 1.0;
+  float horizonFade = mix(uSubHorizonVis, 1.0, smoothstep(-0.02, 0.14, vWorldDir.y));
   if (horizonFade <= 0.01) discard;
 
   vec3 eq = normalize(vEqDir);

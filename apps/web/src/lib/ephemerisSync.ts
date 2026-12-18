@@ -8,6 +8,7 @@ import { apiUrl, shouldUseBackendApi } from "./apiClient.ts";
 
 interface FeedPayload {
   readonly updatedAt?: string;
+  readonly source?: string;
   readonly records?: readonly unknown[];
   readonly seeds?: readonly unknown[];
 }
@@ -15,7 +16,16 @@ interface FeedPayload {
 interface StoredFeedEnvelope<T> {
   readonly updatedAt: string;
   readonly fetchedAtMs: number;
+  readonly source?: "live" | "bundled" | "cache";
   readonly data: readonly T[];
+}
+
+export type EphemerisSourceKind = "live" | "cache" | "bundled" | "fallback";
+
+export interface EphemerisFeedResult<T> {
+  readonly data: readonly T[];
+  readonly updatedAtMs: number | null;
+  readonly source: EphemerisSourceKind;
 }
 
 interface NativeEphemerisWindow extends Window {
@@ -58,6 +68,7 @@ function readStoredEnvelope<T>(
       const parsed = JSON.parse(raw) as {
         readonly updatedAt?: string;
         readonly fetchedAtMs?: number;
+        readonly source?: string;
         readonly data?: readonly T[];
         readonly records?: readonly T[];
         readonly seeds?: readonly T[];
@@ -75,10 +86,12 @@ function readStoredEnvelope<T>(
         typeof parsed.fetchedAtMs === "number" && Number.isFinite(parsed.fetchedAtMs)
           ? parsed.fetchedAtMs
           : 0;
+      const source = parsed.source === "live" || parsed.source === "bundled" ? parsed.source : "cache";
       if (!best || parseUpdatedAtMs(updatedAt) >= parseUpdatedAtMs(best.updatedAt)) {
         best = {
           updatedAt,
           fetchedAtMs: Math.max(fetchedAtMs, best?.fetchedAtMs ?? 0),
+          source,
           data: list
         };
       }
@@ -107,10 +120,12 @@ function persistEnvelope(
   storageKey: string,
   nativeKind: "tle" | "comets",
   updatedAt: string,
-  data: readonly unknown[]
+  data: readonly unknown[],
+  fetchedAtMs: number,
+  source: "live" | "bundled" | "cache"
 ): void {
   if (typeof window === "undefined" || data.length === 0) return;
-  const serialized = JSON.stringify({ updatedAt, fetchedAtMs: Date.now(), data });
+  const serialized = JSON.stringify({ updatedAt, fetchedAtMs, source, data });
   try {
     window.localStorage.setItem(storageKey, serialized);
   } catch {
@@ -147,8 +162,23 @@ async function fetchJsonWithTimeout(url: string, signal: AbortSignal): Promise<u
 }
 
 export function getInitialCachedTles(): readonly TleRecord[] {
+  return getInitialCachedTlesWithMeta().data;
+}
+
+export function getInitialCachedTlesWithMeta(): EphemerisFeedResult<TleRecord> {
   const stored = readStoredEnvelope<TleRecord>(TLE_STORAGE_KEY, "tle");
-  return stored ? stored.data : FALLBACK_TLE_RECORDS;
+  if (stored) {
+    return {
+      data: stored.data,
+      updatedAtMs: parseUpdatedAtMs(stored.updatedAt) || null,
+      source: stored.source ?? "cache"
+    };
+  }
+  return {
+    data: FALLBACK_TLE_RECORDS,
+    updatedAtMs: null,
+    source: "fallback"
+  };
 }
 
 export function getInitialCachedComets(): readonly CometSeed[] {
@@ -157,21 +187,55 @@ export function getInitialCachedComets(): readonly CometSeed[] {
 }
 
 async function fetchLatestFeed<T>(options: {
-  readonly candidates: readonly string[];
+  readonly remoteCandidates: readonly string[];
+  readonly bundledUrl: string;
   readonly storageKey: string;
   readonly nativeKind: "tle" | "comets";
   readonly fieldKey: "records" | "seeds";
   readonly signal: AbortSignal;
-}): Promise<readonly T[] | null> {
-  const { candidates, storageKey, nativeKind, fieldKey, signal } = options;
+  readonly forceRefresh?: boolean;
+  readonly onSeed?: (result: EphemerisFeedResult<T>) => void;
+}): Promise<EphemerisFeedResult<T> | null> {
+  const { remoteCandidates, bundledUrl, storageKey, nativeKind, fieldKey, signal, forceRefresh = false, onSeed } = options;
   const cached = readStoredEnvelope<T>(storageKey, nativeKind);
-  if (cached && cached.fetchedAtMs > 0 && Date.now() - cached.fetchedAtMs < SYNC_COOLDOWN_MS) {
-    return cached.data;
+  if (
+    !forceRefresh &&
+    cached &&
+    cached.fetchedAtMs > 0 &&
+    Date.now() - cached.fetchedAtMs < SYNC_COOLDOWN_MS
+  ) {
+    return {
+      data: cached.data,
+      updatedAtMs: parseUpdatedAtMs(cached.updatedAt) || null,
+      source: cached.source ?? "cache"
+    };
   }
 
-  const cachedTime = parseUpdatedAtMs(cached?.updatedAt);
+  let activeBest: StoredFeedEnvelope<T> | null = cached;
+  let activeTime = parseUpdatedAtMs(activeBest?.updatedAt);
 
-  for (const url of candidates) {
+  // Seed immediately from local bundled JSON when cache is empty so offline users do not wait for remote timeouts.
+  if (!activeBest && !signal.aborted) {
+    const rawBundled = await fetchJsonWithTimeout(bundledUrl, signal);
+    if (rawBundled && typeof rawBundled === "object") {
+      const payload = rawBundled as FeedPayload;
+      const list = fieldKey === "records" ? payload.records : payload.seeds;
+      if (Array.isArray(list) && list.length > 0) {
+        const updatedAt = payload.updatedAt ?? "";
+        const items = list as readonly T[];
+        activeBest = { updatedAt, fetchedAtMs: 0, source: "bundled", data: items };
+        activeTime = parseUpdatedAtMs(updatedAt);
+        persistEnvelope(storageKey, nativeKind, updatedAt, items, 0, "bundled");
+        onSeed?.({
+          data: items,
+          updatedAtMs: activeTime || null,
+          source: "bundled"
+        });
+      }
+    }
+  }
+
+  for (const url of remoteCandidates) {
     if (signal.aborted) return null;
     const raw = await fetchJsonWithTimeout(url, signal);
     if (!raw || typeof raw !== "object") continue;
@@ -182,41 +246,69 @@ async function fetchLatestFeed<T>(options: {
 
     const updatedAt = payload.updatedAt ?? new Date().toISOString();
     const remoteTime = parseUpdatedAtMs(updatedAt);
-    if (!cached || remoteTime >= cachedTime) {
-      persistEnvelope(storageKey, nativeKind, updatedAt, items);
-      return items;
+    const nowMs = Date.now();
+    if (!activeBest || remoteTime >= activeTime) {
+      persistEnvelope(storageKey, nativeKind, updatedAt, items, nowMs, "live");
+      return {
+        data: items,
+        updatedAtMs: remoteTime || nowMs,
+        source: "live"
+      };
     }
-    persistEnvelope(storageKey, nativeKind, cached.updatedAt, cached.data);
-    return cached.data;
+    persistEnvelope(storageKey, nativeKind, activeBest.updatedAt, activeBest.data, nowMs, "cache");
+    return {
+      data: activeBest.data,
+      updatedAtMs: activeTime || null,
+      source: "cache"
+    };
   }
 
-  return cached ? cached.data : null;
+  if (activeBest) {
+    return {
+      data: activeBest.data,
+      updatedAtMs: activeTime || null,
+      source: activeBest.source ?? "cache"
+    };
+  }
+  return null;
 }
 
-export async function fetchLatestTles(signal: AbortSignal): Promise<readonly TleRecord[] | null> {
-  const candidates = shouldUseBackendApi()
-    ? [apiUrl("/api/tle?group=all"), GITHUB_RAW_TLE_URL, GITHUB_MAIN_TLE_URL, "./data/tle_live.json"]
-    : [GITHUB_RAW_TLE_URL, GITHUB_MAIN_TLE_URL, "./data/tle_live.json"];
+export async function fetchLatestTles(
+  signal: AbortSignal,
+  options?: { readonly forceRefresh?: boolean; readonly onSeed?: (result: EphemerisFeedResult<TleRecord>) => void }
+): Promise<EphemerisFeedResult<TleRecord> | null> {
+  const remoteCandidates = shouldUseBackendApi()
+    ? [apiUrl("/api/tle?group=all"), GITHUB_RAW_TLE_URL, GITHUB_MAIN_TLE_URL]
+    : [GITHUB_RAW_TLE_URL, GITHUB_MAIN_TLE_URL];
 
   return fetchLatestFeed<TleRecord>({
-    candidates,
+    remoteCandidates,
+    bundledUrl: "./data/tle_live.json",
     storageKey: TLE_STORAGE_KEY,
     nativeKind: "tle",
     fieldKey: "records",
-    signal
+    signal,
+    ...(options?.forceRefresh !== undefined ? { forceRefresh: options.forceRefresh } : {}),
+    ...(options?.onSeed ? { onSeed: options.onSeed } : {})
   });
 }
 
-export async function fetchLatestComets(signal: AbortSignal): Promise<readonly CometSeed[] | null> {
-  const candidates = shouldUseBackendApi()
-    ? [apiUrl("/api/comets"), GITHUB_RAW_COMETS_URL, GITHUB_MAIN_COMETS_URL, "./data/comets_live.json"]
-    : [GITHUB_RAW_COMETS_URL, GITHUB_MAIN_COMETS_URL, "./data/comets_live.json"];
+export async function fetchLatestComets(
+  signal: AbortSignal,
+  options?: { readonly forceRefresh?: boolean }
+): Promise<readonly CometSeed[] | null> {
+  const remoteCandidates = shouldUseBackendApi()
+    ? [apiUrl("/api/comets"), GITHUB_RAW_COMETS_URL, GITHUB_MAIN_COMETS_URL]
+    : [GITHUB_RAW_COMETS_URL, GITHUB_MAIN_COMETS_URL];
 
-  return fetchLatestFeed<CometSeed>({
-    candidates,
+  const result = await fetchLatestFeed<CometSeed>({
+    remoteCandidates,
+    bundledUrl: "./data/comets_live.json",
     storageKey: COMETS_STORAGE_KEY,
     nativeKind: "comets",
     fieldKey: "seeds",
-    signal
+    signal,
+    ...(options?.forceRefresh !== undefined ? { forceRefresh: options.forceRefresh } : {})
   });
+  return result ? result.data : null;
 }

@@ -98,6 +98,53 @@ export function formatDsoType(dsoType: string | undefined): string {
   return DSO_TYPE_LABELS[dsoType.toLowerCase()] ?? "Deep-Sky Object";
 }
 
+export function getDsoFilterRecommendation(dsoType: string | undefined): string | null {
+  if (!dsoType) return null;
+  const key = dsoType.toLowerCase();
+  if (key === "en" || key === "snr" || key === "sfr" || key === "bn") {
+    return "Ha / OIII Dual-Band · SII";
+  }
+  if (key === "pn") {
+    return "OIII + Ha Narrowband";
+  }
+  if (
+    key === "gx" ||
+    key === "g" ||
+    key === "s" ||
+    key === "sb" ||
+    key === "s0" ||
+    key === "sd" ||
+    key === "e" ||
+    key === "i" ||
+    key === "oc" ||
+    key === "gc" ||
+    key === "rn"
+  ) {
+    return "Broadband RGB / UV-IR Cut";
+  }
+  return null;
+}
+
+export interface ParsedAngularSize {
+  readonly widthArcmin: number;
+  readonly heightArcmin: number;
+  readonly maxArcmin: number;
+}
+
+export function parseAngularSizeArcmin(dim: string | undefined): ParsedAngularSize | null {
+  if (!dim) return null;
+  const match = /(\d+(?:\.\d+)?)\s*(?:[x×]\s*(\d+(?:\.\d+)?))?/i.exec(dim);
+  if (!match) return null;
+  const w = Number(match[1]);
+  const h = match[2] ? Number(match[2]) : w;
+  if (!Number.isFinite(w) || w <= 0 || !Number.isFinite(h) || h <= 0) return null;
+  return {
+    widthArcmin: w,
+    heightArcmin: h,
+    maxArcmin: Math.max(w, h)
+  };
+}
+
 export function spectralColorHex(spectralType: string | undefined): string {
   const first = spectralType?.trim().charAt(0).toUpperCase();
   switch (first) {

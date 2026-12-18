@@ -15,3 +15,15 @@
 ## ADR-004: Float64 CPU Transforms -> Camera-Relative Float32 GPU
 - **Decision:** Maintain planetary/star world positions in 64-bit doubles on CPU/Workers and upload camera-relative 32-bit offsets to shaders.
 - **Why:** Eliminates vertex shaking/snapping at deep telescope zoom (`FOV < 0.5°`).
+
+## ADR-005: Switchable Desktop HUD Modes (`Sidebar` vs `Dock`) Over Shared Planner Content
+- **Decision:** Keep a single `PlannerWorkspaceContent` module rendered inside both the floating `AstroPlannerPanel` (`Dock` mode / mobile sheet) and the fixed right `DesktopSidebar` (`Sidebar` mode), while omitting touch-only `Gyro` and `Camera AR` controls on desktop.
+- **Why:** Avoids duplicated planning UI and dead sensor buttons on desktop while letting desktop users choose between unobstructed full-bleed canvas (`Dock`) and an always-visible observatory inspector (`Sidebar`).
+
+## ADR-006: Three-State Horizon Ground Mode (`translucent` | `solid` | `off`) & Sub-Horizon Fade
+- **Decision:** Render terrain below `0°` altitude in three switchable modes (`translucent` dimmed horizon, `solid` silhouette, and `off` 360° sky), paired with `subHorizonFade` in `ATMOSPHERE_FRAGMENT_SHADER` and obsidian-pill cardinal markers + sub-horizon Alt/Az grid lines.
+- **Why:** Clamping `max(alt, 0.0)` previously washed sub-horizon space in bright horizon haze; fading scattering below `0°` keeps below-horizon targets legible when inspecting or tracking.
+
+## ADR-007: Immediate Local Ephemeris Seeding & Honest Offline States
+- **Decision:** Seed TLE and comet catalogs from localStorage or bundled `./data/tle_live.json` / `./data/comets_live.json` immediately before background network sync, surface TLE staleness age in the UI, and display explicit unavailable states with retry for weather/space-weather/pass alerts offline.
+- **Why:** Prevents multi-second startup stalls on offline/firewalled networks and avoids misleading users with silent placeholder forecasts or active-looking offline alert toggles.

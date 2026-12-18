@@ -1,6 +1,8 @@
 import {
   CAMERA_SENSOR_PRESETS,
   computeSkyQuaternion,
+  computeVedicPanchang,
+  isIndiaLocation,
   rotateVecByQuaternion,
   unitCartesianToHorizontal,
   type FramingConfig,
@@ -8,26 +10,42 @@ import {
   type PolarScopeAlignment,
   type SkyCultureMode
 } from "@skyra/astro-core";
-import type { GridMode, HipsSurveyBand, HorizonProfile, SkyViewMode } from "@skyra/sky-engine";
+import type { GridMode, GroundMode, HipsSurveyBand, HorizonProfile, SkyViewMode } from "@skyra/sky-engine";
 import { HudButton, HudPanel } from "@skyra/ui";
-import { Check, Compass, Eye, RotateCcw, Share2, X, ZoomIn } from "lucide-react";
+import {
+  Check,
+  Compass,
+  Eye,
+  LayoutGrid,
+  PanelRight,
+  RotateCcw,
+  Share2,
+  X,
+  ZoomIn
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AstroPlannerPanel } from "../features/planner/AstroPlannerPanel.tsx";
+import { AstroPlannerPanel, type UnifiedPlannerTab } from "../features/planner/AstroPlannerPanel.tsx";
 import type { TonightHighlightItem } from "../features/planner/TonightHighlightsSection.tsx";
+import type { PassAlertsMode } from "../features/planner/PlannerWorkspaceContent.tsx";
 import { selectTonightHighlights, type ObservingEquipment } from "../features/planner/tonightHighlights.ts";
 import { ApkUpdateBanner } from "../features/sky-hud/ApkUpdateBanner.tsx";
+import { DesktopSidebar } from "../features/sky-hud/DesktopSidebar.tsx";
+import { GlobalTooltipLayer } from "../features/sky-hud/GlobalTooltipLayer.tsx";
 import { InstallAppBanner } from "../features/sky-hud/InstallAppBanner.tsx";
 import { LocationPopover } from "../features/sky-hud/LocationPopover.tsx";
 import { ObjectInfoCard } from "../features/sky-hud/ObjectInfoCard.tsx";
 import { ObservatoryDock } from "../features/sky-hud/ObservatoryDock.tsx";
 import { OffscreenTargetArrow } from "../features/sky-hud/OffscreenTargetArrow.tsx";
 import { SearchPanel } from "../features/sky-hud/SearchPanel.tsx";
+import { TimeControlPill } from "../features/sky-hud/TimeControlPill.tsx";
 import { useAnimatedPresence } from "../hooks/useAnimatedPresence.ts";
 import { useAstroWeather } from "../hooks/useAstroWeather.ts";
 import { useDeviceSensors } from "../hooks/useDeviceSensors.ts";
+import { useIsDesktop } from "../hooks/useIsMobile.ts";
 import { useSkyraEngine } from "../hooks/useSkyraEngine.ts";
+import { useSpaceWeather } from "../hooks/useSpaceWeather.ts";
 import { useWakeLockAndImmersive } from "../hooks/useWakeLockAndImmersive.ts";
-import { apiUrl } from "../lib/apiClient.ts";
+import { apiUrl, shouldUseBackendApi } from "../lib/apiClient.ts";
 import { triggerHaptic } from "../lib/haptics.ts";
 import {
   loadObservationEntries,
@@ -38,7 +56,8 @@ import {
 import {
   buildShareUrl,
   loadInitialViewPreferences,
-  saveViewPreferences
+  saveViewPreferences,
+  type DesktopHudLayout
 } from "../lib/urlState.ts";
 
 const QUICK_FOV_STOPS = [110, 70, 40, 15, 4] as const;
@@ -80,11 +99,20 @@ export function App() {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const {
     loadState,
+    catalogWarning,
+    tleStatus,
+    refreshTles,
     telemetry,
     selectedObject,
     offscreenGuide,
     enrichedSelection,
+    darknessSummary,
     isTracking,
+    pathVisible,
+    pathMode,
+    customCatalogCount,
+    importCustomCatalog,
+    clearCustomCatalog,
     hasSatellitesLoaded,
     setObserver,
     setTimeConfig,
@@ -108,12 +136,16 @@ export function App() {
     setSensorQuaternion,
     setArMode,
     setFramingConfig,
+    setBottomLeftCardReserved,
     setSkyCulture,
     setHorizonProfile,
+    setGroundMode,
     registerCompassCalibrator,
     flyToTarget,
     zoomToSelected,
     toggleTrackSelected,
+    toggleTargetPath,
+    toggleSolarAnalemma,
     jumpToNextPass,
     jumpToAstroEvent,
     clearSelection,
@@ -139,6 +171,7 @@ export function App() {
     alignAzimuthToTarget,
     resetAzimuthOffset,
     clearNotice,
+    pauseGyro,
     toggleGyro,
     toggleAr
   } = useDeviceSensors({
@@ -150,6 +183,11 @@ export function App() {
   const { immersiveHudHidden, toggleImmersiveHud } = useWakeLockAndImmersive(true, true);
 
   const [nightMode, setNightMode] = useState(initialPrefs.nightMode);
+  const [desktopLayout, setDesktopLayout] = useState<DesktopHudLayout>(initialPrefs.desktopLayout);
+  const [timePaused, setTimePaused] = useState(false);
+  const [timeScaleIdx, setTimeScaleIdx] = useState(0);
+  const isDesktop = useIsDesktop();
+  const sidebarActive = isDesktop && desktopLayout === "sidebar";
   const [gridMode, setGridModeState] = useState<GridMode>(initialPrefs.gridMode);
   const [lastActiveGridMode, setLastActiveGridMode] = useState<Exclude<GridMode, "off">>(
     initialPrefs.gridMode === "off" ? "altaz" : initialPrefs.gridMode
@@ -168,14 +206,22 @@ export function App() {
   const [observerState, setObserverState] = useState<ObserverLocation>(initialPrefs.observer);
   const [locationLabel, setLocationLabel] = useState(initialPrefs.locationLabel);
   const [plannerOpen, setPlannerOpen] = useState(false);
+  const [dockPlannerTab, setDockPlannerTab] = useState<UnifiedPlannerTab>("tonight");
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [gyroHintVisible, setGyroHintVisible] = useState(false);
   const [actionToast, setActionToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const headerRef = useRef<HTMLElement | null>(null);
+  const noteSaveTimersRef = useRef<Map<string, number>>(new Map());
+  const observationEntriesRef = useRef<readonly ObservationEntry[]>([]);
+  observationEntriesRef.current = observationEntries;
   const plannerPresence = useAnimatedPresence(plannerOpen, 380);
   const [displaySelection, setDisplaySelection] = useState(enrichedSelection);
   const selectionPresence = useAnimatedPresence(enrichedSelection !== null, 340);
-  const [passAlertsActive, setPassAlertsActive] = useState(false);
+  const [passAlertsMode, setPassAlertsMode] = useState<PassAlertsMode>("off");
+  const passAlertsActive = passAlertsMode !== "off";
+  const localAlertTimerRef = useRef<number | null>(null);
+  const catalogWarnedRef = useRef(false);
 
   useEffect(() => {
     if (enrichedSelection) {
@@ -195,12 +241,27 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    const timers = noteSaveTimersRef.current;
     return () => {
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
       }
+      if (localAlertTimerRef.current !== null) {
+        window.clearTimeout(localAlertTimerRef.current);
+      }
+      for (const timer of timers.values()) {
+        window.clearTimeout(timer);
+      }
+      timers.clear();
     };
   }, []);
+
+  useEffect(() => {
+    const el = headerRef.current;
+    if (el) {
+      el.inert = immersiveHudHidden;
+    }
+  }, [immersiveHudHidden]);
   const [framing, setFraming] = useState<FramingConfig>(() => {
     const first = CAMERA_SENSOR_PRESETS[0];
     return {
@@ -222,20 +283,43 @@ export function App() {
   });
   const [skyCulture, setSkyCultureState] = useState<SkyCultureMode>(initialPrefs.skyCulture);
   const [horizonProfile, setHorizonProfileState] = useState<HorizonProfile>(initialPrefs.horizonProfile);
+  const [groundMode, setGroundModeState] = useState<GroundMode>(initialPrefs.groundMode);
   const [hipsBand, setHipsBandState] = useState<HipsSurveyBand>(initialPrefs.hipsBand);
   const [shareCopied, setShareCopied] = useState(false);
   const [showPerfOverlay, setShowPerfOverlay] = useState(false);
   const [announcement, setAnnouncement] = useState("");
   const appliedDeepTargetRef = useRef(false);
 
-  const weather = useAstroWeather(observerState, plannerOpen);
-  const moonConditions = plannerOpen ? getMoonConditions() : { phaseFraction: null, altitudeDeg: null };
-  const stationPasses = useMemo(
-    () => (plannerOpen ? getUpcomingStationPasses() : []),
-    [getUpcomingStationPasses, plannerOpen]
+  const ephemerisMinuteBucket = Math.floor(telemetry.simulationTimeMs / 60_000);
+  const indiaMode = useMemo(
+    () => isIndiaLocation(observerState, locationLabel),
+    [locationLabel, observerState]
   );
+  const panchang = useMemo(() => {
+    if (!indiaMode || !Number.isFinite(ephemerisMinuteBucket)) return null;
+    return computeVedicPanchang(new Date(ephemerisMinuteBucket * 60_000 + 30_000));
+  }, [ephemerisMinuteBucket, indiaMode]);
+  const plannerActive = (sidebarActive && !immersiveHudHidden) || plannerPresence.mounted;
+  const weather = useAstroWeather(observerState, plannerActive);
+  const spaceWeather = useSpaceWeather();
+  const moonConditions = plannerActive ? getMoonConditions() : { phaseFraction: null, altitudeDeg: null };
+  const stationPasses = useMemo(() => {
+    if (!plannerActive || !Number.isFinite(ephemerisMinuteBucket) || !Number.isFinite(observerState.latitudeDeg)) {
+      return [];
+    }
+    return getUpcomingStationPasses(indiaMode);
+  }, [ephemerisMinuteBucket, getUpcomingStationPasses, indiaMode, observerState.latitudeDeg, plannerActive]);
+
+  useEffect(() => {
+    if (catalogWarning && !catalogWarnedRef.current) {
+      catalogWarnedRef.current = true;
+      showToast(catalogWarning);
+    }
+  }, [catalogWarning, showToast]);
   const tonightHighlights = useMemo<readonly TonightHighlightItem[]>(() => {
-    if (!plannerOpen) return [];
+    if (!plannerActive || !Number.isFinite(ephemerisMinuteBucket) || !Number.isFinite(observerState.latitudeDeg)) {
+      return [];
+    }
     const allTargets = getAllTargets();
     const moonTarget = allTargets.find((t) => t.id === "moon");
     return selectTonightHighlights(allTargets, {
@@ -243,7 +327,7 @@ export function App() {
       equipment: wizardEquipment,
       moonUnitPosition: moonTarget?.unitPosition ?? null
     });
-  }, [bortleClass, getAllTargets, plannerOpen, wizardEquipment]);
+  }, [bortleClass, ephemerisMinuteBucket, getAllTargets, observerState.latitudeDeg, plannerActive, wizardEquipment]);
 
   const calibrationTarget = useMemo(() => {
     if (!gyroEnabled) return null;
@@ -258,15 +342,546 @@ export function App() {
     const bright = all.find((t) => t.kind === "star" && (t.altitudeDeg ?? -90) > 12);
     return bright ? { name: bright.name, unitPosition: bright.unitPosition } : null;
   }, [getAllTargets, gyroEnabled, selectedObject]);
-  const upcomingEvents = useMemo(
-    () => (plannerOpen ? getUpcomingEvents() : []),
-    [getUpcomingEvents, plannerOpen]
+  const upcomingEvents = useMemo(() => {
+    if (!plannerActive || !Number.isFinite(ephemerisMinuteBucket) || !Number.isFinite(observerState.latitudeDeg)) {
+      return [];
+    }
+    return getUpcomingEvents();
+  }, [ephemerisMinuteBucket, getUpcomingEvents, observerState.latitudeDeg, plannerActive]);
+
+  const polarAlignment = useMemo(() => {
+    if (!plannerActive || !Number.isFinite(ephemerisMinuteBucket) || !Number.isFinite(observerState.latitudeDeg)) {
+      return IDLE_POLAR_ALIGNMENT;
+    }
+    return getPolarAlignment();
+  }, [ephemerisMinuteBucket, getPolarAlignment, observerState.latitudeDeg, plannerActive]);
+
+  const prepareCameraMove = useCallback((): "ar" | "paused_gyro" | "manual" => {
+    if (arEnabled) return "ar";
+    if (gyroEnabled) {
+      pauseGyro();
+      return "paused_gyro";
+    }
+    return "manual";
+  }, [arEnabled, gyroEnabled, pauseGyro]);
+
+  const handleZoomToSelected = useCallback(() => {
+    const targetName = displaySelection?.target.name ?? selectedObject?.name ?? "target";
+    const mode = prepareCameraMove();
+    if (mode === "ar") {
+      triggerHaptic("light");
+      const guideMsg = offscreenGuide
+        ? `Follow arrow to ${offscreenGuide.label} (${String(offscreenGuide.angularDeg)}° away)`
+        : `${targetName} is in view — aim device at target`;
+      showToast(guideMsg);
+      setAnnouncement(guideMsg);
+      return;
+    }
+    zoomToSelected();
+    if (mode === "paused_gyro") {
+      showToast(`Gyro paused — centering on ${targetName}`);
+      setAnnouncement(`Gyro paused and centered on ${targetName}`);
+    }
+  }, [displaySelection, offscreenGuide, prepareCameraMove, selectedObject, showToast, zoomToSelected]);
+
+  const handleToggleTrack = useCallback(() => {
+    const targetName = displaySelection?.target.name ?? selectedObject?.name ?? "target";
+    const mode = prepareCameraMove();
+    if (mode === "ar") {
+      showToast("Turn off AR to lock camera tracking");
+      setAnnouncement("Camera tracking is unavailable while Live AR is active");
+      return;
+    }
+    toggleTrackSelected();
+    if (mode === "paused_gyro") {
+      showToast(`Gyro paused — tracking ${targetName}`);
+      setAnnouncement(`Gyro paused and tracking ${targetName}`);
+    }
+  }, [displaySelection, prepareCameraMove, selectedObject, showToast, toggleTrackSelected]);
+
+  const handleFlyToTarget = useCallback(
+    (target: Parameters<typeof flyToTarget>[0]) => {
+      const mode = prepareCameraMove();
+      flyToTarget(target);
+      if (mode === "ar") {
+        showToast(`AR guide set to ${target.name} — follow arrow`);
+        setAnnouncement(`Selected ${target.name} in AR guide mode`);
+      } else if (mode === "paused_gyro") {
+        showToast(`Gyro paused — centering on ${target.name}`);
+      }
+    },
+    [flyToTarget, prepareCameraMove, showToast]
   );
 
-  const polarAlignment = useMemo(
-    () => (plannerOpen ? getPolarAlignment() : IDLE_POLAR_ALIGNMENT),
-    [getPolarAlignment, plannerOpen]
+  const handleJumpToNextPass = useCallback(
+    (noradId: number, label = "station pass") => {
+      const hadAr = arEnabled;
+      const hadGyro = gyroEnabled && !arEnabled;
+      const ok = jumpToNextPass(noradId, {
+        onPassFound: () => {
+          if (hadGyro) {
+            pauseGyro();
+          }
+        }
+      });
+      if (ok && hadAr) {
+        showToast(`Jumped to ${label} — follow arrow in AR`);
+      } else if (ok && hadGyro) {
+        showToast(`Gyro paused — tracking ${label}`);
+      }
+      setAnnouncement(
+        ok
+          ? `Jumped to next overhead pass for ${label}`
+          : "No upcoming pass above 10 degrees found within 72 hours"
+      );
+    },
+    [arEnabled, gyroEnabled, jumpToNextPass, pauseGyro, showToast]
   );
+
+  const handleUpdateTime = useCallback(
+    (cfg: { readonly simulationTimeMs?: number; readonly timeScale?: number; readonly paused?: boolean }) => {
+      if (cfg.paused !== undefined) setTimePaused(cfg.paused);
+      if (cfg.timeScale !== undefined) {
+        const idx = ([1, 60, 1000, 10000] as const).indexOf(
+          cfg.timeScale as 1 | 60 | 1000 | 10000
+        );
+        if (idx >= 0) setTimeScaleIdx(idx);
+      }
+      setTimeConfig(cfg);
+    },
+    [setTimeConfig]
+  );
+
+  const handleChangeDesktopLayout = useCallback((layout: DesktopHudLayout) => {
+    setDesktopLayout(layout);
+    if (layout === "sidebar") setPlannerOpen(false);
+  }, []);
+
+  const handleUpdateObservationNote = useCallback((id: string, note: string) => {
+    const nextEntries = observationEntriesRef.current.map((e) =>
+      e.id === id ? { ...e, note } : e
+    );
+    const updated = nextEntries.find((e) => e.id === id);
+    if (!updated) return;
+    observationEntriesRef.current = nextEntries;
+    setObservationEntries(nextEntries);
+    const prevTimer = noteSaveTimersRef.current.get(id);
+    if (prevTimer !== undefined) {
+      window.clearTimeout(prevTimer);
+    }
+    const timer = window.setTimeout(() => {
+      noteSaveTimersRef.current.delete(id);
+      void upsertObservationEntry(updated);
+    }, 250);
+    noteSaveTimersRef.current.set(id, timer);
+  }, []);
+
+  const handleDeleteObservation = useCallback((id: string) => {
+    const prevTimer = noteSaveTimersRef.current.get(id);
+    if (prevTimer !== undefined) {
+      window.clearTimeout(prevTimer);
+      noteSaveTimersRef.current.delete(id);
+    }
+    const nextEntries = observationEntriesRef.current.filter((e) => e.id !== id);
+    observationEntriesRef.current = nextEntries;
+    setObservationEntries(nextEntries);
+    void removeObservationEntry(id).then((entries) => {
+      observationEntriesRef.current = entries;
+      setObservationEntries(entries);
+    });
+  }, []);
+
+  const handleCenterObservation = useCallback(
+    (entry: ObservationEntry) => {
+      setViewModeState("sky");
+      const mode = prepareCameraMove();
+      flyToUnitEquatorial(entry.unitPosition, 10);
+      if (mode === "ar") {
+        showToast("Turn off AR to fly directly to logged target");
+      } else if (mode === "paused_gyro") {
+        showToast(`Gyro paused — centering on ${entry.name}`);
+      }
+    },
+    [flyToUnitEquatorial, prepareCameraMove, showToast]
+  );
+
+  const handleAimAtPole = useCallback(() => {
+    setViewModeState("sky");
+    const mode = prepareCameraMove();
+    aimAtCelestialPole();
+    if (mode === "ar") {
+      showToast("Turn off AR to slew to celestial pole");
+      return;
+    }
+    if (mode === "paused_gyro") {
+      showToast("Gyro paused — aimed at celestial pole");
+    }
+    setAnnouncement("Aimed camera at celestial pole for polar alignment");
+  }, [aimAtCelestialPole, prepareCameraMove, showToast]);
+
+  const handleJumpToEvent = useCallback(
+    (event: Parameters<typeof jumpToAstroEvent>[0]) => {
+      setViewModeState("sky");
+      const mode = prepareCameraMove();
+      jumpToAstroEvent(event);
+      if (mode === "ar") {
+        showToast(`Jumped to ${event.title} — follow arrow in AR`);
+      } else if (mode === "paused_gyro") {
+        showToast(`Gyro paused — jumped to ${event.title}`);
+      }
+      setAnnouncement(`Jumped to ${event.title}`);
+    },
+    [jumpToAstroEvent, prepareCameraMove, showToast]
+  );
+
+  const handleEnablePassAlerts = useCallback(async () => {
+    if (localAlertTimerRef.current !== null) {
+      window.clearTimeout(localAlertTimerRef.current);
+      localAlertTimerRef.current = null;
+    }
+    if (passAlertsMode !== "off") {
+      setPassAlertsMode("off");
+      showToast("Station pass alerts turned off");
+      return false;
+    }
+
+    let notifPerm: NotificationPermission =
+      "Notification" in window ? Notification.permission : "denied";
+    if ("Notification" in window && notifPerm === "default") {
+      notifPerm = await Notification.requestPermission().catch(() => "denied");
+    }
+
+    if (shouldUseBackendApi()) {
+      try {
+        const res = await fetch(apiUrl("/api/alerts/subscribe"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            latitudeDeg: observerState.latitudeDeg,
+            longitudeDeg: observerState.longitudeDeg,
+            minAltitudeDeg: 15
+          })
+        });
+        if (res.ok) {
+          setPassAlertsMode("server");
+          showToast("Station pass alerts active");
+          setAnnouncement("Station pass alerts enabled for your location");
+          return true;
+        }
+      } catch {
+        // Fall through to local browser reminder check.
+      }
+    }
+
+    if (notifPerm === "granted") {
+      const nextPass = stationPasses[0];
+      if (nextPass) {
+        const delayMs = nextPass.peakTimeMs - Date.now() - 5 * 60_000;
+        if (delayMs > 0 && delayMs <= 6 * 3_600_000) {
+          localAlertTimerRef.current = window.setTimeout(() => {
+            new Notification(`${nextPass.name} overhead soon`, {
+              body: `Reaches ${nextPass.maxAltitudeDeg.toFixed(0)}° altitude in ~5 min`
+            });
+          }, delayMs);
+        }
+      }
+      setPassAlertsMode("local");
+      showToast("Server offline — local browser alert enabled");
+      setAnnouncement("Local browser station pass alert enabled");
+      return true;
+    }
+
+    showToast("Server alerts offline — allow notifications for local alerts");
+    setAnnouncement("Station pass alerts unavailable offline without notification permission");
+    return false;
+  }, [observerState.latitudeDeg, observerState.longitudeDeg, passAlertsMode, showToast, stationPasses]);
+
+  const handleChangeLocation = useCallback(
+    (loc: ObserverLocation, label: string) => {
+      setObserverState(loc);
+      setLocationLabel(label);
+      setObserver(loc);
+      setAnnouncement(`Observer location changed to ${label}`);
+    },
+    [setObserver]
+  );
+
+  const handleShareLink = useCallback(() => {
+    const url = buildShareUrl({
+      observer: observerState,
+      locationLabel,
+      bortleClass,
+      fovDeg: telemetry.fovDeg,
+      nightMode,
+      ...(selectedObject ? { targetName: selectedObject.name } : {})
+    });
+    const clipboard = navigator.clipboard as Clipboard | undefined;
+    if (clipboard && typeof clipboard.writeText === "function") {
+      void clipboard.writeText(url).catch(() => undefined);
+    }
+    setShareCopied(true);
+    triggerHaptic("success");
+    setAnnouncement("Shareable sky link copied to clipboard");
+    showToast("Share link copied");
+    window.setTimeout(() => {
+      setShareCopied(false);
+    }, 2000);
+  }, [bortleClass, locationLabel, nightMode, observerState, selectedObject, showToast, telemetry.fovDeg]);
+
+  const getSearchTargets = useCallback(() => {
+    const base = getAllTargets();
+    if (!indiaMode || !panchang) return base;
+    const nodeTargets = [panchang.rahu, panchang.ketu].map((node) => ({
+      id: node.name === "Rahu" ? "node-rahu" : "node-ketu",
+      name: `${node.name} (${node.sanskrit})`,
+      subtitle: `Lunar Node · ${node.rashi.name} (${node.nakshatra.name})`,
+      searchHint: `${node.name} ${node.sanskrit} Lunar Node Grahan Vedic India`,
+      kind: "constellation" as const,
+      magnitude: 1.0,
+      unitPosition: node.unitPosition
+    }));
+    return [...nodeTargets, ...base];
+  }, [getAllTargets, indiaMode, panchang]);
+
+  const activeSelection = enrichedSelection ?? displaySelection;
+  const objectInfoActionProps = activeSelection
+    ? {
+        panchang,
+        spaceWeather,
+        isTracking,
+        pathVisible,
+        pathMode,
+        ...(arEnabled ? { trackDisabledReason: "Turn off AR to lock camera tracking" } : {}),
+        isSavedInLog: observationEntries.some((e) => e.id === activeSelection.target.id),
+        currentFovDeg: telemetry.fovDeg,
+        onZoomIn: handleZoomToSelected,
+        onToggleTrack: handleToggleTrack,
+        onTogglePath: toggleTargetPath,
+        onToggleAnalemma: toggleSolarAnalemma,
+        onSaveToLog: () => {
+          const entry: ObservationEntry = {
+            id: activeSelection.target.id,
+            name: activeSelection.target.name,
+            kind: activeSelection.target.kind,
+            raHours: activeSelection.target.raHours,
+            decDeg: activeSelection.target.decDeg,
+            magnitude: activeSelection.target.magnitude,
+            ...(activeSelection.moonSeparationDeg !== undefined
+              ? { moonSeparationDeg: activeSelection.moonSeparationDeg }
+              : {}),
+            unitPosition: activeSelection.target.unitPosition,
+            note: "",
+            savedAtMs: Date.now()
+          };
+          void upsertObservationEntry(entry).then(setObservationEntries);
+          triggerHaptic("success");
+          showToast(`Saved ${activeSelection.target.name} to log`);
+          setAnnouncement(`Saved ${activeSelection.target.name} to observation log`);
+        },
+        onJumpToNextPass: (noradId: number) => {
+          handleJumpToNextPass(noradId, activeSelection.target.name);
+        },
+        onSelectFov: setFovDeg,
+        onClose: clearSelection
+      }
+    : null;
+
+  const sharedWorkspaceProps = {
+    framing,
+    polarAlignment,
+    selection: enrichedSelection,
+    observationEntries,
+    weatherLoading: weather.loading,
+    weatherHours: weather.hours,
+    weatherUnavailable: weather.unavailable,
+    weatherStale: weather.stale,
+    weatherUpdatedAtMs: weather.updatedAtMs,
+    onRetryWeather: weather.retry,
+    moonPhaseFraction: moonConditions.phaseFraction,
+    moonAltitudeDeg: moonConditions.altitudeDeg,
+    bortleClass,
+    observerLatitudeDeg: observerState.latitudeDeg,
+    darknessSummary,
+    spaceWeather,
+    customCatalogCount,
+    onImportCustomCatalog: (rawText: string) => {
+      const result = importCustomCatalog(rawText);
+      if (result.addedCount > 0) {
+        showToast(`Plotted ${String(result.addedCount)} custom targets on sky`);
+      }
+      return result;
+    },
+    onClearCustomCatalog: () => {
+      clearCustomCatalog();
+      showToast("Cleared custom catalog targets");
+    },
+    indiaMode,
+    panchang,
+    onLocatePanchangNode: (node: "rahu" | "ketu") => {
+      if (!panchang) return;
+      const snap = node === "rahu" ? panchang.rahu : panchang.ketu;
+      setViewModeState("sky");
+      handleFlyToTarget({
+        id: node === "rahu" ? "node-rahu" : "node-ketu",
+        name: `${snap.name} (${snap.sanskrit})`,
+        subtitle: `Lunar Node · ${snap.rashi.name}`,
+        kind: "constellation",
+        magnitude: 1.0,
+        unitPosition: snap.unitPosition
+      });
+    },
+    onLocateMoonNakshatra: () => {
+      if (!panchang) return;
+      setViewModeState("sky");
+      setConstellationsEnabled(true);
+      setSkyCultureState("nakshatras");
+      setSkyCulture("nakshatras");
+      handleFlyToTarget({
+        id: `nak-${panchang.moonNakshatra.id}`,
+        name: `${panchang.moonNakshatra.name} (${panchang.moonNakshatra.sanskrit})`,
+        subtitle: `Nakshatra · ${panchang.moonNakshatra.rashi}`,
+        kind: "constellation",
+        magnitude: 2.0,
+        unitPosition: panchang.moonNakshatra.center
+      });
+    },
+    tleStatus,
+    onRefreshTles: async () => {
+      const source = await refreshTles();
+      showToast(
+        source === "live"
+          ? "Live TLE orbital data updated"
+          : "Live TLE unreachable — using cached feed"
+      );
+    },
+    stationPasses,
+    highlights: tonightHighlights,
+    equipment: wizardEquipment,
+    upcomingEvents,
+    alertsActive: passAlertsActive,
+    alertsMode: passAlertsMode,
+    onChangeEquipment: setWizardEquipment,
+    onSelectHighlight: (target: Parameters<typeof flyToTarget>[0]) => {
+      setViewModeState("sky");
+      handleFlyToTarget(target);
+    },
+    onMountPointerChange: setMountCoordinates,
+    onUpdateObservationNote: handleUpdateObservationNote,
+    onDeleteObservation: handleDeleteObservation,
+    onCenterObservation: handleCenterObservation,
+    onAimAtPole: handleAimAtPole,
+    onJumpToEvent: handleJumpToEvent,
+    onEnablePassAlerts: handleEnablePassAlerts,
+    onChangeFraming: setFraming,
+    onFitFramingFov: setFovDeg,
+    onJumpToPass: (noradId: number) => {
+      handleJumpToNextPass(noradId, "next station pass");
+    }
+  };
+
+  const sharedOverlayControlsProps = {
+    labelsEnabled,
+    constellationsEnabled,
+    constellationArtEnabled,
+    gridEnabled: gridMode !== "off",
+    gridMode,
+    skyCulture,
+    horizonProfile,
+    groundMode,
+    viewMode,
+    hipsBand,
+    atmosphereEnabled,
+    satellitesEnabled,
+    nightMode,
+    isDaylight: telemetry.isDaylight,
+    paused: timePaused,
+    scaleIdx: timeScaleIdx,
+    simulationTimeMs: telemetry.simulationTimeMs,
+    lstHours: telemetry.lstHours,
+    starMagOffset,
+    starBrightnessScale,
+    onChangeStarMagOffset: setStarMagOffsetState,
+    onChangeStarBrightnessScale: setStarBrightnessScaleState,
+    onChangeSkyCulture: (culture: SkyCultureMode) => {
+      setSkyCultureState(culture);
+      setSkyCulture(culture);
+    },
+    onChangeHorizonProfile: (profile: HorizonProfile) => {
+      setHorizonProfileState(profile);
+      setHorizonProfile(profile);
+    },
+    onChangeGroundMode: (mode: GroundMode) => {
+      setGroundModeState(mode);
+      setGroundMode(mode);
+      showToast(
+        mode === "translucent"
+          ? "Horizon: Translucent (dimmed sky below)"
+          : mode === "solid"
+            ? "Horizon: Solid ground"
+            : "Horizon: Off (360° sky)"
+      );
+    },
+    onCycleGroundMode: () => {
+      triggerHaptic("light");
+      const next: GroundMode =
+        groundMode === "translucent" ? "solid" : groundMode === "solid" ? "off" : "translucent";
+      setGroundModeState(next);
+      setGroundMode(next);
+      showToast(
+        next === "translucent"
+          ? "Horizon: Translucent (dimmed sky below)"
+          : next === "solid"
+            ? "Horizon: Solid ground"
+            : "Horizon: Off (360° sky)"
+      );
+    },
+    onChangeGridMode: setGridModeState,
+    onChangeViewMode: setViewModeState,
+    onChangeHipsBand: setHipsBandState,
+    onResetToNow: () => {
+      showToast("Reset to live time");
+    },
+    onToggleLabels: () => {
+      triggerHaptic("light");
+      setLabelsEnabled((prev) => !prev);
+    },
+    onToggleConstellations: () => {
+      triggerHaptic("light");
+      setConstellationsEnabled((prev) => !prev);
+    },
+    onToggleConstellationArt: () => {
+      triggerHaptic("light");
+      const next = !constellationArtEnabled;
+      setConstellationArtEnabled(next);
+      showToast(next ? "Constellation artwork on" : "Constellation artwork off");
+    },
+    onToggleGrid: () => {
+      triggerHaptic("light");
+      const next = gridMode === "off" ? lastActiveGridMode : "off";
+      setGridModeState(next);
+      showToast(next === "off" ? "Grid hidden" : "Coordinate grid shown");
+    },
+    onToggleAtmosphere: () => {
+      triggerHaptic("light");
+      setAtmosphereEnabled((prev) => !prev);
+    },
+    onToggleSatellites: () => {
+      triggerHaptic("light");
+      setSatellitesEnabled((prev) => !prev);
+    },
+    onToggleImmersiveHud: () => {
+      triggerHaptic("light");
+      toggleImmersiveHud();
+      showToast("Tap Show HUD to restore controls");
+    },
+    onToggleNightMode: () => {
+      triggerHaptic("light");
+      const next = !nightMode;
+      setNightMode(next);
+      showToast(next ? "Normal night sky preview" : "Daylight sky restored");
+    },
+    onUpdateTime: handleUpdateTime
+  };
 
   useEffect(() => {
     void loadObservationEntries().then(setObservationEntries);
@@ -302,6 +917,10 @@ export function App() {
   }, [horizonProfile, setHorizonProfile]);
 
   useEffect(() => {
+    setGroundMode(groundMode);
+  }, [groundMode, setGroundMode]);
+
+  useEffect(() => {
     setLabelsVisible(labelsEnabled);
   }, [labelsEnabled, setLabelsVisible]);
 
@@ -333,12 +952,17 @@ export function App() {
   }, [adjustAzimuthOffset, registerCompassCalibrator]);
 
   useEffect(() => {
+    setBottomLeftCardReserved(!sidebarActive && selectionPresence.mounted && Boolean(displaySelection));
+  }, [displaySelection, selectionPresence.mounted, setBottomLeftCardReserved, sidebarActive]);
+
+  useEffect(() => {
     saveViewPreferences({
       lat: observerState.latitudeDeg,
       lon: observerState.longitudeDeg,
       label: locationLabel,
       bortle: bortleClass,
       night: nightMode,
+      desktopLayout,
       labels: labelsEnabled,
       constellations: constellationsEnabled,
       constellationArt: constellationArtEnabled,
@@ -347,6 +971,7 @@ export function App() {
       gridMode,
       skyCulture,
       horizonProfile,
+      groundMode,
       hipsBand,
       starMagOffset,
       starBrightnessScale
@@ -356,9 +981,11 @@ export function App() {
     bortleClass,
     constellationArtEnabled,
     constellationsEnabled,
+    desktopLayout,
     gridMode,
     hipsBand,
     horizonProfile,
+    groundMode,
     labelsEnabled,
     locationLabel,
     nightMode,
@@ -490,14 +1117,27 @@ export function App() {
         toggleImmersiveHud();
       } else if (e.key === "a" || e.key === "A") {
         setAtmosphereEnabled((prev) => !prev);
+      } else if (e.key === "u" || e.key === "U") {
+        setGroundModeState((prev) => {
+          const next: GroundMode =
+            prev === "translucent" ? "solid" : prev === "solid" ? "off" : "translucent";
+          showToast(
+            next === "translucent"
+              ? "Horizon: Translucent (dimmed sky below)"
+              : next === "solid"
+                ? "Horizon: Solid ground"
+                : "Horizon: Off (360° sky)"
+          );
+          return next;
+        });
       } else if (e.key === "s" || e.key === "S") {
         setSatellitesEnabled((prev) => !prev);
       } else if (e.key === "y" || e.key === "Y") {
-        void toggleGyro();
+        if (!isDesktop) void toggleGyro();
       } else if (e.key === "r" || e.key === "R") {
-        void toggleAr();
+        if (!isDesktop) void toggleAr();
       } else if (e.key === "p" || e.key === "P") {
-        setPlannerOpen((prev) => !prev);
+        if (!sidebarActive) setPlannerOpen((prev) => !prev);
       } else if (e.key === "AudioVolumeUp" || e.key === "AudioVolumeDown") {
         const next =
           e.key === "AudioVolumeUp"
@@ -523,10 +1163,11 @@ export function App() {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("skyra-hardware-zoom", onHardwareZoom);
     };
-  }, [clearSelection, selectedObject, setFovDeg, showToast, telemetry.fovDeg, telemetry.isDaylight, toggleAr, toggleGyro, toggleImmersiveHud]);
+  }, [clearSelection, isDesktop, lastActiveGridMode, selectedObject, setFovDeg, showToast, sidebarActive, telemetry.fovDeg, telemetry.isDaylight, toggleAr, toggleGyro, toggleImmersiveHud]);
 
   return (
-    <main className="relative h-dvh w-screen overflow-hidden bg-(--skyra-bg-canvas)">
+    <main className="flex h-dvh w-screen overflow-hidden bg-(--skyra-bg-canvas)">
+      <div className="relative h-full min-w-0 flex-1 overflow-hidden">
       <video
         ref={videoRef}
         playsInline
@@ -568,10 +1209,10 @@ export function App() {
 
       {offscreenGuide &&
         viewMode === "sky" &&
-        !plannerOpen &&
+        (!plannerOpen || sidebarActive) &&
         !mobileSearchOpen &&
         !immersiveHudHidden && (
-          <OffscreenTargetArrow guide={offscreenGuide} onFocusTarget={zoomToSelected} />
+          <OffscreenTargetArrow guide={offscreenGuide} onFocusTarget={handleZoomToSelected} />
         )}
 
       <div className="sr-only" aria-live="polite">
@@ -579,9 +1220,11 @@ export function App() {
       </div>
 
       <header
+        ref={headerRef}
+        aria-hidden={immersiveHudHidden}
         className={`${
           immersiveHudHidden ? "pointer-events-none -translate-y-4 opacity-0" : "pointer-events-none opacity-100"
-        } absolute inset-x-0 top-0 z-20 flex items-center justify-between gap-2 pt-[max(0.75rem,env(safe-area-inset-top))] pr-[max(0.75rem,env(safe-area-inset-right))] pb-2 pl-[max(0.75rem,env(safe-area-inset-left))] transition-all duration-300 sm:gap-3 sm:p-5`}
+        } absolute inset-x-0 top-0 z-30 flex items-center justify-between gap-2 pt-[max(0.75rem,env(safe-area-inset-top))] pr-[max(0.75rem,env(safe-area-inset-right))] pb-2 pl-[max(0.75rem,env(safe-area-inset-left))] transition-all duration-300 sm:gap-3 sm:p-5`}
       >
         <div className="pointer-events-auto flex min-w-0 flex-1 items-center gap-1.5 sm:flex-none sm:gap-4">
           <div className="flex min-w-0 items-center gap-1 sm:hidden">
@@ -612,8 +1255,8 @@ export function App() {
             Skyra
           </span>
           <SearchPanel
-            getTargets={getAllTargets}
-            onSelectTarget={flyToTarget}
+            getTargets={getSearchTargets}
+            onSelectTarget={handleFlyToTarget}
             mobileOpen={mobileSearchOpen}
             onMobileOpenChange={setMobileSearchOpen}
           />
@@ -624,47 +1267,62 @@ export function App() {
           )}
         </div>
 
+        {!sidebarActive && (
         <div className="pointer-events-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
+          <div
+            role="group"
+            aria-label="Desktop HUD layout"
+            className="hidden items-center gap-0.5 rounded-(--skyra-radius-pill) border border-(--skyra-border) bg-(--skyra-surface) p-0.5 backdrop-blur-xl lg:inline-flex"
+          >
+            <button
+              type="button"
+              onClick={() => {
+                triggerHaptic("light");
+                handleChangeDesktopLayout("sidebar");
+              }}
+              aria-pressed={desktopLayout === "sidebar"}
+              data-tip="Pin observatory controls to fixed right sidebar"
+              className={`inline-flex min-h-7 items-center gap-1 rounded-(--skyra-radius-pill) px-2.5 py-0.5 text-[11px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-(--skyra-focus-ring) ${
+                desktopLayout === "sidebar"
+                  ? "bg-sky-400/20 text-(--skyra-text-primary)"
+                  : "text-(--skyra-text-muted) hover:text-(--skyra-text-primary)"
+              }`}
+            >
+              <PanelRight size={12} strokeWidth={1.5} aria-hidden="true" />
+              <span>Sidebar</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                triggerHaptic("light");
+                handleChangeDesktopLayout("dock");
+              }}
+              aria-pressed={desktopLayout === "dock"}
+              data-tip="Float compact controls at bottom"
+              className={`inline-flex min-h-7 items-center gap-1 rounded-(--skyra-radius-pill) px-2.5 py-0.5 text-[11px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-(--skyra-focus-ring) ${
+                desktopLayout === "dock"
+                  ? "bg-sky-400/20 text-(--skyra-text-primary)"
+                  : "text-(--skyra-text-muted) hover:text-(--skyra-text-primary)"
+              }`}
+            >
+              <LayoutGrid size={12} strokeWidth={1.5} aria-hidden="true" />
+              <span>Dock</span>
+            </button>
+          </div>
           <LocationPopover
             bortleClass={bortleClass}
             initialLabel={locationLabel}
             initialLocation={observerState}
-            onChangeLocation={(loc, label) => {
-              setObserverState(loc);
-              setLocationLabel(label);
-              setObserver(loc);
-              setAnnouncement(`Observer location changed to ${label}`);
-            }}
+            onChangeLocation={handleChangeLocation}
             onChangeBortle={setBortleState}
           />
           <HudButton
             variant="surface"
             shape="pill"
             className="h-9 min-h-0 w-9 shrink-0 px-0 sm:h-auto sm:min-h-8 sm:w-auto sm:px-3"
-            onClick={() => {
-              const url = buildShareUrl({
-                observer: observerState,
-                locationLabel,
-                bortleClass,
-                fovDeg: telemetry.fovDeg,
-                nightMode,
-                ...(selectedObject ? { targetName: selectedObject.name } : {})
-              });
-              window.history.replaceState(null, "", url);
-              const clipboard = navigator.clipboard as Clipboard | undefined;
-              if (clipboard && typeof clipboard.writeText === "function") {
-                void clipboard.writeText(url).catch(() => undefined);
-              }
-              setShareCopied(true);
-              triggerHaptic("success");
-              setAnnouncement("Shareable sky link copied to clipboard");
-              showToast("Share link copied");
-              window.setTimeout(() => {
-                setShareCopied(false);
-              }, 2000);
-            }}
+            onClick={handleShareLink}
             aria-label="Copy shareable sky link"
-            title="Share deep link"
+            data-tip="Copy shareable sky link (site, target, FOV & time)"
           >
             {shareCopied ? (
               <Check size={14} strokeWidth={1.5} className="text-emerald-400" aria-hidden="true" />
@@ -674,14 +1332,21 @@ export function App() {
             <span className="hidden sm:inline">{shareCopied ? "Copied" : "Share"}</span>
           </HudButton>
         </div>
+        )}
       </header>
 
       <p
         aria-label="Camera orientation telemetry"
-        className={`${plannerOpen ? "hidden" : "hidden sm:block lg:hidden"} pointer-events-none absolute top-16 left-5 rounded-(--skyra-radius-pill) border border-(--skyra-border) bg-(--skyra-surface) px-3 py-1 text-[10px] font-medium tabular-nums tracking-wide text-(--skyra-text-secondary) backdrop-blur-xl`}
+        className={`${plannerOpen || immersiveHudHidden ? "hidden" : "hidden sm:block lg:hidden"} pointer-events-none absolute top-16 left-5 rounded-(--skyra-radius-pill) border border-(--skyra-border) bg-(--skyra-surface) px-3 py-1 text-[10px] font-medium tabular-nums tracking-wide text-(--skyra-text-secondary) backdrop-blur-xl`}
       >
-        Alt {formatSignedDeg(telemetry.altitudeDeg)}° · Az {formatSignedDeg(telemetry.azimuthDeg)}° · FOV{" "}
-        {telemetry.fovDeg < 1 ? telemetry.fovDeg.toFixed(2) : telemetry.fovDeg.toFixed(1)}°
+        {viewMode === "orrery" ? (
+          "3D Orrery · Heliocentric View"
+        ) : (
+          <>
+            Alt {formatSignedDeg(telemetry.altitudeDeg)}° · Az {formatSignedDeg(telemetry.azimuthDeg)}° · FOV{" "}
+            {telemetry.fovDeg < 1 ? telemetry.fovDeg.toFixed(2) : telemetry.fovDeg.toFixed(1)}°
+          </>
+        )}
       </p>
 
       {(viewMode === "orrery" || gyroEnabled || sensorNotice) && (
@@ -776,7 +1441,7 @@ export function App() {
         </div>
       )}
 
-      {plannerPresence.mounted && (
+      {!sidebarActive && plannerPresence.mounted && (
         <div className="fixed inset-0 z-40 flex items-end justify-center sm:pointer-events-none sm:absolute sm:inset-auto sm:top-18 sm:right-5 sm:z-20 sm:block">
           <div
             aria-hidden="true"
@@ -803,108 +1468,14 @@ export function App() {
             }`}
           >
             <AstroPlannerPanel
-            framing={framing}
-            polarAlignment={polarAlignment}
-            selection={enrichedSelection}
-            observationEntries={observationEntries}
-            weatherLoading={weather.loading}
-            weatherHours={weather.hours}
-            weatherUnavailable={weather.unavailable}
-            moonPhaseFraction={moonConditions.phaseFraction}
-            moonAltitudeDeg={moonConditions.altitudeDeg}
-            stationPasses={stationPasses}
-            highlights={tonightHighlights}
-            equipment={wizardEquipment}
-            bortleClass={bortleClass}
-            upcomingEvents={upcomingEvents}
-            skyCulture={skyCulture}
-            constellationArtEnabled={constellationArtEnabled}
-            horizonProfile={horizonProfile}
-            gridMode={gridMode}
-            viewMode={viewMode}
-            hipsBand={hipsBand}
-            starMagOffset={starMagOffset}
-            starBrightnessScale={starBrightnessScale}
-            alertsActive={passAlertsActive}
-            onChangeStarMagOffset={setStarMagOffsetState}
-            onChangeStarBrightnessScale={setStarBrightnessScaleState}
-            onChangeEquipment={setWizardEquipment}
-            onSelectHighlight={(target) => {
-              setViewModeState("sky");
-              flyToTarget(target);
-            }}
-            onChangeSkyCulture={(culture) => {
-              setSkyCultureState(culture);
-              setSkyCulture(culture);
-            }}
-            onToggleConstellationArt={() => {
-              setConstellationArtEnabled((prev) => !prev);
-            }}
-            onChangeHorizonProfile={(profile) => {
-              setHorizonProfileState(profile);
-              setHorizonProfile(profile);
-            }}
-            onChangeGridMode={setGridModeState}
-            onChangeViewMode={setViewModeState}
-            onChangeHipsBand={setHipsBandState}
-            onMountPointerChange={setMountCoordinates}
-            onUpdateObservationNote={(id, note) => {
-              const targetEntry = observationEntries.find((e) => e.id === id);
-              if (!targetEntry) return;
-              void upsertObservationEntry({ ...targetEntry, note }).then(setObservationEntries);
-            }}
-            onDeleteObservation={(id) => {
-              void removeObservationEntry(id).then(setObservationEntries);
-            }}
-            onCenterObservation={(entry) => {
-              setViewModeState("sky");
-              flyToUnitEquatorial(entry.unitPosition, 10);
-            }}
-            onAimAtPole={() => {
-              setViewModeState("sky");
-              aimAtCelestialPole();
-              setAnnouncement("Aimed camera at celestial pole for polar alignment");
-            }}
-            onJumpToEvent={(event) => {
-              setViewModeState("sky");
-              jumpToAstroEvent(event);
-              setAnnouncement(`Jumped to ${event.title}`);
-            }}
-            onEnablePassAlerts={async () => {
-              if ("Notification" in window && Notification.permission === "default") {
-                await Notification.requestPermission().catch(() => "default");
-              }
-              try {
-                await fetch(apiUrl("/api/alerts/subscribe"), {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({
-                    latitudeDeg: observerState.latitudeDeg,
-                    longitudeDeg: observerState.longitudeDeg,
-                    minAltitudeDeg: 15
-                  })
-                });
-              } catch {
-                // Local pass alert state remains active offline.
-              }
-              setPassAlertsActive(true);
-              setAnnouncement("Station pass alerts enabled for your location");
-              return true;
-            }}
-            onChangeFraming={setFraming}
-            onFitFramingFov={setFovDeg}
-            onJumpToPass={(noradId) => {
-              const ok = jumpToNextPass(noradId);
-              setAnnouncement(
-                ok
-                  ? "Jumped to next station pass"
-                  : "No station pass above 10 degrees found within 72 hours"
-              );
-            }}
-            onClose={() => {
-              setPlannerOpen(false);
-            }}
-          />
+              {...sharedWorkspaceProps}
+              activeTab={dockPlannerTab}
+              skyOptions={sharedOverlayControlsProps}
+              onChangeTab={setDockPlannerTab}
+              onClose={() => {
+                setPlannerOpen(false);
+              }}
+            />
           </div>
         </div>
       )}
@@ -926,8 +1497,8 @@ export function App() {
           </HudButton>
         </div>
       ) : (
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 flex flex-col gap-2.5 px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:gap-3 sm:px-5 sm:pb-5">
-        {selectionPresence.mounted && displaySelection && (
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-col gap-2.5 px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:gap-3 sm:px-5 sm:pb-5">
+        {!sidebarActive && selectionPresence.mounted && displaySelection && objectInfoActionProps && (
           <div
             style={{
               transform: selectionPresence.visible
@@ -942,42 +1513,8 @@ export function App() {
             }`}
           >
             <ObjectInfoCard
+              {...objectInfoActionProps}
               selection={displaySelection}
-              isTracking={isTracking}
-              isSavedInLog={observationEntries.some((e) => e.id === displaySelection.target.id)}
-              currentFovDeg={telemetry.fovDeg}
-              onZoomIn={zoomToSelected}
-              onToggleTrack={toggleTrackSelected}
-              onSaveToLog={() => {
-                const entry: ObservationEntry = {
-                  id: displaySelection.target.id,
-                  name: displaySelection.target.name,
-                  kind: displaySelection.target.kind,
-                  raHours: displaySelection.target.raHours,
-                  decDeg: displaySelection.target.decDeg,
-                  magnitude: displaySelection.target.magnitude,
-                  ...(displaySelection.moonSeparationDeg !== undefined
-                    ? { moonSeparationDeg: displaySelection.moonSeparationDeg }
-                    : {}),
-                  unitPosition: displaySelection.target.unitPosition,
-                  note: "",
-                  savedAtMs: Date.now()
-                };
-                void upsertObservationEntry(entry).then(setObservationEntries);
-                triggerHaptic("success");
-                showToast(`Saved ${displaySelection.target.name} to log`);
-                setAnnouncement(`Saved ${displaySelection.target.name} to observation log`);
-              }}
-              onJumpToNextPass={(noradId) => {
-                const ok = jumpToNextPass(noradId);
-                setAnnouncement(
-                  ok
-                    ? `Jumped to next overhead pass for ${displaySelection.target.name}`
-                    : `No upcoming pass above 10 degrees found within 72 hours`
-                );
-              }}
-              onSelectFov={setFovDeg}
-              onClose={clearSelection}
             />
           </div>
         )}
@@ -989,70 +1526,33 @@ export function App() {
           </>
         )}
 
-        <div className="flex flex-col items-center justify-between gap-3 lg:flex-row lg:items-end lg:gap-4">
+        <div className="flex flex-col items-center justify-between gap-3 md:flex-row md:items-end md:justify-center md:gap-2.5 lg:justify-between lg:gap-4">
           <p
             aria-label="Camera center orientation telemetry"
+            data-tip="Camera center Altitude, Azimuth & Field of View"
             className="hidden shrink-0 whitespace-nowrap rounded-full border border-(--skyra-border) bg-(--skyra-surface-elevated) px-2.5 py-1 text-[11px] font-medium tabular-nums tracking-wide text-(--skyra-text-secondary) backdrop-blur-md lg:order-1 lg:block"
           >
-            View Alt {formatSignedDeg(telemetry.altitudeDeg)}° · Az {formatSignedDeg(telemetry.azimuthDeg)}° · FOV{" "}
-            {telemetry.fovDeg < 1 ? telemetry.fovDeg.toFixed(2) : telemetry.fovDeg.toFixed(1)}°
-            {telemetry.fovDeg < 18 ? ` · ${formatOpticsEquiv(telemetry.fovDeg)}` : ""}
+            {viewMode === "orrery" ? (
+              "3D Orrery · Heliocentric View"
+            ) : (
+              <>
+                View Alt {formatSignedDeg(telemetry.altitudeDeg)}° · Az {formatSignedDeg(telemetry.azimuthDeg)}° · FOV{" "}
+                {telemetry.fovDeg < 1 ? telemetry.fovDeg.toFixed(2) : telemetry.fovDeg.toFixed(1)}°
+                {telemetry.fovDeg < 18 ? ` · ${formatOpticsEquiv(telemetry.fovDeg)}` : ""}
+              </>
+            )}
           </p>
 
-          <div className="order-1 flex w-full min-w-0 max-w-full justify-center lg:order-2 lg:flex-1 lg:justify-center">
+          {!sidebarActive && (
+          <div className="order-1 flex w-full min-w-0 max-w-full justify-center md:w-auto lg:order-2 lg:flex-1 lg:justify-center">
             <ObservatoryDock
-              labelsEnabled={labelsEnabled}
-              constellationsEnabled={constellationsEnabled}
-              constellationArtEnabled={constellationArtEnabled}
-              gridEnabled={gridMode !== "off"}
-              atmosphereEnabled={atmosphereEnabled}
-              satellitesEnabled={satellitesEnabled}
+              {...sharedOverlayControlsProps}
               gyroEnabled={gyroEnabled}
               arEnabled={arEnabled}
-              immersiveHudHidden={immersiveHudHidden}
               plannerOpen={plannerOpen}
-              nightMode={nightMode}
-              isDaylight={telemetry.isDaylight}
-              simulationTimeMs={telemetry.simulationTimeMs}
-              lstHours={telemetry.lstHours}
-              starMagOffset={starMagOffset}
-              starBrightnessScale={starBrightnessScale}
-              onChangeStarMagOffset={setStarMagOffsetState}
-              onChangeStarBrightnessScale={setStarBrightnessScaleState}
               onOpenSearch={() => {
                 triggerHaptic("light");
                 setMobileSearchOpen(true);
-              }}
-              onResetToNow={() => {
-                showToast("Reset to live time");
-              }}
-              onToggleLabels={() => {
-                triggerHaptic("light");
-                setLabelsEnabled((prev) => !prev);
-              }}
-              onToggleConstellations={() => {
-                triggerHaptic("light");
-                setConstellationsEnabled((prev) => !prev);
-              }}
-              onToggleConstellationArt={() => {
-                triggerHaptic("light");
-                const next = !constellationArtEnabled;
-                setConstellationArtEnabled(next);
-                showToast(next ? "Constellation artwork on" : "Constellation artwork off");
-              }}
-              onToggleGrid={() => {
-                triggerHaptic("light");
-                const next = gridMode === "off" ? lastActiveGridMode : "off";
-                setGridModeState(next);
-                showToast(next === "off" ? "Grid hidden" : "Coordinate grid shown");
-              }}
-              onToggleAtmosphere={() => {
-                triggerHaptic("light");
-                setAtmosphereEnabled((prev) => !prev);
-              }}
-              onToggleSatellites={() => {
-                triggerHaptic("light");
-                setSatellitesEnabled((prev) => !prev);
               }}
               onToggleGyro={() => {
                 triggerHaptic("medium");
@@ -1062,26 +1562,26 @@ export function App() {
                 triggerHaptic("medium");
                 void toggleAr();
               }}
-              onToggleImmersiveHud={() => {
-                triggerHaptic("light");
-                toggleImmersiveHud();
-                showToast("Tap Show HUD to restore controls");
-              }}
               onTogglePlanner={() => {
                 triggerHaptic("light");
                 setPlannerOpen((prev) => !prev);
               }}
-              onToggleNightMode={() => {
-                triggerHaptic("light");
-                const next = !nightMode;
-                setNightMode(next);
-                showToast(next ? "Normal night sky preview" : "Daylight sky restored");
-              }}
-              onUpdateTime={setTimeConfig}
             />
           </div>
+          )}
 
-          <div className="hidden w-48 shrink-0 2xl:order-3 2xl:block" aria-hidden="true" />
+          {!sidebarActive && (
+            <div className="lg:order-3">
+              <TimeControlPill
+                simulationTimeMs={telemetry.simulationTimeMs}
+                lstHours={telemetry.lstHours}
+                paused={timePaused}
+                scaleIdx={timeScaleIdx}
+                onUpdateTime={handleUpdateTime}
+                onResetToNow={sharedOverlayControlsProps.onResetToNow}
+              />
+            </div>
+          )}
         </div>
         </div>
       )}
@@ -1090,7 +1590,7 @@ export function App() {
         <div
           role="status"
           aria-live="polite"
-          className="pointer-events-none fixed inset-x-0 bottom-[max(8.75rem,calc(env(safe-area-inset-bottom)+8.25rem))] z-30 flex justify-center px-3 sm:bottom-20"
+          className="pointer-events-none absolute inset-x-0 bottom-[max(11.25rem,calc(env(safe-area-inset-bottom)+10.75rem))] z-40 flex justify-center px-3 sm:bottom-24"
         >
           <HudPanel
             variant="pill"
@@ -1104,11 +1604,40 @@ export function App() {
       {loadState.status === "error" && (
         <div
           role="alert"
-          className="absolute bottom-24 left-1/2 -translate-x-1/2 rounded-(--skyra-radius-control) border border-(--skyra-danger-border) bg-(--skyra-surface-elevated) px-4 py-2.5 text-xs text-(--skyra-danger-text) backdrop-blur-xl"
+          className="absolute bottom-24 left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 rounded-(--skyra-radius-control) border border-(--skyra-danger-border) bg-(--skyra-surface-elevated) px-4 py-2.5 text-xs text-(--skyra-danger-text) backdrop-blur-xl"
         >
-          {loadState.message} — run <code>pnpm data:compile</code> to generate binary star data.
+          <span>{loadState.message} — ensure binary catalog files are available.</span>
+          <HudButton
+            variant="surface"
+            shape="pill"
+            className="min-h-7 gap-1 border-(--skyra-danger-border) px-2.5 text-[11px] text-(--skyra-danger-text)"
+            onClick={() => {
+              window.location.reload();
+            }}
+          >
+            <RotateCcw size={12} strokeWidth={1.5} aria-hidden="true" />
+            Retry
+          </HudButton>
         </div>
       )}
+      </div>
+
+      {sidebarActive && !immersiveHudHidden && (
+        <DesktopSidebar
+          {...sharedWorkspaceProps}
+          {...sharedOverlayControlsProps}
+          locationLabel={locationLabel}
+          bortleClass={bortleClass}
+          observerLocation={observerState}
+          shareCopied={shareCopied}
+          objectInfoProps={objectInfoActionProps}
+          onChangeLocation={handleChangeLocation}
+          onChangeBortle={setBortleState}
+          onShareLink={handleShareLink}
+          onChangeDesktopLayout={handleChangeDesktopLayout}
+        />
+      )}
+      <GlobalTooltipLayer />
     </main>
   );
 }

@@ -6,6 +6,7 @@ import {
 } from "../shaders/atmosphere.ts";
 
 export type HorizonProfile = "rural" | "mountain" | "urban" | "flat";
+export type GroundMode = "translucent" | "solid" | "off";
 
 function horizonProfileCode(profile: HorizonProfile): number {
   switch (profile) {
@@ -36,7 +37,8 @@ export class AtmosphereDome {
       uNightMode: { value: 0 },
       uAtmosphereEnabled: { value: 1 },
       uHorizonProfile: { value: 0 },
-      uZoomGroundOpacity: { value: 1 }
+      uZoomGroundOpacity: { value: 1 },
+      uGroundAlpha: { value: 0.56 }
     };
 
     this.geometry = new SphereGeometry(140, 48, 32);
@@ -60,7 +62,7 @@ export class AtmosphereDome {
       uniforms
     });
     this.groundMesh = new Mesh(this.groundGeometry, this.groundMaterial);
-    this.groundMesh.renderOrder = 4;
+    this.groundMesh.renderOrder = 8;
 
     this.group.add(this.mesh);
     this.group.add(this.groundMesh);
@@ -72,9 +74,14 @@ export class AtmosphereDome {
     atmosphereEnabled: boolean,
     nightMode: boolean,
     horizonProfile: HorizonProfile = "rural",
-    zoomGroundOpacity = 1
+    zoomGroundOpacity = 1,
+    groundMode: GroundMode = "translucent"
   ): void {
-    this.groundMesh.visible = atmosphereEnabled;
+    this.groundMesh.visible = groundMode !== "off";
+    const groundAlpha = groundMode === "solid" ? 1.0 : groundMode === "translucent" ? 0.54 : 0.0;
+    if (this.material.uniforms["uGroundAlpha"]) {
+      this.material.uniforms["uGroundAlpha"].value = groundAlpha;
+    }
     const sunUniform = this.material.uniforms["uSunDir"];
     if (sunUniform?.value instanceof Vector3) {
       sunUniform.value.copy(sunDirWorld).normalize();
