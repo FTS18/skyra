@@ -2,6 +2,7 @@ import type { SkyCultureMode } from "@skyra/astro-core";
 import type { GridMode, HipsSurveyBand, HorizonProfile, SkyViewMode } from "@skyra/sky-engine";
 import { HudButton } from "@skyra/ui";
 import { Compass, Layers, Orbit, Sparkles } from "lucide-react";
+import { StarLimitSliders } from "../sky-hud/StarLimitSliders.tsx";
 
 export interface SkyOptionsSectionProps {
   readonly skyCulture: SkyCultureMode;
@@ -10,6 +11,10 @@ export interface SkyOptionsSectionProps {
   readonly gridMode: GridMode;
   readonly viewMode: SkyViewMode;
   readonly hipsBand: HipsSurveyBand;
+  readonly starMagOffset: number;
+  readonly starBrightnessScale: number;
+  readonly onChangeStarMagOffset: (offset: number) => void;
+  readonly onChangeStarBrightnessScale: (scale: number) => void;
   readonly onChangeSkyCulture: (culture: SkyCultureMode) => void;
   readonly onToggleConstellationArt: () => void;
   readonly onChangeHorizonProfile: (profile: HorizonProfile) => void;
@@ -54,6 +59,10 @@ export function SkyOptionsSection({
   gridMode,
   viewMode,
   hipsBand,
+  starMagOffset,
+  starBrightnessScale,
+  onChangeStarMagOffset,
+  onChangeStarBrightnessScale,
   onChangeSkyCulture,
   onToggleConstellationArt,
   onChangeHorizonProfile,
@@ -188,6 +197,13 @@ export function SkyOptionsSection({
           ))}
         </div>
       </div>
+
+      <StarLimitSliders
+        magOffset={starMagOffset}
+        brightnessScale={starBrightnessScale}
+        onChangeMagOffset={onChangeStarMagOffset}
+        onChangeBrightnessScale={onChangeStarBrightnessScale}
+      />
     </section>
   );
 }

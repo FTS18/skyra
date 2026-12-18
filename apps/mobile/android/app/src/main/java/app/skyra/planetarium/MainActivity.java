@@ -1,7 +1,11 @@
 package app.skyra.planetarium;
 
+import android.content.Context;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.os.VibratorManager;
 import android.view.HapticFeedbackConstants;
 import android.view.KeyEvent;
 import android.view.WindowManager;
@@ -27,6 +31,7 @@ public class MainActivity extends BridgeActivity {
 
     WebView webView = getBridge() != null ? getBridge().getWebView() : null;
     if (webView != null) {
+      webView.setHapticFeedbackEnabled(true);
       webView.addJavascriptInterface(new SkyraNativeBridge(), "SkyraNative");
     }
 
@@ -120,16 +125,64 @@ public class MainActivity extends BridgeActivity {
     @JavascriptInterface
     public void triggerHaptic(String kind) {
       runOnUiThread(() -> {
+        try {
+          Vibrator vibrator = null;
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            VibratorManager vm =
+                (VibratorManager) getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+            if (vm != null) {
+              vibrator = vm.getDefaultVibrator();
+            }
+          } else {
+            vibrator = resolveLegacyVibrator();
+          }
+
+          if (vibrator != null && vibrator.hasVibrator()) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+              if ("success".equals(kind)) {
+                vibrator.vibrate(
+                    VibrationEffect.createWaveform(new long[] {0, 18, 42, 24}, -1));
+              } else {
+                int effect = "medium".equals(kind)
+                    ? VibrationEffect.EFFECT_CLICK
+                    : VibrationEffect.EFFECT_TICK;
+                vibrator.vibrate(VibrationEffect.createPredefined(effect));
+              }
+              return;
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+              long ms = "medium".equals(kind) || "success".equals(kind) ? 30L : 20L;
+              int amp = "medium".equals(kind) || "success".equals(kind) ? 165 : 100;
+              vibrator.vibrate(VibrationEffect.createOneShot(ms, amp));
+              return;
+            }
+            vibrateLegacy(vibrator, "medium".equals(kind) || "success".equals(kind) ? 30L : 20L);
+            return;
+          }
+        } catch (Exception ignored) {
+          // Fall back to view haptic feedback if hardware Vibrator lookup fails.
+        }
+
         WebView webView = getBridge() != null ? getBridge().getWebView() : null;
         if (webView == null) return;
-        int code = HapticFeedbackConstants.CLOCK_TICK;
+        int code = HapticFeedbackConstants.KEYBOARD_TAP;
         if ("success".equals(kind) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
           code = HapticFeedbackConstants.CONFIRM;
         } else if ("medium".equals(kind) || "success".equals(kind)) {
           code = HapticFeedbackConstants.CONTEXT_CLICK;
         }
-        webView.performHapticFeedback(code);
+        webView.performHapticFeedback(code, HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING);
       });
+    }
+
+    @SuppressWarnings("deprecation")
+    private Vibrator resolveLegacyVibrator() {
+      return (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+    }
+
+    @SuppressWarnings("deprecation")
+    private void vibrateLegacy(Vibrator vibrator, long ms) {
+      vibrator.vibrate(ms);
     }
   }
 }

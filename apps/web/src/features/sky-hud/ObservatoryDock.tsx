@@ -47,6 +47,10 @@ export interface ObservatoryDockProps {
   readonly isDaylight?: boolean;
   readonly simulationTimeMs: number;
   readonly lstHours: number;
+  readonly starMagOffset: number;
+  readonly starBrightnessScale: number;
+  readonly onChangeStarMagOffset: (offset: number) => void;
+  readonly onChangeStarBrightnessScale: (scale: number) => void;
   readonly onOpenSearch?: () => void;
   readonly onResetToNow?: () => void;
   readonly onToggleLabels: () => void;
@@ -103,6 +107,10 @@ export function ObservatoryDock({
   isDaylight = false,
   simulationTimeMs,
   lstHours,
+  starMagOffset,
+  starBrightnessScale,
+  onChangeStarMagOffset,
+  onChangeStarBrightnessScale,
   onOpenSearch,
   onResetToNow,
   onToggleLabels,
@@ -262,6 +270,10 @@ export function ObservatoryDock({
         arEnabled={arEnabled}
         immersiveHudHidden={immersiveHudHidden}
         plannerOpen={plannerOpen}
+        starMagOffset={starMagOffset}
+        starBrightnessScale={starBrightnessScale}
+        onChangeStarMagOffset={onChangeStarMagOffset}
+        onChangeStarBrightnessScale={onChangeStarBrightnessScale}
         onToggleGrid={onToggleGrid}
         onToggleAtmosphere={onToggleAtmosphere}
         onToggleConstellationArt={onToggleConstellationArt}

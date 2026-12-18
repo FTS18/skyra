@@ -2,6 +2,7 @@ import { HudButton } from "@skyra/ui";
 import { Aperture, Camera, CloudSun, Compass, EyeOff, Layers, Satellite, Sparkles } from "lucide-react";
 import type { RefObject } from "react";
 import { MobileSheet } from "./MobileSheet.tsx";
+import { StarLimitSliders } from "./StarLimitSliders.tsx";
 
 export interface MobileToolsPopoverProps {
   readonly open: boolean;
@@ -13,6 +14,10 @@ export interface MobileToolsPopoverProps {
   readonly arEnabled: boolean;
   readonly immersiveHudHidden: boolean;
   readonly plannerOpen: boolean;
+  readonly starMagOffset: number;
+  readonly starBrightnessScale: number;
+  readonly onChangeStarMagOffset: (offset: number) => void;
+  readonly onChangeStarBrightnessScale: (scale: number) => void;
   readonly onToggleGrid: () => void;
   readonly onToggleAtmosphere: () => void;
   readonly onToggleConstellationArt: () => void;
@@ -32,6 +37,10 @@ export function MobileToolsPopover({
   arEnabled,
   immersiveHudHidden,
   plannerOpen,
+  starMagOffset,
+  starBrightnessScale,
+  onChangeStarMagOffset,
+  onChangeStarBrightnessScale,
   onToggleGrid,
   onToggleAtmosphere,
   onToggleConstellationArt,
@@ -151,6 +160,15 @@ export function MobileToolsPopover({
               </HudButton>
             );
           })}
+        </div>
+
+        <div className="mt-3">
+          <StarLimitSliders
+            magOffset={starMagOffset}
+            brightnessScale={starBrightnessScale}
+            onChangeMagOffset={onChangeStarMagOffset}
+            onChangeBrightnessScale={onChangeStarBrightnessScale}
+          />
         </div>
       </MobileSheet>
     </div>

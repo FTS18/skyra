@@ -15,6 +15,8 @@ export interface InitialViewPreferences {
   readonly skyCulture: SkyCultureMode;
   readonly horizonProfile: HorizonProfile;
   readonly hipsBand: HipsSurveyBand;
+  readonly starMagOffset: number;
+  readonly starBrightnessScale: number;
   readonly fovDeg?: number;
   readonly simulationTimeMs?: number;
   readonly targetName?: string;
@@ -35,9 +37,11 @@ export interface PersistedPreferences {
   readonly skyCulture?: SkyCultureMode;
   readonly horizonProfile?: HorizonProfile;
   readonly hipsBand?: HipsSurveyBand;
+  readonly starMagOffset?: number;
+  readonly starBrightnessScale?: number;
 }
 
-const VALID_GRID_MODES = new Set<GridMode>(["off", "altaz", "equatorial"]);
+const VALID_GRID_MODES = new Set<GridMode>(["off", "altaz", "equatorial", "both"]);
 const VALID_CULTURES = new Set<SkyCultureMode>(["western", "nakshatras", "chinese", "classical", "both"]);
 const VALID_HORIZONS = new Set<HorizonProfile>(["rural", "mountain", "urban", "flat"]);
 const VALID_HIPS_BANDS = new Set<HipsSurveyBand>(["dss", "halpha", "nir", "mellinger"]);
@@ -86,7 +90,17 @@ function readStoredPreferences(): PersistedPreferences | null {
       ...(parsed.gridMode && VALID_GRID_MODES.has(parsed.gridMode) ? { gridMode: parsed.gridMode } : {}),
       ...(parsed.skyCulture && VALID_CULTURES.has(parsed.skyCulture) ? { skyCulture: parsed.skyCulture } : {}),
       ...(parsed.horizonProfile && VALID_HORIZONS.has(parsed.horizonProfile) ? { horizonProfile: parsed.horizonProfile } : {}),
-      ...(parsed.hipsBand && VALID_HIPS_BANDS.has(parsed.hipsBand) ? { hipsBand: parsed.hipsBand } : {})
+      ...(parsed.hipsBand && VALID_HIPS_BANDS.has(parsed.hipsBand) ? { hipsBand: parsed.hipsBand } : {}),
+      ...(typeof parsed.starMagOffset === "number" &&
+      parsed.starMagOffset >= -3.0 &&
+      parsed.starMagOffset <= 4.0
+        ? { starMagOffset: parsed.starMagOffset }
+        : {}),
+      ...(typeof parsed.starBrightnessScale === "number" &&
+      parsed.starBrightnessScale >= 0.6 &&
+      parsed.starBrightnessScale <= 1.6
+        ? { starBrightnessScale: parsed.starBrightnessScale }
+        : {})
     };
   } catch {
     return null;
@@ -157,6 +171,8 @@ export function loadInitialViewPreferences(): InitialViewPreferences {
     skyCulture: stored?.skyCulture ?? "western",
     horizonProfile: stored?.horizonProfile ?? "rural",
     hipsBand: stored?.hipsBand ?? "dss",
+    starMagOffset: stored?.starMagOffset ?? 0,
+    starBrightnessScale: stored?.starBrightnessScale ?? 1,
     ...(fovDeg !== undefined ? { fovDeg } : {}),
     ...(simulationTimeMs !== undefined ? { simulationTimeMs } : {}),
     ...(targetName ? { targetName } : {})

@@ -14,10 +14,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AstroPlannerPanel } from "../features/planner/AstroPlannerPanel.tsx";
 import type { TonightHighlightItem } from "../features/planner/TonightHighlightsSection.tsx";
 import { selectTonightHighlights, type ObservingEquipment } from "../features/planner/tonightHighlights.ts";
+import { ApkUpdateBanner } from "../features/sky-hud/ApkUpdateBanner.tsx";
 import { InstallAppBanner } from "../features/sky-hud/InstallAppBanner.tsx";
 import { LocationPopover } from "../features/sky-hud/LocationPopover.tsx";
 import { ObjectInfoCard } from "../features/sky-hud/ObjectInfoCard.tsx";
 import { ObservatoryDock } from "../features/sky-hud/ObservatoryDock.tsx";
+import { OffscreenTargetArrow } from "../features/sky-hud/OffscreenTargetArrow.tsx";
 import { SearchPanel } from "../features/sky-hud/SearchPanel.tsx";
 import { useAnimatedPresence } from "../hooks/useAnimatedPresence.ts";
 import { useAstroWeather } from "../hooks/useAstroWeather.ts";
@@ -68,6 +70,7 @@ export function App() {
     loadState,
     telemetry,
     selectedObject,
+    offscreenGuide,
     enrichedSelection,
     isTracking,
     hasSatellitesLoaded,
@@ -85,6 +88,8 @@ export function App() {
     setConstellationArtVisible,
     setAtmosphereVisible,
     setBortleClass,
+    setStarMagOffset,
+    setStarBrightnessScale,
     setNightMode: setEngineNightMode,
     setSatellitesVisible,
     setFovDeg,
@@ -145,6 +150,8 @@ export function App() {
   const [atmosphereEnabled, setAtmosphereEnabled] = useState(initialPrefs.atmosphereEnabled);
   const [satellitesEnabled, setSatellitesEnabled] = useState(initialPrefs.satellitesEnabled);
   const [bortleClass, setBortleState] = useState(initialPrefs.bortleClass);
+  const [starMagOffset, setStarMagOffsetState] = useState(initialPrefs.starMagOffset);
+  const [starBrightnessScale, setStarBrightnessScaleState] = useState(initialPrefs.starBrightnessScale);
   const [wizardEquipment, setWizardEquipment] = useState<ObservingEquipment>("all");
   const [observerState, setObserverState] = useState<ObserverLocation>(initialPrefs.observer);
   const [locationLabel, setLocationLabel] = useState(initialPrefs.locationLabel);
@@ -325,7 +332,9 @@ export function App() {
       gridMode,
       skyCulture,
       horizonProfile,
-      hipsBand
+      hipsBand,
+      starMagOffset,
+      starBrightnessScale
     });
   }, [
     atmosphereEnabled,
@@ -340,8 +349,18 @@ export function App() {
     nightMode,
     observerState,
     satellitesEnabled,
-    skyCulture
+    skyCulture,
+    starBrightnessScale,
+    starMagOffset
   ]);
+
+  useEffect(() => {
+    setStarMagOffset(starMagOffset);
+  }, [setStarMagOffset, starMagOffset]);
+
+  useEffect(() => {
+    setStarBrightnessScale(starBrightnessScale);
+  }, [setStarBrightnessScale, starBrightnessScale]);
 
   useEffect(() => {
     if (appliedDeepTargetRef.current) return;
@@ -531,6 +550,14 @@ export function App() {
           </svg>
         </div>
       )}
+
+      {offscreenGuide &&
+        viewMode === "sky" &&
+        !plannerOpen &&
+        !mobileSearchOpen &&
+        !immersiveHudHidden && (
+          <OffscreenTargetArrow guide={offscreenGuide} onFocusTarget={zoomToSelected} />
+        )}
 
       <div className="sr-only" aria-live="polite">
         {announcement}
@@ -781,7 +808,11 @@ export function App() {
             gridMode={gridMode}
             viewMode={viewMode}
             hipsBand={hipsBand}
+            starMagOffset={starMagOffset}
+            starBrightnessScale={starBrightnessScale}
             alertsActive={passAlertsActive}
+            onChangeStarMagOffset={setStarMagOffsetState}
+            onChangeStarBrightnessScale={setStarBrightnessScaleState}
             onChangeEquipment={setWizardEquipment}
             onSelectHighlight={(target) => {
               setViewModeState("sky");
@@ -936,7 +967,12 @@ export function App() {
           </div>
         )}
 
-        {!plannerOpen && !displaySelection && <InstallAppBanner />}
+        {!plannerOpen && !displaySelection && (
+          <>
+            <ApkUpdateBanner />
+            <InstallAppBanner />
+          </>
+        )}
 
         <div className="flex flex-col items-center justify-between gap-3 lg:flex-row lg:items-end lg:gap-4">
           <p
@@ -964,6 +1000,10 @@ export function App() {
               isDaylight={telemetry.isDaylight}
               simulationTimeMs={telemetry.simulationTimeMs}
               lstHours={telemetry.lstHours}
+              starMagOffset={starMagOffset}
+              starBrightnessScale={starBrightnessScale}
+              onChangeStarMagOffset={setStarMagOffsetState}
+              onChangeStarBrightnessScale={setStarBrightnessScaleState}
               onOpenSearch={() => {
                 triggerHaptic("light");
                 setMobileSearchOpen(true);

@@ -27,7 +27,7 @@ export function triggerHaptic(style: HapticStyle = "light"): void {
       return;
     }
     if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
-      navigator.vibrate(style === "medium" ? 16 : style === "success" ? [10, 28, 12] : 8);
+      navigator.vibrate(style === "medium" ? 34 : style === "success" ? [20, 40, 26] : 22);
     }
   } catch {
     // Ignore haptic failures on restricted or unsupported WebViews.

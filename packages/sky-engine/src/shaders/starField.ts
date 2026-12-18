@@ -12,6 +12,7 @@ uniform float uTime;
 uniform float uEpochYears;
 uniform float uHorizonClip;
 uniform float uAtmosphereEnabled;
+uniform float uMagOffset;
 
 varying float vBrightness;
 varying vec3 vColor;
@@ -61,7 +62,7 @@ void main() {
   float extinctionWarmth = altitude > 0.0 ? clamp((airmass - 1.8) * 0.08, 0.0, 0.38) : 0.0;
 
   float zoomGain = clamp(log2(68.0 / max(uFovDeg, 0.05)) * 1.48, 0.0, 6.4);
-  float limitingMag = mix(7.1, 4.15, uBortleDimming) + zoomGain - uDaylightFade * 6.5 - extinctionMag;
+  float limitingMag = mix(7.1, 4.15, uBortleDimming) + uMagOffset + zoomGain - uDaylightFade * 6.5 - extinctionMag;
   float magDiff = limitingMag - aMagnitude;
   float visibility = smoothstep(-0.35, 1.35, magDiff) * horizonFade;
 

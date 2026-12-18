@@ -44,6 +44,7 @@ import {
   type HipsSurveyBand,
   type HorizonProfile,
   type NamedStarEntry,
+  type OffscreenTargetGuide,
   type SelectedSkyObject,
   type SkyViewMode
 } from "@skyra/sky-engine";
@@ -210,6 +211,7 @@ export function useSkyraEngine(
   const [satelliteSearchables, setSatelliteSearchables] = useState<readonly SearchableTarget[]>([]);
   const [starMetaMap, setStarMetaMap] = useState<Record<string, StarMetadataEntry>>({});
   const [selectedObject, setSelectedObject] = useState<SelectedSkyObject | null>(null);
+  const [offscreenGuide, setOffscreenGuide] = useState<OffscreenTargetGuide | null>(null);
   const [isTracking, setIsTracking] = useState(false);
 
   useEffect(() => {
@@ -233,6 +235,7 @@ export function useSkyraEngine(
         }
       },
       onTrackingChange: setIsTracking,
+      onOffscreenGuide: setOffscreenGuide,
       onCompassCalibrateDelta: (deltaAzDeg) => {
         calibrateHandlerRef.current?.(deltaAzDeg);
       }
@@ -602,6 +605,14 @@ export function useSkyraEngine(
     engineRef.current?.setBortleClass(bortle);
   }, []);
 
+  const setStarMagOffset = useCallback((offset: number) => {
+    engineRef.current?.setStarMagOffset(offset);
+  }, []);
+
+  const setStarBrightnessScale = useCallback((scale: number) => {
+    engineRef.current?.setStarBrightnessScale(scale);
+  }, []);
+
   const setNightMode = useCallback((enabled: boolean) => {
     engineRef.current?.setNightMode(enabled);
   }, []);
@@ -905,6 +916,7 @@ export function useSkyraEngine(
     loadState,
     telemetry,
     selectedObject,
+    offscreenGuide,
     enrichedSelection,
     isTracking,
     setObserver,
@@ -922,6 +934,8 @@ export function useSkyraEngine(
     setConstellationArtVisible,
     setAtmosphereVisible,
     setBortleClass,
+    setStarMagOffset,
+    setStarBrightnessScale,
     setNightMode,
     setSatellitesVisible,
     setFovDeg,

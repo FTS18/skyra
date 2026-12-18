@@ -4,6 +4,11 @@ import { defineConfig } from "vite";
 
 export default defineConfig({
   base: "./",
+  define: {
+    __SKYRA_APP_VERSION__: JSON.stringify(
+      (process.env.SKYRA_VERSION_NAME ?? "0.4.4").replace(/^v/i, "")
+    ),
+  },
   plugins: [react(), tailwindcss()],
   optimizeDeps: {
     esbuildOptions: {

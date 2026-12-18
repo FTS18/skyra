@@ -27,7 +27,11 @@ import {
 } from "@skyra/astro-core";
 import { PointerInputController } from "../camera/PointerInputController.ts";
 import { SkyraCamera } from "../camera/SkyraCamera.ts";
-import { LabelRenderer, type NamedStarEntry } from "../labels/LabelRenderer.ts";
+import {
+  LabelRenderer,
+  type NamedStarEntry,
+  type OffscreenTargetGuide
+} from "../labels/LabelRenderer.ts";
 import { LodTileManager } from "../lod/LodTileManager.ts";
 import { CatalogWorkerClient } from "../workers/CatalogWorkerClient.ts";
 import { AtmosphereDome, type HorizonProfile } from "./AtmosphereDome.ts";
@@ -65,6 +69,7 @@ export interface SkyraEngineOptions {
   readonly onSelectObject?: (target: SelectedSkyObject | null) => void;
   readonly onTrackingChange?: (tracking: boolean) => void;
   readonly onCompassCalibrateDelta?: (deltaAzDeg: number) => void;
+  readonly onOffscreenGuide?: (guide: OffscreenTargetGuide | null) => void;
 }
 
 const DEFAULT_OBSERVER: ObserverLocation = { latitudeDeg: 19.076, longitudeDeg: 72.8777 };
@@ -103,6 +108,7 @@ export class SkyraEngine {
   private readonly onSelectObject: ((target: SelectedSkyObject | null) => void) | undefined;
   private readonly onTrackingChange: ((tracking: boolean) => void) | undefined;
   private readonly onCompassCalibrateDelta: ((deltaAzDeg: number) => void) | undefined;
+  private readonly onOffscreenGuide: ((guide: OffscreenTargetGuide | null) => void) | undefined;
   private readonly scratchSunWorld = new Vector3(0, -0.5, -0.86);
   private readonly scratchNightSunWorld = new Vector3(0, -0.5, -0.86).normalize();
   private readonly scratchLookWorld = new Vector3();
@@ -115,6 +121,8 @@ export class SkyraEngine {
   private timeScale = 1;
   private paused = false;
   private bortleFactor = 0.125;
+  private starMagOffset = 0;
+  private starBrightnessScale = 1;
   private gridMode: GridMode = "off";
   private viewMode: SkyViewMode = "sky";
   private cachedOrreryLabels: readonly OrreryLabelItem[] = [];
@@ -151,7 +159,9 @@ export class SkyraEngine {
     this.onSelectObject = options.onSelectObject;
     this.onTrackingChange = options.onTrackingChange;
     this.onCompassCalibrateDelta = options.onCompassCalibrateDelta;
+    this.onOffscreenGuide = options.onOffscreenGuide;
     this.labelRenderer = options.labelCanvas ? new LabelRenderer(options.labelCanvas) : null;
+    this.labelRenderer?.setOffscreenGuideListener(options.onOffscreenGuide);
     this.satelliteController = new SatelliteController(this.labelRenderer);
 
     this.renderer = new WebGLRenderer({
@@ -376,6 +386,9 @@ export class SkyraEngine {
     this.skyGroup.visible = !isOrrery;
     this.horizonOverlay.group.visible = !isOrrery;
     this.satelliteController.group.visible = !isOrrery && this.satelliteController.isEnabled();
+    if (isOrrery) {
+      this.onOffscreenGuide?.(null);
+    }
   }
 
   public aimAtCelestialPole(): void {
@@ -407,6 +420,16 @@ export class SkyraEngine {
 
   public setBortleClass(bortle: number): void {
     this.bortleFactor = Math.max(0, Math.min(1, (bortle - 1) / 8));
+    this.syncEnvironmentVisuals(performance.now() / 1000);
+  }
+
+  public setStarMagOffset(offset: number): void {
+    this.starMagOffset = Math.max(-3.0, Math.min(4.0, offset));
+    this.syncEnvironmentVisuals(performance.now() / 1000);
+  }
+
+  public setStarBrightnessScale(scale: number): void {
+    this.starBrightnessScale = Math.max(0.6, Math.min(1.6, scale));
     this.syncEnvironmentVisuals(performance.now() / 1000);
   }
 
@@ -560,7 +583,8 @@ export class SkyraEngine {
     const maxMag = computeStarLimitingMagnitude(
       this.skyCamera.threeCamera.fov,
       this.bortleFactor,
-      daylightFade
+      daylightFade,
+      this.starMagOffset
     );
     const refractionActive = this.atmosphereVisible && !this.arMode;
     const pickResult = await pickSkyObjectAtNdc(
@@ -593,7 +617,7 @@ export class SkyraEngine {
       if (matched) {
         this.selectedPlanetId = null;
         this.satelliteController.setSelectedNoradId(null, this.simTimeMs, this.observer);
-        this.labelRenderer?.setSelectedTarget(null, "", false);
+        this.labelRenderer?.setSelectedTarget(matched.center, matched.name, false);
         this.selectConstellation(matched.name);
         const { raHours, decDeg } = unitCartesianToRaDec(matched.center);
         const q = computeSkyQuaternion(new Date(this.simTimeMs), this.observer);
@@ -647,7 +671,8 @@ export class SkyraEngine {
     const maxMag = computeStarLimitingMagnitude(
       this.skyCamera.threeCamera.fov,
       this.bortleFactor,
-      daylightFade
+      daylightFade,
+      this.starMagOffset
     );
     const refractionActive = this.atmosphereVisible && !this.arMode;
     const pickResult = await pickSkyObjectAtNdc(
@@ -750,7 +775,8 @@ export class SkyraEngine {
       !this.atmosphereVisible || this.arMode,
       this.cachedComets,
       METEOR_SHOWERS,
-      simDate
+      simDate,
+      this.starMagOffset
     );
   }
 
@@ -857,7 +883,9 @@ export class SkyraEngine {
       false,
       skyHorizonClip,
       this.atmosphereVisible && !this.arMode,
-      epochYears
+      epochYears,
+      this.starMagOffset,
+      this.starBrightnessScale
     );
     this.transientEffectsLayer.tick(
       daylightFade,

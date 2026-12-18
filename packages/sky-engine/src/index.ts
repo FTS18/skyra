@@ -14,5 +14,5 @@ export {
   type SkyViewMode
 } from "./core/SkyraEngine.ts";
 export type { SelectedSkyObject } from "./core/TargetPicker.ts";
-export type { NamedStarEntry } from "./labels/LabelRenderer.ts";
+export type { NamedStarEntry, OffscreenTargetGuide } from "./labels/LabelRenderer.ts";
 export type { SatelliteVisibleEntry } from "./workers/satelliteProtocol.ts";

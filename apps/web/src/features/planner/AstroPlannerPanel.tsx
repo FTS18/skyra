@@ -48,7 +48,11 @@ export interface AstroPlannerPanelProps {
   readonly gridMode: GridMode;
   readonly viewMode: SkyViewMode;
   readonly hipsBand: HipsSurveyBand;
+  readonly starMagOffset: number;
+  readonly starBrightnessScale: number;
   readonly alertsActive: boolean;
+  readonly onChangeStarMagOffset: (offset: number) => void;
+  readonly onChangeStarBrightnessScale: (scale: number) => void;
   readonly onChangeEquipment: (equipment: ObservingEquipment) => void;
   readonly onEnablePassAlerts: () => Promise<boolean>;
   readonly onChangeFraming: (next: FramingConfig) => void;
@@ -106,7 +110,11 @@ export function AstroPlannerPanel({
   gridMode,
   viewMode,
   hipsBand,
+  starMagOffset,
+  starBrightnessScale,
   alertsActive,
+  onChangeStarMagOffset,
+  onChangeStarBrightnessScale,
   onChangeEquipment,
   onEnablePassAlerts,
   onChangeFraming,
@@ -210,6 +218,10 @@ export function AstroPlannerPanel({
             gridMode={gridMode}
             viewMode={viewMode}
             hipsBand={hipsBand}
+            starMagOffset={starMagOffset}
+            starBrightnessScale={starBrightnessScale}
+            onChangeStarMagOffset={onChangeStarMagOffset}
+            onChangeStarBrightnessScale={onChangeStarBrightnessScale}
             onChangeSkyCulture={onChangeSkyCulture}
             onToggleConstellationArt={onToggleConstellationArt}
             onChangeHorizonProfile={onChangeHorizonProfile}

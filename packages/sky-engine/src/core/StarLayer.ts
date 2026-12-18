@@ -7,11 +7,12 @@ const SKY_SPHERE_RADIUS = 100;
 export function computeStarLimitingMagnitude(
   fovDeg: number,
   bortleFactor: number,
-  daylightFade: number
+  daylightFade: number,
+  magOffset = 0
 ): number {
   const zoomGain = Math.max(0, Math.min(6.2, Math.log2(68 / Math.max(fovDeg, 0.05)) * 1.45));
   const baseLimit = 6.8 + (4.0 - 6.8) * bortleFactor;
-  return baseLimit + zoomGain - daylightFade * 6.5;
+  return baseLimit + magOffset + zoomGain - daylightFade * 6.5;
 }
 
 export class StarLayer {
@@ -61,7 +62,8 @@ export class StarLayer {
         uEpochYears: { value: 26.9 },
         uNightMode: { value: 0 },
         uHorizonClip: { value: 1 },
-        uAtmosphereEnabled: { value: 1 }
+        uAtmosphereEnabled: { value: 1 },
+        uMagOffset: { value: 0 }
       }
     });
 
@@ -79,9 +81,17 @@ export class StarLayer {
     nightMode: boolean,
     horizonClip = true,
     atmosphereEnabled = true,
-    epochYears = 26.9
+    epochYears = 26.9,
+    magOffset = 0,
+    brightnessScale = 1
   ): void {
     if (!this.material) return;
+    if (this.material.uniforms["uBaseSize"]) {
+      this.material.uniforms["uBaseSize"].value = 2.2 * brightnessScale;
+    }
+    if (this.material.uniforms["uMagOffset"]) {
+      this.material.uniforms["uMagOffset"].value = magOffset;
+    }
     if (this.material.uniforms["uFovDeg"]) {
       this.material.uniforms["uFovDeg"].value = fovDeg;
     }

@@ -41,6 +41,14 @@ export interface NamedStarEntry {
   readonly unitPosition: CartesianVec3;
 }
 
+export interface OffscreenTargetGuide {
+  readonly label: string;
+  readonly angularDeg: number;
+  readonly x: number;
+  readonly y: number;
+  readonly angleRad: number;
+}
+
 interface ConstellationHitBox {
   readonly name: string;
   readonly x1: number;
@@ -100,6 +108,8 @@ export class LabelRenderer {
   private selectedConstellationName = "";
   private skyCulture: SkyCultureMode = "western";
   private enabled = true;
+  private onOffscreenGuide: ((guide: OffscreenTargetGuide | null) => void) | undefined;
+  private lastGuideKey = "";
 
   public constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -115,6 +125,22 @@ export class LabelRenderer {
     if (!enabled && this.ctx) {
       this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
     }
+  }
+
+  public setOffscreenGuideListener(
+    listener: ((guide: OffscreenTargetGuide | null) => void) | undefined
+  ): void {
+    this.onOffscreenGuide = listener;
+  }
+
+  private emitOffscreenGuide(guide: OffscreenTargetGuide | null): void {
+    if (!this.onOffscreenGuide) return;
+    const key = guide
+      ? `${guide.label}:${String(guide.angularDeg)}:${String(Math.round(guide.x / 2))}:${String(Math.round(guide.y / 2))}:${String(Math.round(guide.angleRad * 25))}`
+      : "";
+    if (key === this.lastGuideKey) return;
+    this.lastGuideKey = key;
+    this.onOffscreenGuide(guide);
   }
 
   public setNamedStars(stars: readonly NamedStarEntry[]): void {
@@ -248,7 +274,8 @@ export class LabelRenderer {
     showSubHorizon = false,
     comets: readonly CometTarget[] = [],
     meteorShowers: readonly MeteorShowerTarget[] = [],
-    simDate = new Date()
+    simDate = new Date(),
+    starMagOffset = 0
   ): void {
     this.nightMode = nightMode;
     this.showSubHorizon = showSubHorizon;
@@ -288,6 +315,8 @@ export class LabelRenderer {
         );
         placedCount += 1;
       }
+    } else {
+      this.emitOffscreenGuide(null);
     }
 
     if (!this.enabled) return;
@@ -448,7 +477,7 @@ export class LabelRenderer {
     }
 
     const starLimitMag =
-      2.4 + Math.max(0, 68 - camera.fov) * 0.085 - bortleFactor * 1.4 - daylightFade * 4.8;
+      2.4 + starMagOffset * 0.65 + Math.max(0, 68 - camera.fov) * 0.085 - bortleFactor * 1.4 - daylightFade * 4.8;
     const starColor = nightMode ? "rgba(252, 165, 165, 0.85)" : "rgba(226, 232, 240, 0.82)";
 
     for (const star of this.namedStars) {
@@ -716,52 +745,27 @@ export class LabelRenderer {
       const angle = Math.atan2(-viewDir.y, viewDir.x);
       const dirX = Math.cos(angle);
       const dirY = Math.sin(angle);
-      const maxRx = Math.max(40, cx - 58);
-      const maxRy = Math.max(40, cy - 94);
-      const rayT = Math.min(
-        maxRx / Math.max(Math.abs(dirX), 0.001),
-        maxRy / Math.max(Math.abs(dirY), 0.001)
-      );
-      const ax = Math.max(58, Math.min(this.width - 58, cx + dirX * rayT));
-      const ay = Math.max(82, Math.min(this.height - 96, cy + dirY * rayT));
-
-      const accent = nightMode ? "#f87171" : "#7dd3fc";
-      ctx.save();
-      ctx.font = `500 11px ${this.fontSans}`;
-      const badgeLabel = `${this.selectedLabel || "Target"} · ${String(angularDeg)}°`;
-      const textWidth = ctx.measureText(badgeLabel).width;
-      const padX = 10;
-      const boxW = textWidth + padX * 2 + 10;
-      const boxH = 22;
-      const bx = Math.max(24, Math.min(this.width - boxW - 24, ax - boxW * 0.5));
-      const by = Math.max(68, Math.min(this.height - 102, ay - boxH * 0.5));
-
-      ctx.fillStyle = nightMode ? "rgba(34, 9, 12, 0.88)" : "rgba(9, 13, 24, 0.84)";
-      ctx.strokeStyle = nightMode ? "rgba(248, 113, 113, 0.5)" : "rgba(125, 211, 252, 0.45)";
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.roundRect(bx, by, boxW, boxH, 999);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.save();
-      ctx.translate(bx + 12, by + boxH * 0.5);
-      ctx.rotate(angle);
-      ctx.fillStyle = accent;
-      ctx.beginPath();
-      ctx.moveTo(5, 0);
-      ctx.lineTo(-4, -3.5);
-      ctx.lineTo(-4, 3.5);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
-
-      ctx.fillStyle = nightMode ? "#fecaca" : "#f1f5f9";
-      ctx.textBaseline = "middle";
-      ctx.fillText(badgeLabel, bx + 21, by + boxH * 0.5 + 0.5);
-      ctx.restore();
+      const topSafe = 74;
+      const bottomSafe = this.width < 640 ? Math.max(topSafe + 80, this.height - 262) : Math.max(topSafe + 80, this.height - 118);
+      const sidePad = Math.min(82, this.width * 0.22);
+      const minX = sidePad;
+      const maxX = Math.max(minX + 40, this.width - sidePad);
+      const tPosX = dirX > 0.001 ? (maxX - cx) / dirX : dirX < -0.001 ? (minX - cx) / dirX : 1e6;
+      const tPosY = dirY > 0.001 ? (bottomSafe - cy) / dirY : dirY < -0.001 ? (topSafe - cy) / dirY : 1e6;
+      const rayT = Math.max(24, Math.min(tPosX, tPosY));
+      const x = Math.max(minX, Math.min(maxX, cx + dirX * rayT));
+      const y = Math.max(topSafe, Math.min(bottomSafe, cy + dirY * rayT));
+      this.emitOffscreenGuide({
+        label: this.selectedLabel || "Target",
+        angularDeg,
+        x,
+        y,
+        angleRad: angle
+      });
       return null;
     }
+
+    this.emitOffscreenGuide(null);
 
     const arm = 5;
     ctx.strokeStyle = nightMode ? "#f87171" : "rgba(125, 211, 252, 0.92)";

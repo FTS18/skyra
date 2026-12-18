@@ -31,6 +31,8 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm lint
       - run: pnpm build
+        env:
+          SKYRA_VERSION_NAME: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '0.4.4' }}
       - name: Verify zero emojis in source tree
         run: |
           node -e "const fs=require('fs'),p=require('path');let hits=0;function w(d){for(const e of fs.readdirSync(d,{withFileTypes:true})){if(['node_modules','dist','android','.gradle'].includes(e.name))continue;const f=p.join(d,e.name);if(e.isDirectory())w(f);else if(/\.(ts|tsx|css|html|json)$/.test(e.name)){if(/[\u{1F300}-\u{1FAFF}]/u.test(fs.readFileSync(f,'utf8'))){console.log(f);hits++;}}}}w('apps');w('packages');w('tools');if(hits>0)process.exit(1);"
