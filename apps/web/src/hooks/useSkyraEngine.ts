@@ -9,8 +9,6 @@ import {
   computeVisibilitySchedule,
   decodeStarCatalog,
   expandConstellationCode,
-  FALLBACK_COMET_SEEDS,
-  FALLBACK_TLE_RECORDS,
   findNextPass,
   formatDsoType,
   getUpcomingAstroEvents,
@@ -21,7 +19,6 @@ import {
   spectralColorHex,
   unitCartesianToHorizontal,
   unitCartesianToRaDec,
-  type CometSeed,
   type DecodedStarCatalog,
   type FramingConfig,
   type MeridianCountdown,
@@ -50,7 +47,12 @@ import {
 } from "@skyra/sky-engine";
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { CONSTELLATION_ALIASES, findDsoAlias } from "../features/sky-hud/searchAliases.ts";
-import { apiUrl } from "../lib/apiClient.ts";
+import {
+  fetchLatestComets,
+  fetchLatestTles,
+  getInitialCachedComets,
+  getInitialCachedTles
+} from "../lib/ephemerisSync.ts";
 
 export type EngineLoadState =
   | { readonly status: "loading" }
@@ -119,9 +121,23 @@ const NAMES_URL = "./data/stars_names.json";
 const META_URL = "./data/stars_meta.json";
 const CONSTELLATIONS_URL = "./data/constellations.json";
 const DSOS_URL = "./data/dsos.json";
-const TLE_FEED_URL = apiUrl("/api/tle?group=all");
-const COMETS_FEED_URL = apiUrl("/api/comets");
 const DEFAULT_OBSERVER: ObserverLocation = { latitudeDeg: 19.076, longitudeDeg: 72.8777 };
+
+function buildSatelliteSearchables(records: readonly TleRecord[]): SearchableTarget[] {
+  return records
+    .filter((r) => r.category === "station" || r.category === "visual")
+    .slice(0, 60)
+    .map((r) => ({
+      id: `sat-${String(r.noradId)}`,
+      noradId: r.noradId,
+      name: r.name,
+      subtitle: r.category === "station" ? "Space Station" : "Artificial Satellite",
+      searchHint: `NORAD ${String(r.noradId)} Satellite`,
+      kind: "satellite" as const,
+      magnitude: r.category === "station" ? -1.8 : 2.5,
+      unitPosition: { x: 0, y: 1, z: 0 }
+    }));
+}
 
 const INITIAL_TELEMETRY: EngineTelemetry = {
   fps: 0,
@@ -199,7 +215,7 @@ export function useSkyraEngine(
 ) {
   const engineRef = useRef<SkyraEngine | null>(null);
   const observerRef = useRef<ObserverLocation>(initialConfig?.initialObserver ?? DEFAULT_OBSERVER);
-  const tleRecordsRef = useRef<readonly TleRecord[]>(FALLBACK_TLE_RECORDS);
+  const tleRecordsRef = useRef<readonly TleRecord[]>([]);
   const simTimeRef = useRef<number>(initialConfig?.initialTimeMs ?? Date.now());
   const calibrateHandlerRef = useRef<((deltaAzDeg: number) => void) | null>(null);
   const atmosphereActiveRef = useRef(true);
@@ -241,7 +257,11 @@ export function useSkyraEngine(
       }
     });
     engineRef.current = engine;
-    engine.setTleRecords(FALLBACK_TLE_RECORDS);
+    const initialTles = getInitialCachedTles();
+    tleRecordsRef.current = initialTles;
+    engine.setTleRecords(initialTles);
+    engine.setCometSeeds(getInitialCachedComets());
+    setSatelliteSearchables(buildSatelliteSearchables(initialTles));
     if (initialTimeRef.current !== undefined) {
       engine.setTimeConfig({ simulationTimeMs: initialTimeRef.current });
     }
@@ -344,45 +364,15 @@ export function useSkyraEngine(
           }
         );
 
-        void fetchJsonSafe<{ readonly records?: TleRecord[] }>(
-          TLE_FEED_URL,
-          controller.signal,
-          {}
-        ).then((payload) => {
-          if (controller.signal.aborted) return;
-          const records =
-            Array.isArray(payload.records) && payload.records.length > 0
-              ? payload.records
-              : FALLBACK_TLE_RECORDS;
+        void fetchLatestTles(controller.signal).then((records) => {
+          if (controller.signal.aborted || !records || records.length === 0) return;
           tleRecordsRef.current = records;
           engine.setTleRecords(records);
-
-          const satTargets: SearchableTarget[] = records
-            .filter((r) => r.category === "station" || r.category === "visual")
-            .slice(0, 60)
-            .map((r) => ({
-              id: `sat-${String(r.noradId)}`,
-              noradId: r.noradId,
-              name: r.name,
-              subtitle: r.category === "station" ? "Space Station" : "Artificial Satellite",
-              searchHint: `NORAD ${String(r.noradId)} Satellite`,
-              kind: "satellite" as const,
-              magnitude: r.category === "station" ? -1.8 : 2.5,
-              unitPosition: { x: 0, y: 1, z: 0 }
-            }));
-          setSatelliteSearchables(satTargets);
+          setSatelliteSearchables(buildSatelliteSearchables(records));
         });
 
-        void fetchJsonSafe<{ readonly seeds?: CometSeed[] }>(
-          COMETS_FEED_URL,
-          controller.signal,
-          {}
-        ).then((payload) => {
-          if (controller.signal.aborted) return;
-          const seeds =
-            Array.isArray(payload.seeds) && payload.seeds.length > 0
-              ? payload.seeds
-              : FALLBACK_COMET_SEEDS;
+        void fetchLatestComets(controller.signal).then((seeds) => {
+          if (controller.signal.aborted || !seeds || seeds.length === 0) return;
           engine.setCometSeeds(seeds);
         });
       })
@@ -400,6 +390,7 @@ export function useSkyraEngine(
     };
   }, [canvasRef, labelCanvasRef]);
 
+  const ephemerisMinuteBucket = Math.floor(telemetry.simulationTimeMs / 60_000);
   const enrichedSelection = useMemo<EnrichedSelection | null>(() => {
     if (!selectedObject) return null;
     const rawNum =
@@ -436,7 +427,7 @@ export function useSkyraEngine(
       ...(selectedObject.speedKmS !== undefined ? { speedKmS: selectedObject.speedKmS } : {})
     });
 
-    const simDate = new Date(telemetry.simulationTimeMs);
+    const simDate = new Date(ephemerisMinuteBucket * 60_000 + 30_000);
     const livePlanet =
       selectedObject.kind === "planet"
         ? engineRef.current?.getSolarSystemTargets().find((t) => t.id === selectedObject.id)
@@ -534,7 +525,7 @@ export function useSkyraEngine(
         : {}),
       schedule
     };
-  }, [selectedObject, starMetaMap, telemetry.simulationTimeMs]);
+  }, [selectedObject, starMetaMap, ephemerisMinuteBucket]);
 
   const setObserver = useCallback((location: ObserverLocation) => {
     observerRef.current = location;
@@ -580,9 +571,10 @@ export function useSkyraEngine(
   );
 
   const getPolarAlignment = useCallback((): PolarScopeAlignment => {
-    const simDate = new Date(telemetry.simulationTimeMs);
-    return computePolarScopeAlignment(telemetry.lstHours, simDate, observerRef.current.latitudeDeg);
-  }, [telemetry.lstHours, telemetry.simulationTimeMs]);
+    const simDate = new Date(ephemerisMinuteBucket * 60_000 + 30_000);
+    const lstHours = localSiderealTimeHours(simDate, observerRef.current.longitudeDeg);
+    return computePolarScopeAlignment(lstHours, simDate, observerRef.current.latitudeDeg);
+  }, [ephemerisMinuteBucket]);
 
   const setLabelsVisible = useCallback((visible: boolean) => {
     engineRef.current?.setLabelsVisible(visible);

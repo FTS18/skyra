@@ -1,6 +1,7 @@
 import { findNextPass, type ObserverLocation } from "@skyra/astro-core";
 import { Hono } from "hono";
 import { z } from "zod";
+import { BoundedTtlCache } from "../lib/cachePrimitives.ts";
 import { getCachedTleRecords } from "./tle.ts";
 
 export interface PassAlertWindow {
@@ -37,6 +38,7 @@ const upcomingQuerySchema = z.object({
 
 const subscriptions = new Map<string, AlertSubscriptionRecord>();
 const MAX_LOCAL_SUBSCRIPTIONS = 200;
+const passCache = new BoundedTtlCache<string, readonly PassAlertWindow[]>(400, 15 * 60 * 1000);
 
 function computeUpcomingAlerts(
   observer: ObserverLocation,
@@ -79,11 +81,23 @@ export function createAlertsRouter(): Hono {
       return c.json({ error: "Invalid alert location parameters" }, 400);
     }
 
+    const lat = parsed.data.lat;
+    const lon = parsed.data.lon;
+    const minAlt = parsed.data.minAlt;
+    const cacheKey = `${(Math.round(lat * 2) / 2).toFixed(1)}_${(Math.round(lon * 2) / 2).toFixed(1)}_${String(Math.round(minAlt / 5) * 5)}`;
+    const cached = passCache.getFresh(cacheKey);
+    if (cached) {
+      c.header("Cache-Control", "public, max-age=600");
+      return c.json({ passes: cached, count: cached.length });
+    }
+
     const observer: ObserverLocation = {
-      latitudeDeg: parsed.data.lat,
-      longitudeDeg: parsed.data.lon
+      latitudeDeg: lat,
+      longitudeDeg: lon
     };
-    const passes = computeUpcomingAlerts(observer, parsed.data.minAlt);
+    const passes = computeUpcomingAlerts(observer, minAlt);
+    passCache.set(cacheKey, passes);
+    c.header("Cache-Control", "public, max-age=600");
     return c.json({ passes, count: passes.length });
   });
 

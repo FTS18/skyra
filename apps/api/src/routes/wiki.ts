@@ -5,6 +5,7 @@ import {
 } from "@skyra/astro-core";
 import { Hono } from "hono";
 import { z } from "zod";
+import { BoundedTtlCache, SingleFlightCoalescer } from "../lib/cachePrimitives.ts";
 
 interface RawWikiRestSummary {
   readonly type?: string;
@@ -15,14 +16,11 @@ interface RawWikiRestSummary {
   readonly content_urls?: { readonly desktop?: { readonly page?: string } };
 }
 
-interface CacheEntry {
-  readonly fetchedAtMs: number;
-  readonly summary: WikiSummaryPayload | null;
-}
-
 const WIKI_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_CACHE_ENTRIES = 500;
-const cache = new Map<string, CacheEntry>();
+const MAX_PARALLEL_CANDIDATES = 4;
+const cache = new BoundedTtlCache<string, WikiSummaryPayload | null>(MAX_CACHE_ENTRIES, WIKI_CACHE_TTL_MS);
+const inFlight = new SingleFlightCoalescer<string, WikiSummaryPayload | null>();
 
 const querySchema = z.object({
   name: z.string().trim().min(1).max(80),
@@ -31,32 +29,39 @@ const querySchema = z.object({
   noradId: z.coerce.number().int().positive().optional()
 });
 
-async function fetchCandidateSummary(candidate: string): Promise<WikiSummaryPayload | null> {
-  const url = `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(candidate)}?redirect=true`;
-  const res = await fetch(url, {
-    headers: {
-      Accept: "application/json",
-      "Api-User-Agent": "SkyraPlanetarium/1.0 (https://skyra.app)"
-    },
-    signal: AbortSignal.timeout(4500)
-  });
-  if (!res.ok) return null;
+async function fetchCandidateSummary(
+  candidate: string,
+  signal: AbortSignal
+): Promise<WikiSummaryPayload | null> {
+  try {
+    const url = `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(candidate)}?redirect=true`;
+    const res = await fetch(url, {
+      headers: {
+        Accept: "application/json",
+        "Api-User-Agent": "SkyraPlanetarium/1.0 (https://skyra.pages.dev)"
+      },
+      signal
+    });
+    if (!res.ok) return null;
 
-  const data = (await res.json()) as RawWikiRestSummary;
-  if (!isAstronomicalWikiSummary(data)) return null;
-  if (!data.title || !data.extract) return null;
+    const data = (await res.json()) as RawWikiRestSummary;
+    if (!isAstronomicalWikiSummary(data)) return null;
+    if (!data.title || !data.extract) return null;
 
-  const pageUrl =
-    data.content_urls?.desktop?.page ??
-    `https://en.wikipedia.org/wiki/${encodeURIComponent(candidate)}`;
+    const pageUrl =
+      data.content_urls?.desktop?.page ??
+      `https://en.wikipedia.org/wiki/${encodeURIComponent(candidate)}`;
 
-  return {
-    title: data.title,
-    extract: data.extract,
-    pageUrl,
-    ...(data.thumbnail?.source ? { thumbnailUrl: data.thumbnail.source } : {}),
-    ...(data.description ? { description: data.description } : {})
-  };
+    return {
+      title: data.title,
+      extract: data.extract,
+      pageUrl,
+      ...(data.thumbnail?.source ? { thumbnailUrl: data.thumbnail.source } : {}),
+      ...(data.description ? { description: data.description } : {})
+    };
+  } catch {
+    return null;
+  }
 }
 
 export function createWikiRouter(): Hono {
@@ -75,38 +80,48 @@ export function createWikiRouter(): Hono {
 
     const q = parsed.data;
     const cacheKey = `${q.kind}:${q.name}:${String(q.hdId ?? "")}:${String(q.noradId ?? "")}`;
-    const cached = cache.get(cacheKey);
-    const now = Date.now();
-    if (cached && now - cached.fetchedAtMs < WIKI_CACHE_TTL_MS) {
+    const fresh = cache.getFresh(cacheKey);
+    if (fresh !== undefined) {
       c.header("Cache-Control", "public, max-age=86400");
-      return c.json({ found: cached.summary !== null, summary: cached.summary });
+      return c.json({ found: fresh !== null, summary: fresh });
     }
 
-    const candidates = buildWikiSearchCandidates({
-      name: q.name,
-      kind: q.kind,
-      ...(q.hdId !== undefined ? { hdId: q.hdId } : {}),
-      ...(q.noradId !== undefined ? { noradId: q.noradId } : {})
-    });
+    const resolved = await inFlight.run(cacheKey, async () => {
+      const again = cache.getFresh(cacheKey);
+      if (again !== undefined) return again;
 
-    let resolved: WikiSummaryPayload | null = null;
-    for (const candidate of candidates) {
+      const candidates = buildWikiSearchCandidates({
+        name: q.name,
+        kind: q.kind,
+        ...(q.hdId !== undefined ? { hdId: q.hdId } : {}),
+        ...(q.noradId !== undefined ? { noradId: q.noradId } : {})
+      }).slice(0, MAX_PARALLEL_CANDIDATES);
+
+      const batchController = new AbortController();
+      const timeoutId = setTimeout(() => {
+        batchController.abort();
+      }, 4500);
+
+      let winner: WikiSummaryPayload | null = null;
       try {
-        const hit = await fetchCandidateSummary(candidate);
-        if (hit) {
-          resolved = hit;
-          break;
+        const requests = candidates.map((cand) =>
+          fetchCandidateSummary(cand, batchController.signal)
+        );
+        for (const req of requests) {
+          const hit = await req;
+          if (hit) {
+            winner = hit;
+            batchController.abort();
+            break;
+          }
         }
-      } catch {
-        continue;
+      } finally {
+        clearTimeout(timeoutId);
       }
-    }
 
-    if (cache.size >= MAX_CACHE_ENTRIES) {
-      const oldestKey = cache.keys().next().value;
-      if (oldestKey !== undefined) cache.delete(oldestKey);
-    }
-    cache.set(cacheKey, { fetchedAtMs: now, summary: resolved });
+      cache.set(cacheKey, winner);
+      return winner;
+    });
 
     c.header("Cache-Control", "public, max-age=3600");
     return c.json({ found: resolved !== null, summary: resolved });

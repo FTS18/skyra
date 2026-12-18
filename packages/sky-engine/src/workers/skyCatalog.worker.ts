@@ -19,11 +19,15 @@ interface WorkerScope {
   ) => void;
 }
 
+const SKY_SPHERE_RADIUS = 100;
+const MAX_WORKER_TILES = 48;
+
 const scope = globalThis as unknown as WorkerScope;
-const spatialIndex = new Map<string, PickedStarResult[]>();
-const loadedTileKeys = new Set<string>();
+const baseSpatialIndex = new Map<string, PickedStarResult[]>();
+const tileSpatialIndexes = new Map<string, Map<string, PickedStarResult[]>>();
 
 function addStarsToIndex(
+  targetIndex: Map<string, PickedStarResult[]>,
   count: number,
   positions: Float32Array,
   magnitudes: Float32Array,
@@ -39,10 +43,10 @@ function addStarsToIndex(
     const { raHours, decDeg } = unitCartesianToRaDec(unitPosition);
     const key = computeSpatialBucketKey(raHours, decDeg);
 
-    let bucket = spatialIndex.get(key);
+    let bucket = targetIndex.get(key);
     if (!bucket) {
       bucket = [];
-      spatialIndex.set(key, bucket);
+      targetIndex.set(key, bucket);
     }
 
     bucket.push({
@@ -66,15 +70,31 @@ async function handleLoadTile(key: string, url: string): Promise<void> {
     const buffer = await res.arrayBuffer();
     const decoded = decodeStarCatalog(buffer);
 
-    if (!loadedTileKeys.has(key)) {
-      loadedTileKeys.add(key);
+    const existingTileIndex = tileSpatialIndexes.get(key);
+    if (existingTileIndex) {
+      tileSpatialIndexes.delete(key);
+      tileSpatialIndexes.set(key, existingTileIndex);
+    } else {
+      const tileIndex = new Map<string, PickedStarResult[]>();
       addStarsToIndex(
+        tileIndex,
         decoded.count,
         decoded.positions,
         decoded.magnitudes,
         decoded.bvColors,
         decoded.ids
       );
+      tileSpatialIndexes.set(key, tileIndex);
+      while (tileSpatialIndexes.size > MAX_WORKER_TILES) {
+        const oldestKey = tileSpatialIndexes.keys().next().value;
+        if (oldestKey === undefined) break;
+        tileSpatialIndexes.delete(oldestKey);
+      }
+    }
+
+    // Pre-scale positions in worker before transfer so the main thread never allocates/loops.
+    for (let i = 0; i < decoded.positions.length; i += 1) {
+      decoded.positions[i] = (decoded.positions[i] ?? 0) * SKY_SPHERE_RADIUS;
     }
 
     scope.postMessage(
@@ -111,10 +131,8 @@ function handlePickCone(
   let bestStar: PickedStarResult | null = null;
   let bestScore = Number.POSITIVE_INFINITY;
 
-  for (const key of bucketKeys) {
-    const bucket = spatialIndex.get(key);
-    if (!bucket) continue;
-
+  const inspectBucket = (bucket: readonly PickedStarResult[] | undefined) => {
+    if (!bucket) return;
     for (const star of bucket) {
       if (star.magnitude > maxMagnitude) continue;
       const dot =
@@ -130,6 +148,13 @@ function handlePickCone(
         bestStar = star;
       }
     }
+  };
+
+  for (const key of bucketKeys) {
+    inspectBucket(baseSpatialIndex.get(key));
+    for (const tileIndex of tileSpatialIndexes.values()) {
+      inspectBucket(tileIndex.get(key));
+    }
   }
 
   scope.postMessage({ type: "PICK_RESULT", requestId, star: bestStar });
@@ -138,9 +163,10 @@ function handlePickCone(
 scope.addEventListener("message", (event) => {
   const msg = event.data;
   if (msg.type === "INDEX_BASE") {
-    spatialIndex.clear();
-    loadedTileKeys.clear();
+    baseSpatialIndex.clear();
+    tileSpatialIndexes.clear();
     addStarsToIndex(
+      baseSpatialIndex,
       msg.ids.length,
       msg.positions,
       msg.magnitudes,

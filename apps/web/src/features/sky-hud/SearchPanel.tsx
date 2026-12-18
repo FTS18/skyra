@@ -133,12 +133,22 @@ export function SearchPanel({
   const matches = useMemo(() => {
     if (!open && !mobileMounted) return [];
     const normalized = query.trim().toLowerCase();
-    const filtered = getTargets().filter((item) => matchesCategory(item, category));
     const limit = isMobile ? 24 : 12;
-    if (!normalized) return filtered.slice(0, limit);
+    const targets = getTargets();
+
+    if (!normalized) {
+      const quick: SearchableTarget[] = [];
+      for (const item of targets) {
+        if (!matchesCategory(item, category)) continue;
+        quick.push(item);
+        if (quick.length >= limit) break;
+      }
+      return quick;
+    }
 
     const ranked: Array<{ readonly item: SearchableTarget; readonly score: number }> = [];
-    for (const item of filtered) {
+    for (const item of targets) {
+      if (!matchesCategory(item, category)) continue;
       const score = scoreSearchMatch(item, normalized);
       if (score !== null) ranked.push({ item, score });
     }

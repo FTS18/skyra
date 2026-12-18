@@ -164,3 +164,27 @@ jobs:
         with:
           files: dist-apk/*.apk
           generate_release_notes: true
+      - name: Update CDN release manifest on ephemeris-data
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          TAG_NAME="${GITHUB_REF#refs/tags/}"
+          ASSET_FILE=$(basename "$(ls dist-apk/*.apk | head -n 1)")
+          DOWNLOAD_URL="https://github.com/FTS18/skyra/releases/download/${TAG_NAME}/${ASSET_FILE}"
+          TMP_DIR=$(mktemp -d)
+          git fetch origin ephemeris-data >/dev/null 2>&1 || true
+          git show origin/ephemeris-data:tle_live.json > "$TMP_DIR/tle_live.json" 2>/dev/null || cp apps/web/public/data/tle_live.json "$TMP_DIR/tle_live.json"
+          git show origin/ephemeris-data:comets_live.json > "$TMP_DIR/comets_live.json" 2>/dev/null || cp apps/web/public/data/comets_live.json "$TMP_DIR/comets_live.json"
+          cat <<EOF > "$TMP_DIR/latest_release.json"
+          {"tag":"$TAG_NAME","downloadUrl":"$DOWNLOAD_URL","updatedAt":"$(date -u +%Y-%m-%dT%H:%M:%SZ)"}
+          EOF
+          git checkout --orphan ephemeris-data
+          git rm -rf -f . >/dev/null 2>&1 || true
+          rm -rf apps packages tools .github dist-apk
+          cp "$TMP_DIR/tle_live.json" ./tle_live.json
+          cp "$TMP_DIR/comets_live.json" ./comets_live.json
+          cp "$TMP_DIR/latest_release.json" ./latest_release.json
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add tle_live.json comets_live.json latest_release.json
+          git commit -m "chore(release): publish $TAG_NAME manifest"
+          git push origin HEAD:refs/heads/ephemeris-data --force

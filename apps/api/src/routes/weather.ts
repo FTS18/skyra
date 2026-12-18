@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
+import { BoundedTtlCache, SingleFlightCoalescer } from "../lib/cachePrimitives.ts";
 
 export interface HourlySeeingSlot {
   readonly timeIso: string;
@@ -19,13 +20,13 @@ interface RawOpenMeteoResponse {
   };
 }
 
-interface WeatherCacheEntry {
-  readonly fetchedAtMs: number;
-  readonly hours: readonly HourlySeeingSlot[];
-}
-
 const WEATHER_TTL_MS = 15 * 60 * 1000;
-const cache = new Map<string, WeatherCacheEntry>();
+const MAX_WEATHER_CACHE_ENTRIES = 600;
+const cache = new BoundedTtlCache<string, readonly HourlySeeingSlot[]>(
+  MAX_WEATHER_CACHE_ENTRIES,
+  WEATHER_TTL_MS
+);
+const inFlight = new SingleFlightCoalescer<string, { readonly source: "open-meteo" | "unavailable"; readonly hours: readonly HourlySeeingSlot[] }>();
 
 const querySchema = z.object({
   lat: z.coerce.number().min(-90).max(90),
@@ -47,48 +48,56 @@ export function createWeatherRouter(): Hono {
     const lat = parsed.data.lat;
     const lon = parsed.data.lon;
     const key = `${lat.toFixed(1)}_${lon.toFixed(1)}`;
-    const now = Date.now();
-    const cached = cache.get(key);
+    const fresh = cache.getFresh(key);
 
-    if (cached && now - cached.fetchedAtMs < WEATHER_TTL_MS) {
+    if (fresh) {
       c.header("Cache-Control", "public, max-age=900");
-      return c.json({ source: "open-meteo", hours: cached.hours });
+      return c.json({ source: "open-meteo", hours: fresh });
     }
 
-    const url =
-      `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(3)}&longitude=${lon.toFixed(3)}` +
-      "&hourly=cloud_cover,cloud_cover_low,visibility,wind_speed_10m&forecast_days=2&timezone=UTC";
+    const result = await inFlight.run(key, async () => {
+      const again = cache.getFresh(key);
+      if (again) return { source: "open-meteo" as const, hours: again };
 
-    try {
-      const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
-      if (!res.ok) throw new Error(`Weather API ${String(res.status)}`);
-      const payload = (await res.json()) as RawOpenMeteoResponse;
-      const hourly = payload.hourly;
-      const times = hourly?.time ?? [];
-      const clouds = hourly?.cloud_cover ?? [];
-      const lowClouds = hourly?.cloud_cover_low ?? [];
-      const visibility = hourly?.visibility ?? [];
-      const wind = hourly?.wind_speed_10m ?? [];
+      const url =
+        `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(3)}&longitude=${lon.toFixed(3)}` +
+        "&hourly=cloud_cover,cloud_cover_low,visibility,wind_speed_10m&forecast_days=2&timezone=UTC";
 
-      const hours: HourlySeeingSlot[] = [];
-      for (let i = 0; i < Math.min(times.length, 24); i += 1) {
-        const t = times[i];
-        if (!t) continue;
-        hours.push({
-          timeIso: `${t}Z`,
-          cloudCoverPct: clouds[i] ?? 0,
-          lowCloudPct: lowClouds[i] ?? 0,
-          visibilityKm: Math.round(((visibility[i] ?? 24000) / 1000) * 10) / 10,
-          windKmH: Math.round((wind[i] ?? 0) * 10) / 10
-        });
+      try {
+        const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
+        if (!res.ok) throw new Error(`Weather API ${String(res.status)}`);
+        const payload = (await res.json()) as RawOpenMeteoResponse;
+        const hourly = payload.hourly;
+        const times = hourly?.time ?? [];
+        const clouds = hourly?.cloud_cover ?? [];
+        const lowClouds = hourly?.cloud_cover_low ?? [];
+        const visibility = hourly?.visibility ?? [];
+        const wind = hourly?.wind_speed_10m ?? [];
+
+        const hours: HourlySeeingSlot[] = [];
+        for (let i = 0; i < Math.min(times.length, 24); i += 1) {
+          const t = times[i];
+          if (!t) continue;
+          hours.push({
+            timeIso: `${t}Z`,
+            cloudCoverPct: clouds[i] ?? 0,
+            lowCloudPct: lowClouds[i] ?? 0,
+            visibilityKm: Math.round(((visibility[i] ?? 24000) / 1000) * 10) / 10,
+            windKmH: Math.round((wind[i] ?? 0) * 10) / 10
+          });
+        }
+
+        cache.set(key, hours);
+        return { source: "open-meteo" as const, hours };
+      } catch {
+        return { source: "unavailable" as const, hours: cache.getStale(key) ?? [] };
       }
+    });
 
-      cache.set(key, { fetchedAtMs: now, hours });
+    if (result.source === "open-meteo") {
       c.header("Cache-Control", "public, max-age=900");
-      return c.json({ source: "open-meteo", hours });
-    } catch {
-      return c.json({ source: "unavailable", hours: cached?.hours ?? [] });
     }
+    return c.json(result);
   });
 
   return router;

@@ -1,4 +1,4 @@
-const CACHE_NAME = "skyra-offline-v6";
+const CACHE_NAME = "skyra-offline-v7";
 const REMOTE_MEDIA_CACHE = "skyra-remote-media-v1";
 const MAX_REMOTE_MEDIA_ENTRIES = 180;
 const CORE_SHELL_ASSETS = [
@@ -13,6 +13,8 @@ const CORE_SHELL_ASSETS = [
   "./data/stars_meta.json",
   "./data/constellations.json",
   "./data/dsos.json",
+  "./data/tle_live.json",
+  "./data/comets_live.json",
   "./data/textures/milkyway.webp",
   "./data/textures/moon.webp",
   "./data/textures/saturn_ring.png"
@@ -25,12 +27,29 @@ function isCacheableRemoteMedia(url) {
   );
 }
 
+let pruneTimerId = null;
+let pruneRunning = false;
+
 async function pruneCache(cacheName, maxEntries) {
-  const cache = await caches.open(cacheName);
-  const keys = await cache.keys();
-  if (keys.length <= maxEntries) return;
-  const excess = keys.length - maxEntries;
-  await Promise.all(keys.slice(0, excess).map((req) => cache.delete(req)));
+  if (pruneRunning) return;
+  pruneRunning = true;
+  try {
+    const cache = await caches.open(cacheName);
+    const keys = await cache.keys();
+    if (keys.length <= maxEntries) return;
+    const excess = keys.length - maxEntries;
+    await Promise.all(keys.slice(0, excess).map((req) => cache.delete(req)));
+  } finally {
+    pruneRunning = false;
+  }
+}
+
+function scheduleCachePrune(cacheName, maxEntries) {
+  if (pruneTimerId !== null) return;
+  pruneTimerId = setTimeout(() => {
+    pruneTimerId = null;
+    void pruneCache(cacheName, maxEntries);
+  }, 2000);
 }
 
 self.addEventListener("install", (event) => {
@@ -63,7 +82,9 @@ self.addEventListener("fetch", (event) => {
         if (cached) return cached;
         const response = await fetch(request);
         if (response.ok || response.type === "opaque") {
-          void cache.put(request, response.clone()).then(() => pruneCache(REMOTE_MEDIA_CACHE, MAX_REMOTE_MEDIA_ENTRIES));
+          void cache.put(request, response.clone()).then(() =>
+            scheduleCachePrune(REMOTE_MEDIA_CACHE, MAX_REMOTE_MEDIA_ENTRIES)
+          );
         }
         return response;
       })
@@ -72,6 +93,21 @@ self.addEventListener("fetch", (event) => {
   }
 
   if (url.pathname.startsWith("/api/")) return;
+
+  if (url.pathname.endsWith("/tle_live.json") || url.pathname.endsWith("/comets_live.json")) {
+    event.respondWith(
+      fetch(request)
+        .then((res) => {
+          if (res.ok) {
+            const copy = res.clone();
+            void caches.open(CACHE_NAME).then((c) => c.put(request, copy));
+          }
+          return res;
+        })
+        .catch(() => caches.match(request))
+    );
+    return;
+  }
 
   const isStaticDataOrAsset =
     url.pathname.includes("/data/") ||

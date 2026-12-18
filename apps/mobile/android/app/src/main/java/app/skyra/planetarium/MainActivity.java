@@ -1,6 +1,7 @@
 package app.skyra.planetarium;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.VibrationEffect;
@@ -34,6 +35,8 @@ public class MainActivity extends BridgeActivity {
       webView.setHapticFeedbackEnabled(true);
       webView.addJavascriptInterface(new SkyraNativeBridge(), "SkyraNative");
     }
+
+    EphemerisSyncWorker.schedulePeriodic(getApplicationContext());
 
     getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
       @Override
@@ -173,6 +176,22 @@ public class MainActivity extends BridgeActivity {
         }
         webView.performHapticFeedback(code, HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING);
       });
+    }
+
+    @JavascriptInterface
+    public String getCachedEphemeris(String kind) {
+      if (!"tle".equals(kind) && !"comets".equals(kind)) return "";
+      SharedPreferences prefs =
+          getApplicationContext().getSharedPreferences(EphemerisSyncWorker.PREFS_NAME, Context.MODE_PRIVATE);
+      return prefs.getString(kind, "");
+    }
+
+    @JavascriptInterface
+    public void saveCachedEphemeris(String kind, String json) {
+      if ((!"tle".equals(kind) && !"comets".equals(kind)) || json == null || json.isEmpty()) return;
+      SharedPreferences prefs =
+          getApplicationContext().getSharedPreferences(EphemerisSyncWorker.PREFS_NAME, Context.MODE_PRIVATE);
+      prefs.edit().putString(kind, json).apply();
     }
 
     @SuppressWarnings("deprecation")

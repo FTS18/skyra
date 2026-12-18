@@ -112,8 +112,8 @@ export class SkyraEngine {
   private readonly scratchSunWorld = new Vector3(0, -0.5, -0.86);
   private readonly scratchNightSunWorld = new Vector3(0, -0.5, -0.86).normalize();
   private readonly scratchLookWorld = new Vector3();
-  private readonly scratchZenithEq = new Vector3(0, 1, 0);
   private readonly scratchInvSkyQuat = new Quaternion();
+  private readonly scratchZenithEq = new Vector3(0, 1, 0);
   private readonly namesById = new Map<number, string>();
 
   private observer: ObserverLocation;
@@ -718,7 +718,8 @@ export class SkyraEngine {
 
   private updateLodTiles(): void {
     this.skyCamera.threeCamera.getWorldDirection(this.scratchLookWorld);
-    this.scratchLookWorld.applyQuaternion(this.skyGroup.quaternion.clone().invert()).normalize();
+    this.scratchInvSkyQuat.copy(this.skyGroup.quaternion).invert();
+    this.scratchLookWorld.applyQuaternion(this.scratchInvSkyQuat).normalize();
     const lookEq = {
       x: this.scratchLookWorld.x,
       y: this.scratchLookWorld.y,

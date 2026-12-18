@@ -5,6 +5,7 @@ import {
   unitCartesianToHorizontal,
   type FramingConfig,
   type ObserverLocation,
+  type PolarScopeAlignment,
   type SkyCultureMode
 } from "@skyra/astro-core";
 import type { GridMode, HipsSurveyBand, HorizonProfile, SkyViewMode } from "@skyra/sky-engine";
@@ -41,6 +42,17 @@ import {
 } from "../lib/urlState.ts";
 
 const QUICK_FOV_STOPS = [110, 70, 40, 15, 4] as const;
+
+const IDLE_POLAR_ALIGNMENT: PolarScopeAlignment = {
+  hemisphere: "north",
+  poleName: "Polaris",
+  starHourAngleHours: 0,
+  clockHours: 12,
+  clockAngleDeg: 0,
+  kochabAngleDeg: 180,
+  poleAltitudeDeg: 0,
+  angularOffsetArcmin: 44
+};
 
 function formatSignedDeg(value: number): string {
   return (Math.abs(value) < 0.05 ? 0 : value).toFixed(1);
@@ -251,7 +263,10 @@ export function App() {
     [getUpcomingEvents, plannerOpen]
   );
 
-  const polarAlignment = useMemo(() => getPolarAlignment(), [getPolarAlignment]);
+  const polarAlignment = useMemo(
+    () => (plannerOpen ? getPolarAlignment() : IDLE_POLAR_ALIGNMENT),
+    [getPolarAlignment, plannerOpen]
+  );
 
   useEffect(() => {
     void loadObservationEntries().then(setObservationEntries);

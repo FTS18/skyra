@@ -21,14 +21,23 @@ interface GithubLatestRelease {
 }
 
 interface CachedUpdateCheck {
-  readonly checkedAtMs: number;
-  readonly tag: string;
-  readonly downloadUrl: string;
+  readonly checkedAtMs?: number;
+  readonly failedAtMs?: number;
+  readonly tag?: string;
+  readonly downloadUrl?: string;
+}
+
+interface RawReleaseManifest {
+  readonly tag?: string;
+  readonly downloadUrl?: string;
 }
 
 const UPDATE_CACHE_KEY = "skyra.apk_update_cache.v1";
 const UPDATE_DISMISS_KEY = "skyra.apk_update_dismissed.v1";
 const CHECK_COOLDOWN_MS = 6 * 60 * 60 * 1000;
+const ERROR_COOLDOWN_MS = 2 * 60 * 60 * 1000;
+const RAW_RELEASE_URL =
+  "https://raw.githubusercontent.com/FTS18/skyra/ephemeris-data/latest_release.json";
 const GITHUB_LATEST_URL = "https://api.github.com/repos/FTS18/skyra/releases/latest";
 
 function compareSemver(remoteTag: string, localVersion: string): number {
@@ -75,6 +84,12 @@ export function ApkUpdateBanner() {
       if (rawCache) {
         const cached = JSON.parse(rawCache) as Partial<CachedUpdateCheck>;
         if (
+          typeof cached.failedAtMs === "number" &&
+          Date.now() - cached.failedAtMs < ERROR_COOLDOWN_MS
+        ) {
+          return;
+        }
+        if (
           typeof cached.checkedAtMs === "number" &&
           Date.now() - cached.checkedAtMs < CHECK_COOLDOWN_MS &&
           typeof cached.tag === "string" &&
@@ -88,37 +103,81 @@ export function ApkUpdateBanner() {
       // Ignore corrupt cache cleanly.
     }
 
+    const persistErrorCooldown = () => {
+      try {
+        window.localStorage.setItem(
+          UPDATE_CACHE_KEY,
+          JSON.stringify({ failedAtMs: Date.now() })
+        );
+      } catch {
+        // Ignore quota errors cleanly.
+      }
+    };
+
+    const resolveLatestRelease = async (
+      signal: AbortSignal
+    ): Promise<{ readonly tag: string; readonly downloadUrl: string } | null> => {
+      // Prefer static CDN-cached JSON on ephemeris-data to avoid GitHub API 60/hr IP rate limits.
+      try {
+        const cdnRes = await fetch(RAW_RELEASE_URL, { cache: "no-store", signal });
+        if (cdnRes.ok) {
+          const manifest = (await cdnRes.json()) as RawReleaseManifest;
+          const tag = manifest.tag?.trim();
+          const downloadUrl = manifest.downloadUrl?.trim();
+          if (tag && downloadUrl) {
+            return { tag, downloadUrl };
+          }
+        }
+      } catch {
+        if (signal.aborted) return null;
+      }
+
+      const apiRes = await fetch(GITHUB_LATEST_URL, {
+        headers: { Accept: "application/vnd.github+json" },
+        signal
+      });
+      if (!apiRes.ok) return null;
+      const release = (await apiRes.json()) as GithubLatestRelease;
+      const tag = release.tag_name?.trim();
+      if (!tag) return null;
+      const apkAsset = release.assets?.find(
+        (a) => typeof a.name === "string" && a.name.toLowerCase().endsWith(".apk")
+      );
+      return {
+        tag,
+        downloadUrl:
+          apkAsset?.browser_download_url ??
+          release.html_url ??
+          "https://github.com/FTS18/skyra/releases/latest"
+      };
+    };
+
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      void fetch(GITHUB_LATEST_URL, {
-        headers: { Accept: "application/vnd.github+json" },
-        signal: controller.signal
-      })
-        .then(async (res) => {
-          if (!res.ok) return;
-          const release = (await res.json()) as GithubLatestRelease;
-          const tag = release.tag_name?.trim();
-          if (!tag) return;
-          const apkAsset = release.assets?.find(
-            (a) => typeof a.name === "string" && a.name.toLowerCase().endsWith(".apk")
-          );
-          const downloadUrl =
-            apkAsset?.browser_download_url ??
-            release.html_url ??
-            "https://github.com/FTS18/skyra/releases/latest";
-
+      void resolveLatestRelease(controller.signal)
+        .then((resolved) => {
+          if (!resolved) {
+            persistErrorCooldown();
+            return;
+          }
           try {
             window.localStorage.setItem(
               UPDATE_CACHE_KEY,
-              JSON.stringify({ checkedAtMs: Date.now(), tag, downloadUrl })
+              JSON.stringify({
+                checkedAtMs: Date.now(),
+                tag: resolved.tag,
+                downloadUrl: resolved.downloadUrl
+              })
             );
           } catch {
             // Ignore quota errors cleanly.
           }
-          tryApply(tag, downloadUrl);
+          tryApply(resolved.tag, resolved.downloadUrl);
         })
         .catch(() => {
-          // Offline or rate-limited; skip quietly.
+          if (!controller.signal.aborted) {
+            persistErrorCooldown();
+          }
         });
     }, 2400);
 

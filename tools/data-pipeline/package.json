@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "compile": "node --experimental-strip-types src/compile.ts",
+    "sync:ephemeris": "node --experimental-strip-types src/syncLiveEphemeris.ts",
     "typecheck": "tsc -p tsconfig.json",
     "lint": "eslint src"
   },

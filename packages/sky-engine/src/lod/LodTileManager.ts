@@ -12,7 +12,6 @@ import type {
 } from "../workers/CatalogWorkerClient.ts";
 
 const LOD_ACTIVATION_FOV_DEG = 34;
-const SKY_SPHERE_RADIUS = 100;
 const MAX_ACTIVE_TILES = 36;
 const MAX_IN_FLIGHT = 4;
 
@@ -74,13 +73,8 @@ export class LodTileManager {
       return;
     }
 
-    const scaled = new Float32Array(tile.positions.length);
-    for (let i = 0; i < tile.positions.length; i += 1) {
-      scaled[i] = (tile.positions[i] ?? 0) * SKY_SPHERE_RADIUS;
-    }
-
     const geometry = new BufferGeometry();
-    geometry.setAttribute("position", new BufferAttribute(scaled, 3));
+    geometry.setAttribute("position", new BufferAttribute(tile.positions, 3));
     geometry.setAttribute("aVelocity", new BufferAttribute(tile.velocities, 3));
     geometry.setAttribute("aMagnitude", new BufferAttribute(tile.magnitudes, 1));
     geometry.setAttribute("aBvColor", new BufferAttribute(tile.bvColors, 1));

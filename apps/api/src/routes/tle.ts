@@ -6,6 +6,7 @@ import {
 } from "@skyra/astro-core";
 import { Hono } from "hono";
 import { z } from "zod";
+import { SingleFlightCoalescer } from "../lib/cachePrimitives.ts";
 import type { ApiEnv } from "../lib/env.ts";
 
 const querySchema = z.object({
@@ -37,6 +38,7 @@ const CELESTRAK_URLS: Readonly<
 
 const MAX_RECORDS_RETURNED = 3500;
 const cache = new Map<string, CachedGroup>();
+const inFlight = new SingleFlightCoalescer<string, CachedGroup>();
 
 export function getCachedTleRecords(): readonly TleRecord[] {
   const liveAll = cache.get("all")?.records;
@@ -81,38 +83,56 @@ export function createTleRouter(env: ApiEnv): Hono {
       });
     }
 
-    const targets: Array<"stations" | "visual" | "starlink"> =
-      group === "all" ? ["stations", "visual", "starlink"] : [group];
-
-    try {
-      const settled = await Promise.allSettled(targets.map((g) => fetchCelesTrakGroup(g)));
-      const merged = new Map<number, TleRecord>();
-
-      for (const fallback of FALLBACK_TLE_RECORDS) {
-        merged.set(fallback.noradId, fallback);
+    const resolved = await inFlight.run(group, async () => {
+      const innerCached = cache.get(group);
+      const ts = Date.now();
+      if (innerCached && ts - innerCached.fetchedAtMs < ttlMs) {
+        return innerCached;
       }
 
-      let liveHits = 0;
-      for (const outcome of settled) {
-        if (outcome.status !== "fulfilled") continue;
-        if (outcome.value.length > 0) liveHits += 1;
-        for (const record of outcome.value) {
-          merged.set(record.noradId, record);
-          if (merged.size >= MAX_RECORDS_RETURNED) break;
+      const targets: Array<"stations" | "visual" | "starlink"> =
+        group === "all" ? ["stations", "visual", "starlink"] : [group];
+
+      try {
+        const settled = await Promise.allSettled(targets.map((g) => fetchCelesTrakGroup(g)));
+        const merged = new Map<number, TleRecord>();
+
+        for (const fallback of FALLBACK_TLE_RECORDS) {
+          merged.set(fallback.noradId, fallback);
         }
+
+        let liveHits = 0;
+        for (const outcome of settled) {
+          if (outcome.status !== "fulfilled") continue;
+          if (outcome.value.length > 0) liveHits += 1;
+          for (const record of outcome.value) {
+            merged.set(record.noradId, record);
+            if (merged.size >= MAX_RECORDS_RETURNED) break;
+          }
+        }
+
+        const records = [...merged.values()];
+        const source: "celestrak" | "fallback" = liveHits > 0 ? "celestrak" : "fallback";
+        const entry: CachedGroup = { fetchedAtMs: ts, source, records };
+        cache.set(group, entry);
+        return entry;
+      } catch {
+        const entry: CachedGroup = {
+          fetchedAtMs: ts,
+          source: "fallback",
+          records: cache.get(group)?.records ?? [...FALLBACK_TLE_RECORDS]
+        };
+        cache.set(group, entry);
+        return entry;
       }
+    });
 
-      const records = [...merged.values()];
-      const source: "celestrak" | "fallback" = liveHits > 0 ? "celestrak" : "fallback";
-      cache.set(group, { fetchedAtMs: now, source, records });
-
-      c.header("Cache-Control", `public, max-age=${String(env.CELESTRAK_CACHE_TTL_SECONDS)}`);
-      return c.json({ source, count: records.length, records });
-    } catch {
-      const records = [...FALLBACK_TLE_RECORDS];
-      cache.set(group, { fetchedAtMs: now, source: "fallback", records });
-      return c.json({ source: "fallback", count: records.length, records });
-    }
+    c.header("Cache-Control", `public, max-age=${String(env.CELESTRAK_CACHE_TTL_SECONDS)}`);
+    return c.json({
+      source: resolved.source,
+      count: resolved.records.length,
+      records: resolved.records
+    });
   });
 
   return router;

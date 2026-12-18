@@ -17,7 +17,7 @@ import { buildSelectedSatellite, type SelectedSkyObject } from "./TargetPicker.t
 
 interface IndexedTle {
   readonly record: TleRecord;
-  readonly satrec: SatRec;
+  satrec: SatRec | null;
 }
 
 const WORKER_INTERVAL_MS = 250;
@@ -68,6 +68,13 @@ export class SatelliteController {
     }
   }
 
+  private getOrCompileSatrec(entry: IndexedTle): SatRec {
+    if (!entry.satrec) {
+      entry.satrec = twoline2satrec(entry.record.line1, entry.record.line2);
+    }
+    return entry.satrec;
+  }
+
   public setTleRecords(
     records: readonly TleRecord[],
     simTimeMs: number,
@@ -77,7 +84,7 @@ export class SatelliteController {
     for (const record of records) {
       this.tleByNorad.set(record.noradId, {
         record,
-        satrec: twoline2satrec(record.line1, record.line2)
+        satrec: null
       });
     }
     this.workerClient.loadTles(records);
@@ -112,7 +119,7 @@ export class SatelliteController {
     if (this.trackedNoradId === null) return null;
     const entry = this.tleByNorad.get(this.trackedNoradId);
     if (!entry) return null;
-    const state = propagateSatelliteAt(entry.satrec, new Date(simTimeMs), observer);
+    const state = propagateSatelliteAt(this.getOrCompileSatrec(entry), new Date(simTimeMs), observer);
     return state ? { altitudeDeg: state.altitudeDeg, azimuthDeg: state.azimuthDeg } : null;
   }
 
@@ -123,7 +130,7 @@ export class SatelliteController {
     if (this.selectedNoradId === null) return null;
     const entry = this.tleByNorad.get(this.selectedNoradId);
     if (!entry) return null;
-    const state = propagateSatelliteAt(entry.satrec, new Date(simTimeMs), observer);
+    const state = propagateSatelliteAt(this.getOrCompileSatrec(entry), new Date(simTimeMs), observer);
     if (!state) return null;
     return { name: entry.record.name, unitHorizontal: state.unitHorizontal };
   }
@@ -136,7 +143,7 @@ export class SatelliteController {
   ): SelectedSkyObject | null {
     const entry = this.tleByNorad.get(noradId);
     if (!entry) return null;
-    const state = propagateSatelliteAt(entry.satrec, new Date(simTimeMs), observer);
+    const state = propagateSatelliteAt(this.getOrCompileSatrec(entry), new Date(simTimeMs), observer);
     if (!state) return null;
 
     this.setSelectedNoradId(noradId, simTimeMs, observer);

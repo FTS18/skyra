@@ -1,0 +1,53 @@
+name: Sync Live Satellite TLE & Comet Ephemeris
+
+on:
+  schedule:
+    # Runs every 2 days at 02:15 UTC to keep satellite orbits and bright comets current.
+    - cron: "15 2 */2 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-live-ephemeris
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.5.2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Fetch latest CelesTrak TLEs and MPC bright comets
+        run: pnpm --filter @skyra/data-pipeline sync:ephemeris
+      - name: Publish live ephemeris branch (ephemeris-data)
+        run: |
+          TMP_DIR=$(mktemp -d)
+          cp apps/web/public/data/tle_live.json "$TMP_DIR/tle_live.json"
+          cp apps/web/public/data/comets_live.json "$TMP_DIR/comets_live.json"
+          git fetch origin ephemeris-data >/dev/null 2>&1 || true
+          git show origin/ephemeris-data:latest_release.json > "$TMP_DIR/latest_release.json" 2>/dev/null || rm -f "$TMP_DIR/latest_release.json"
+          git checkout --orphan ephemeris-data
+          git rm -rf -f . >/dev/null 2>&1 || true
+          rm -rf apps packages tools .github
+          cp "$TMP_DIR/tle_live.json" ./tle_live.json
+          cp "$TMP_DIR/comets_live.json" ./comets_live.json
+          if [ -s "$TMP_DIR/latest_release.json" ]; then
+            cp "$TMP_DIR/latest_release.json" ./latest_release.json
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add tle_live.json comets_live.json
+          if [ -f latest_release.json ]; then
+            git add latest_release.json
+          fi
+          git commit -m "chore(data): sync live CelesTrak TLEs and MPC comets"
+          git push origin HEAD:refs/heads/ephemeris-data --force

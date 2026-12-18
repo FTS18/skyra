@@ -77,6 +77,10 @@ export class LabelRenderer {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D | null;
   private readonly scratchVec = new Vector3();
+  private readonly scratchCamForward = new Vector3();
+  private readonly scratchViewDir = new Vector3();
+  private readonly scratchProjVec = new Vector3();
+  private readonly scratchTailVec = new Vector3();
   private readonly identityQuat = new Quaternion();
   private readonly seenNames = new Set<string>();
   private readonly constellationHitBoxes: ConstellationHitBox[] = [];
@@ -720,13 +724,13 @@ export class LabelRenderer {
     nightMode: boolean
   ): { readonly x: number; readonly y: number } | null {
     const worldDir = this.scratchVec.set(unitEq.x, unitEq.y, unitEq.z).applyQuaternion(skyQuat).normalize();
-    const camForward = new Vector3();
+    const camForward = this.scratchCamForward;
     camera.getWorldDirection(camForward);
     const cosAng = Math.max(-1, Math.min(1, worldDir.dot(camForward)));
     const angularDeg = Math.round(Math.acos(cosAng) * (180 / Math.PI));
 
-    const viewDir = worldDir.clone().transformDirection(camera.matrixWorldInverse);
-    const proj = worldDir.clone().multiplyScalar(SKY_RADIUS).project(camera);
+    const viewDir = this.scratchViewDir.copy(worldDir).transformDirection(camera.matrixWorldInverse);
+    const proj = this.scratchProjVec.copy(worldDir).multiplyScalar(SKY_RADIUS).project(camera);
     const sx = (proj.x * 0.5 + 0.5) * this.width;
     const sy = (-proj.y * 0.5 + 0.5) * this.height;
     const behind = viewDir.z >= 0 || proj.z > 1;
@@ -794,24 +798,22 @@ export class LabelRenderer {
     comet: CometTarget,
     nightMode: boolean
   ): boolean {
-    const headWorld = new Vector3(
-      comet.unitPosition.x,
-      comet.unitPosition.y,
-      comet.unitPosition.z
-    ).applyQuaternion(skyQuat);
+    const headWorld = this.scratchVec
+      .set(comet.unitPosition.x, comet.unitPosition.y, comet.unitPosition.z)
+      .applyQuaternion(skyQuat);
     if (!this.showSubHorizon && headWorld.y < 0.01) return false;
-    const headProj = headWorld.clone().multiplyScalar(SKY_RADIUS).project(camera);
+    const headProj = this.scratchProjVec.copy(headWorld).multiplyScalar(SKY_RADIUS).project(camera);
     if (headProj.z > 1) return false;
     const sx = (headProj.x * 0.5 + 0.5) * this.width;
     const sy = (-headProj.y * 0.5 + 0.5) * this.height;
     if (sx < 16 || sx > this.width - 16 || sy < 60 || sy > this.height - 76) return false;
 
-    const tailTipEq = {
-      x: comet.unitPosition.x + comet.tailDirectionEq.x * 0.035,
-      y: comet.unitPosition.y + comet.tailDirectionEq.y * 0.035,
-      z: comet.unitPosition.z + comet.tailDirectionEq.z * 0.035
-    };
-    const tailProj = new Vector3(tailTipEq.x, tailTipEq.y, tailTipEq.z)
+    const tailProj = this.scratchTailVec
+      .set(
+        comet.unitPosition.x + comet.tailDirectionEq.x * 0.035,
+        comet.unitPosition.y + comet.tailDirectionEq.y * 0.035,
+        comet.unitPosition.z + comet.tailDirectionEq.z * 0.035
+      )
       .applyQuaternion(skyQuat)
       .normalize()
       .multiplyScalar(SKY_RADIUS)
@@ -1041,9 +1043,9 @@ export class LabelRenderer {
     nightMode: boolean
   ): void {
     const worldDir = this.scratchVec.set(unitEq.x, unitEq.y, unitEq.z).applyQuaternion(skyQuat).normalize();
-    const viewDir = worldDir.clone().transformDirection(camera.matrixWorldInverse);
+    const viewDir = this.scratchViewDir.copy(worldDir).transformDirection(camera.matrixWorldInverse);
     if (viewDir.z >= 0) return;
-    const proj = worldDir.clone().multiplyScalar(SKY_RADIUS).project(camera);
+    const proj = this.scratchProjVec.copy(worldDir).multiplyScalar(SKY_RADIUS).project(camera);
     if (proj.z > 1) return;
     const sx = (proj.x * 0.5 + 0.5) * this.width;
     const sy = (-proj.y * 0.5 + 0.5) * this.height;

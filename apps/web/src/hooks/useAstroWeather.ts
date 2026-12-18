@@ -1,6 +1,6 @@
 import type { ObserverLocation } from "@skyra/astro-core";
 import { useEffect, useState } from "react";
-import { apiUrl } from "../lib/apiClient.ts";
+import { apiUrl, shouldUseBackendApi } from "../lib/apiClient.ts";
 
 export interface SeeingHour {
   readonly timeIso: string;
@@ -31,8 +31,40 @@ interface RawOpenMeteoResponse {
   };
 }
 
-const weatherCache = new Map<string, readonly SeeingHour[]>();
+const WEATHER_CACHE_TTL_MS = 15 * 60 * 1000;
+const WEATHER_CACHE_MAX_ENTRIES = 32;
+
+interface CachedWeatherEntry {
+  readonly fetchedAtMs: number;
+  readonly hours: readonly SeeingHour[];
+}
+
+const weatherCache = new Map<string, CachedWeatherEntry>();
 let weatherProxyRetryAfterMs = 0;
+
+function readWeatherCache(key: string): readonly SeeingHour[] | null {
+  const entry = weatherCache.get(key);
+  if (!entry) return null;
+  if (Date.now() - entry.fetchedAtMs > WEATHER_CACHE_TTL_MS) {
+    weatherCache.delete(key);
+    return null;
+  }
+  weatherCache.delete(key);
+  weatherCache.set(key, entry);
+  return entry.hours;
+}
+
+function writeWeatherCache(key: string, hours: readonly SeeingHour[]): void {
+  if (weatherCache.has(key)) {
+    weatherCache.delete(key);
+  }
+  while (weatherCache.size >= WEATHER_CACHE_MAX_ENTRIES) {
+    const oldest = weatherCache.keys().next().value;
+    if (oldest === undefined) break;
+    weatherCache.delete(oldest);
+  }
+  weatherCache.set(key, { fetchedAtMs: Date.now(), hours });
+}
 
 async function fetchDirectOpenMeteo(
   observer: ObserverLocation,
@@ -71,16 +103,15 @@ export function useAstroWeather(
   enabled: boolean
 ): AstroWeatherState {
   const cacheKey = `${observer.latitudeDeg.toFixed(1)}_${observer.longitudeDeg.toFixed(1)}`;
-  const cached = weatherCache.get(cacheKey);
-  const [state, setState] = useState<AstroWeatherState>({
+  const [state, setState] = useState<AstroWeatherState>(() => ({
     loading: false,
-    hours: cached ?? [],
+    hours: readWeatherCache(cacheKey) ?? [],
     unavailable: false
-  });
+  }));
 
   useEffect(() => {
     if (!enabled) return;
-    const hit = weatherCache.get(cacheKey);
+    const hit = readWeatherCache(cacheKey);
     if (hit) {
       setState({ loading: false, hours: hit, unavailable: hit.length === 0 });
       return;
@@ -90,7 +121,7 @@ export function useAstroWeather(
     setState({ loading: true, hours: [], unavailable: false });
 
     const run = async () => {
-      if (Date.now() >= weatherProxyRetryAfterMs) {
+      if (shouldUseBackendApi() && Date.now() >= weatherProxyRetryAfterMs) {
         try {
           const res = await fetch(
             apiUrl(`/api/weather?lat=${observer.latitudeDeg.toFixed(3)}&lon=${observer.longitudeDeg.toFixed(3)}`),
@@ -100,7 +131,7 @@ export function useAstroWeather(
             const payload = (await res.json()) as ApiWeatherResponse;
             const list = Array.isArray(payload.hours) ? payload.hours : [];
             if (list.length > 0) {
-              weatherCache.set(cacheKey, list);
+              writeWeatherCache(cacheKey, list);
               if (!controller.signal.aborted) {
                 setState({ loading: false, hours: list, unavailable: false });
               }
@@ -117,7 +148,7 @@ export function useAstroWeather(
       try {
         const direct = await fetchDirectOpenMeteo(observer, controller.signal);
         if (controller.signal.aborted) return;
-        weatherCache.set(cacheKey, direct);
+        writeWeatherCache(cacheKey, direct);
         setState({ loading: false, hours: direct, unavailable: direct.length === 0 });
       } catch {
         if (!controller.signal.aborted) {
