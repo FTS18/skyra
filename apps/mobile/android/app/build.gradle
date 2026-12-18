@@ -1,6 +1,15 @@
 apply plugin: 'com.android.application'
 apply plugin: 'kotlin-android'
 
+def resolvedVersionCode = (project.findProperty('SKYRA_VERSION_CODE') ?: System.getenv('SKYRA_VERSION_CODE') ?: '402').toInteger()
+def resolvedVersionName = (project.findProperty('SKYRA_VERSION_NAME') ?: System.getenv('SKYRA_VERSION_NAME') ?: '0.4.2').toString()
+def localSigningFile = new File(System.getProperty('user.home'), '.android/skyra-signing.properties')
+def localSigning = new Properties()
+if (localSigningFile.exists()) {
+    localSigningFile.withInputStream { localSigning.load(it) }
+}
+def hasInjectedSigning = project.hasProperty('android.injected.signing.store.file')
+
 android {
     namespace "app.skyra.planetarium"
     compileSdk rootProject.ext.compileSdkVersion
@@ -8,8 +17,8 @@ android {
         applicationId "app.skyra.planetarium"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode resolvedVersionCode
+        versionName resolvedVersionName
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -17,8 +26,21 @@ android {
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        if (!hasInjectedSigning && localSigning.getProperty('storeFile')) {
+            release {
+                storeFile file(localSigning.getProperty('storeFile'))
+                storePassword localSigning.getProperty('storePassword')
+                keyAlias localSigning.getProperty('keyAlias')
+                keyPassword localSigning.getProperty('keyPassword')
+            }
+        }
+    }
     buildTypes {
         release {
+            if (!hasInjectedSigning && localSigning.getProperty('storeFile')) {
+                signingConfig signingConfigs.release
+            }
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }

@@ -19,6 +19,9 @@ apps/mobile/android/app/build/
 apps/mobile/android/.gradle/
 apps/mobile/ios/App/Pods/
 apps/mobile/ios/DerivedData/
+*.keystore
+*.jks
+signing.properties
 
 # Large raw astronomy source dumps (keep compiled chunks tracked or on CDN)
 tools/data-pipeline/raw/

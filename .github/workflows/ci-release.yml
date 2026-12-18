@@ -72,6 +72,8 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: pnpm/action-setup@v4
         with:
           version: 11.5.2
@@ -95,38 +97,68 @@ jobs:
           if [ -x "$SDK_BIN" ]; then
             yes | "$SDK_BIN" --licenses > /dev/null 2>&1 || true
           fi
-      - name: Build Debug APK
-        working-directory: apps/mobile/android
+      - name: Compute semantic Android versionCode & versionName
+        id: app_version
         run: |
-          chmod +x ./gradlew
-          ./gradlew assembleDebug --no-daemon
-      - name: Build Signed Release APK (when keystore secret is configured)
-        if: env.ANDROID_KEYSTORE_BASE64 != ''
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            RAW="${GITHUB_REF_NAME#v}"
+          else
+            LATEST_TAG=$(git describe --tags --abbrev=0 --match "v[0-9]*.[0-9]*.[0-9]*" 2>/dev/null || echo "v0.4.2")
+            RAW="${LATEST_TAG#v}"
+          fi
+          CORE="${RAW%%-*}"
+          IFS='.' read -r MAJOR MINOR PATCH <<< "$CORE"
+          MAJOR="${MAJOR:-0}"
+          MINOR="${MINOR:-0}"
+          PATCH="${PATCH:-0}"
+          CODE=$((MAJOR * 10000 + MINOR * 100 + PATCH))
+          if [[ "$GITHUB_REF" != refs/tags/v* ]]; then
+            AHEAD=$(git rev-list --count "${LATEST_TAG}..HEAD" 2>/dev/null || echo "0")
+            CODE=$((CODE + AHEAD))
+          fi
+          echo "version_code=$CODE" >> "$GITHUB_OUTPUT"
+          echo "version_name=$RAW" >> "$GITHUB_OUTPUT"
+      - name: Build Android APK
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          VERSION_CODE: ${{ steps.app_version.outputs.version_code }}
+          VERSION_NAME: ${{ steps.app_version.outputs.version_name }}
         working-directory: apps/mobile/android
         run: |
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > app/release.keystore
-          ./gradlew assembleRelease --no-daemon \
-            -Pandroid.injected.signing.store.file="$PWD/app/release.keystore" \
-            -Pandroid.injected.signing.store.password="$ANDROID_KEYSTORE_PASSWORD" \
-            -Pandroid.injected.signing.key.alias="$ANDROID_KEY_ALIAS" \
-            -Pandroid.injected.signing.key.password="$ANDROID_KEY_PASSWORD"
-          rm -f app/release.keystore
+          chmod +x ./gradlew
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            trap 'rm -f app/release.keystore' EXIT
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > app/release.keystore
+            ./gradlew assembleRelease --no-daemon \
+              -PSKYRA_VERSION_CODE="$VERSION_CODE" \
+              -PSKYRA_VERSION_NAME="$VERSION_NAME" \
+              -Pandroid.injected.signing.store.file="$PWD/app/release.keystore" \
+              -Pandroid.injected.signing.store.password="$ANDROID_KEYSTORE_PASSWORD" \
+              -Pandroid.injected.signing.key.alias="$ANDROID_KEY_ALIAS" \
+              -Pandroid.injected.signing.key.password="$ANDROID_KEY_PASSWORD"
+          else
+            ./gradlew assembleDebug --no-daemon \
+              -PSKYRA_VERSION_CODE="$VERSION_CODE" \
+              -PSKYRA_VERSION_NAME="$VERSION_NAME"
+          fi
+      - name: Stage release asset
+        run: |
+          mkdir -p dist-apk
+          if ls apps/mobile/android/app/build/outputs/apk/release/*.apk >/dev/null 2>&1; then
+            cp apps/mobile/android/app/build/outputs/apk/release/*.apk dist-apk/skyra-android.apk
+          else
+            cp apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk dist-apk/app-debug.apk
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: skyra-android-apk
-          path: |
-            apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
-            apps/mobile/android/app/build/outputs/apk/release/*.apk
+          path: dist-apk/*.apk
       - name: Publish Release APK on tag
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: |
-            apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
-            apps/mobile/android/app/build/outputs/apk/release/*.apk
+          files: dist-apk/*.apk
           generate_release_notes: true
