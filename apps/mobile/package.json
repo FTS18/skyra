@@ -15,7 +15,7 @@
     "@skyra/astro-core": "workspace:*"
   },
   "devDependencies": {
-    "@capacitor/cli": "^7.6.11",
+    "@capacitor/cli": "^9.2.0",
     "@skyra/config": "workspace:*",
     "eslint": "^9.25.1",
     "typescript": "^5.8.3"
