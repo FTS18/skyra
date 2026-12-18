@@ -11,7 +11,7 @@
   },
   "dependencies": {
     "@capacitor/android": "^7.6.11",
-    "@capacitor/core": "^7.6.11",
+    "@capacitor/core": "^9.2.0",
     "@skyra/astro-core": "workspace:*"
   },
   "devDependencies": {
