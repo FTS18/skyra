@@ -18,11 +18,8 @@ updates:
           - "minor"
           - "patch"
     ignore:
-      # Capacitor 9 requires Node.js >=24, incompatible with our Node 22 baseline.
-      - dependency-name: "@capacitor/*"
-        update-types: ["version-update:semver-major"]
-      # Keep Vite 6 until intentionally migrating build/Rolldown pipeline.
-      - dependency-name: "vite"
+      # Keep major toolchain and framework upgrades on dedicated migration PRs.
+      - dependency-name: "*"
         update-types: ["version-update:semver-major"]
 
   - package-ecosystem: "github-actions"
