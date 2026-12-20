@@ -8,7 +8,8 @@ const envSchema = z.object({
   SKYRA_PACK_CACHE_DIR: z.string().trim().optional(),
   SKYRA_WASM_PKG_DIR: z.string().trim().optional(),
   SKYRA_PACK_LRU_MAX: z.coerce.number().int().min(1).max(4).default(1),
-  SKYRA_ENABLED_PACKS: z.string().trim().optional()
+  SKYRA_ENABLED_PACKS: z.string().trim().optional(),
+  SKYRA_PUBLISH_SECRET: z.string().trim().min(16).optional()
 });
 
 export type ApiEnv = z.infer<typeof envSchema>;

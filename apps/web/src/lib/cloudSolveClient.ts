@@ -44,6 +44,7 @@ export interface CloudSolveResult {
   readonly attemptedPacksCount?: number;
   readonly bestNearMissSource?: PlateIndexSource | null;
   readonly bestNearMissScore?: number | null;
+  readonly publishTicket?: string;
   readonly outcome: PlateSolveOutcome;
 }
 

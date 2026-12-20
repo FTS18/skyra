@@ -1,9 +1,12 @@
 import type { ExecutionContext } from "hono";
 import { createApiApp } from "./app.ts";
+import { D1GalleryStore, type D1DatabaseLike } from "./lib/d1GalleryStore.ts";
 import type { ApiEnv } from "./lib/env.ts";
 
 interface WorkerBindings {
   readonly CELESTRAK_CACHE_TTL_SECONDS?: string;
+  readonly SKYRA_PUBLISH_SECRET?: string;
+  readonly GALLERY_DB?: D1DatabaseLike;
 }
 
 interface WorkerScheduledController {
@@ -16,7 +19,8 @@ function buildWorkerEnv(bindings: WorkerBindings): ApiEnv {
   return {
     PORT: 8787,
     CELESTRAK_CACHE_TTL_SECONDS: Number.isFinite(ttl) && ttl > 0 ? ttl : 3600,
-    SKYRA_PACK_LRU_MAX: 1
+    SKYRA_PACK_LRU_MAX: 1,
+    ...(bindings.SKYRA_PUBLISH_SECRET ? { SKYRA_PUBLISH_SECRET: bindings.SKYRA_PUBLISH_SECRET } : {})
   };
 }
 
@@ -26,7 +30,8 @@ export default {
     bindings: WorkerBindings,
     ctx: ExecutionContext
   ): Promise<Response> {
-    const app = createApiApp(buildWorkerEnv(bindings));
+    const galleryStore = bindings.GALLERY_DB ? new D1GalleryStore(bindings.GALLERY_DB) : null;
+    const app = createApiApp(buildWorkerEnv(bindings), { galleryStore });
     return app.fetch(request, bindings, ctx);
   },
 

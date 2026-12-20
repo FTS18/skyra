@@ -53,6 +53,7 @@ export interface PlateSolverState {
   readonly status: PlateSolveStatus;
   readonly solvedOn: "local" | "cloud" | null;
   readonly cloudPayloadBytes: number | null;
+  readonly publishTicket: string | null;
   readonly solveMode: SolveExecutionMode;
   readonly indexReady: boolean;
   readonly indexQuadCount: number | null;
@@ -99,6 +100,7 @@ const INITIAL_STATE: PlateSolverState = {
   status: "idle",
   solvedOn: null,
   cloudPayloadBytes: null,
+  publishTicket: null,
   solveMode: getSolverMode(),
   indexReady: false,
   indexQuadCount: null,
@@ -274,6 +276,7 @@ export function usePlateSolver(options: UsePlateSolverOptions) {
             status: "solved",
             solvedOn: "cloud",
             cloudPayloadBytes: cloudRes.payloadBytes,
+            publishTicket: cloudRes.publishTicket ?? null,
             indexSource: cloudRes.indexSource ?? prev.indexSource,
             indexQuadCount: cloudRes.indexQuadCount ?? prev.indexQuadCount,
             indexStarCount: cloudRes.indexStarCount ?? prev.indexStarCount,
@@ -586,6 +589,7 @@ export function usePlateSolver(options: UsePlateSolverOptions) {
         status: "extracting",
         solvedOn: null,
         cloudPayloadBytes: null,
+        publishTicket: null,
         solveMode: effectiveMode,
         photoName: decoded.photoName,
         isFits: decoded.isFits,

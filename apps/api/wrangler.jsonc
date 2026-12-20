@@ -13,5 +13,13 @@
   },
   "vars": {
     "CELESTRAK_CACHE_TTL_SECONDS": "3600"
-  }
+  },
+  "d1_databases": [
+    {
+      "binding": "GALLERY_DB",
+      "database_name": "skyra-gallery-db",
+      "database_id": "b4e36f4c-e66b-4101-ab77-9e609b169a36",
+      "migrations_dir": "migrations"
+    }
+  ]
 }

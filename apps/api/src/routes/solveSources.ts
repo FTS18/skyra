@@ -1,6 +1,8 @@
+import { computePixelScaleArcsec } from "@skyra/astro-core";
 import { Hono } from "hono";
 import { z } from "zod";
 import { CloudSolverBusyError, type CloudPlateSolver } from "../lib/cloudSolver.ts";
+import { isEligibleForGalleryPublish, signPublishTicket } from "../lib/publishTicket.ts";
 
 const MAX_BODY_BYTES = 256 * 1024;
 
@@ -42,7 +44,10 @@ const solveSourcesSchema = z.object({
   extraReferenceBodies: z.array(extraBodySchema).max(24).optional()
 });
 
-export function createSolveSourcesRouter(solver: CloudPlateSolver | null): Hono {
+export function createSolveSourcesRouter(
+  solver: CloudPlateSolver | null,
+  publishSecret?: string
+): Hono {
   const router = new Hono();
 
   router.get("/status", (c) => {
@@ -82,7 +87,34 @@ export function createSolveSourcesRouter(solver: CloudPlateSolver | null): Hono 
 
     try {
       const result = await solver.solve(parsed.data);
-      return c.json(result);
+      let publishTicket: string | undefined;
+      if (publishSecret && result.outcome.ok) {
+        const sol = result.outcome.solution;
+        const stats = {
+          inliers: sol.matchedInliers,
+          score: sol.logOddsScore,
+          rmsPx: sol.residualRmsPx
+        };
+        if (isEligibleForGalleryPublish(stats)) {
+          publishTicket = await signPublishTicket(
+            {
+              raDeg: (((sol.centerRaHours * 15) % 360) + 360) % 360,
+              decDeg: sol.centerDecDeg,
+              fovWDeg: sol.fovWidthDeg,
+              fovHDeg: sol.fovHeightDeg,
+              rollDeg: sol.rollDeg,
+              parity: sol.parity === -1 ? -1 : 1,
+              scaleArcsec: computePixelScaleArcsec(sol),
+              inliers: sol.matchedInliers,
+              score: sol.logOddsScore,
+              rmsPx: sol.residualRmsPx,
+              indexSource: result.indexSource ?? "cloud"
+            },
+            publishSecret
+          );
+        }
+      }
+      return c.json(publishTicket ? { ...result, publishTicket } : result);
     } catch (err: unknown) {
       if (err instanceof CloudSolverBusyError) {
         return c.json({ ok: false, error: err.message }, 429);

@@ -1,15 +1,16 @@
-import type {
-  ExifPhotoMetadata,
-  ExtractionChannelMode,
-  HorizonLineSpec,
-  NormalizedMaskRect,
-  ObserverLocation,
-  OverlayConstellationInput,
-  OverlayDsoInput,
-  PhotoOverlayAnnotations,
-  PlateParityMode,
-  PlateSolveSolution,
-  StarExtractionResult
+import {
+  raDecToUnitCartesian,
+  type ExifPhotoMetadata,
+  type ExtractionChannelMode,
+  type HorizonLineSpec,
+  type NormalizedMaskRect,
+  type ObserverLocation,
+  type OverlayConstellationInput,
+  type OverlayDsoInput,
+  type PhotoOverlayAnnotations,
+  type PlateParityMode,
+  type PlateSolveSolution,
+  type StarExtractionResult
 } from "@skyra/astro-core";
 import type { PhotoOverlayRenderOptions } from "@skyra/sky-engine";
 import { HudButton, HudPanel } from "@skyra/ui";
@@ -22,6 +23,7 @@ import {
   Contrast,
   Files,
   GitCompareArrows,
+  Globe,
   Grid,
   Hexagon,
   ScanSearch,
@@ -35,6 +37,8 @@ import { hasCloudSolverConfigured, type SolveExecutionMode } from "../../lib/api
 import type { PlateIndexSource } from "../../workers/plateSolverProtocol.ts";
 import type { HorizonMaskMode, PlateFovHintMode, PlateSolveStatus } from "../../hooks/usePlateSolver.ts";
 import type { SearchableTarget } from "../sky-hud/SearchPanel.tsx";
+import { GalleryModal } from "../gallery/GalleryModal.tsx";
+import { PublishToGalleryModal } from "../gallery/PublishToGalleryModal.tsx";
 import { BatchSolveModal } from "./BatchSolveModal.tsx";
 import { CatalogBlinkModal } from "./CatalogBlinkPanel.tsx";
 import type { AnnotationLayerVisibility } from "./drawPhotoAnnotations.ts";
@@ -55,6 +59,7 @@ export interface SkyPhotoMatcherModalProps {
   readonly status: PlateSolveStatus;
   readonly solvedOn?: "local" | "cloud" | null;
   readonly cloudPayloadBytes?: number | null;
+  readonly publishTicket?: string | null;
   readonly solveMode?: SolveExecutionMode;
   readonly photoName: string | null;
   readonly isFits: boolean;
@@ -144,6 +149,7 @@ export function SkyPhotoMatcherModal(props: SkyPhotoMatcherModalProps) {
     status,
     solvedOn = null,
     cloudPayloadBytes = null,
+    publishTicket = null,
     solveMode = "offline",
     photoName,
     isFits,
@@ -216,6 +222,8 @@ export function SkyPhotoMatcherModal(props: SkyPhotoMatcherModalProps) {
   const [moonPinPixel, setMoonPinPixel] = useState<{ readonly x: number; readonly y: number } | null>(null);
   const [batchOpen, setBatchOpen] = useState(false);
   const [blinkOpen, setBlinkOpen] = useState(false);
+  const [galleryOpen, setGalleryOpen] = useState(false);
+  const [publishOpen, setPublishOpen] = useState(false);
 
   useEffect(() => {
     setMaskToolActive(false);
@@ -371,6 +379,17 @@ export function SkyPhotoMatcherModal(props: SkyPhotoMatcherModalProps) {
             >
               <GitCompareArrows size={13} strokeWidth={1.5} aria-hidden="true" />
               Blink
+            </HudButton>
+            <HudButton
+              variant="ghost"
+              onClick={() => {
+                setGalleryOpen(true);
+              }}
+              data-tip="Browse verified opt-in community plates in Skyra Gallery"
+              className="shrink-0 whitespace-nowrap gap-1 rounded-lg px-2 py-1.5 text-xs"
+            >
+              <Globe size={13} strokeWidth={1.5} aria-hidden="true" />
+              Gallery
             </HudButton>
             <HudButton
               variant="ghost"
@@ -547,6 +566,7 @@ export function SkyPhotoMatcherModal(props: SkyPhotoMatcherModalProps) {
                 status={status}
                 solvedOn={solvedOn}
                 cloudPayloadBytes={cloudPayloadBytes}
+                publishTicket={publishTicket}
                 solveMode={solveMode}
                 photoName={photoName ?? "skyra-photo"}
                 isFits={isFits}
@@ -596,6 +616,9 @@ export function SkyPhotoMatcherModal(props: SkyPhotoMatcherModalProps) {
                 {...(onDeepSearch ? { onDeepSearch } : {})}
                 {...(onCloudSolve ? { onCloudSolve } : {})}
                 {...(onChangeSolveMode ? { onChangeSolveMode } : {})}
+                onOpenPublishGallery={() => {
+                  setPublishOpen(true);
+                }}
                 onCheckPlanetsAtCurrentTime={onCheckPlanetsAtCurrentTime}
                 onJumpAndClose={onJumpAndClose}
                 onToggleOverlay={onToggleOverlay}
@@ -644,6 +667,36 @@ export function SkyPhotoMatcherModal(props: SkyPhotoMatcherModalProps) {
           setBlinkOpen(false);
         }}
       />
+      <GalleryModal
+        open={galleryOpen}
+        onClose={() => {
+          setGalleryOpen(false);
+        }}
+        onJumpToCoords={(raHours, decDeg, fovDeg, label) => {
+          onSelectTarget({
+            id: `gallery-${label}`,
+            name: label,
+            kind: "dso",
+            subtitle: `Gallery plate · ${fovDeg.toFixed(1)}°`,
+            magnitude: 0,
+            unitPosition: raDecToUnitCartesian(raHours, decDeg)
+          });
+          onClose();
+        }}
+      />
+      {publishTicket && solution && (
+        <PublishToGalleryModal
+          open={publishOpen}
+          photoName={photoName ?? "skyra-plate"}
+          imageElement={imageElement}
+          solution={solution}
+          annotations={annotations}
+          publishTicket={publishTicket}
+          onClose={() => {
+            setPublishOpen(false);
+          }}
+        />
+      )}
     </div>
   );
 }

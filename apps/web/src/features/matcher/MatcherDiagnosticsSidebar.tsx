@@ -26,7 +26,8 @@ import {
   Scan,
   Sparkles,
   SquareDashedMousePointer,
-  Trash2
+  Trash2,
+  Upload
 } from "lucide-react";
 import { hasCloudSolverConfigured, type SolveExecutionMode } from "../../lib/apiClient.ts";
 import type { PlateIndexSource } from "../../workers/plateSolverProtocol.ts";
@@ -54,6 +55,7 @@ export interface MatcherDiagnosticsSidebarProps {
   readonly status: PlateSolveStatus;
   readonly solvedOn?: "local" | "cloud" | null;
   readonly cloudPayloadBytes?: number | null;
+  readonly publishTicket?: string | null;
   readonly solveMode?: SolveExecutionMode;
   readonly photoName: string;
   readonly isFits: boolean;
@@ -97,6 +99,7 @@ export interface MatcherDiagnosticsSidebarProps {
   readonly onDeepSearch?: () => void;
   readonly onCloudSolve?: () => void;
   readonly onChangeSolveMode?: (mode: SolveExecutionMode) => void;
+  readonly onOpenPublishGallery?: () => void;
   readonly onCheckPlanetsAtCurrentTime: () => void;
   readonly onJumpAndClose: () => void;
   readonly onToggleOverlay: () => void;
@@ -137,6 +140,7 @@ export function MatcherDiagnosticsSidebar(props: MatcherDiagnosticsSidebarProps)
     status,
     solvedOn = null,
     cloudPayloadBytes = null,
+    publishTicket = null,
     solveMode = "offline",
     photoName,
     isFits,
@@ -180,6 +184,7 @@ export function MatcherDiagnosticsSidebar(props: MatcherDiagnosticsSidebarProps)
     onDeepSearch,
     onCloudSolve,
     onChangeSolveMode,
+    onOpenPublishGallery,
     onCheckPlanetsAtCurrentTime,
     onJumpAndClose,
     onToggleOverlay,
@@ -641,6 +646,18 @@ export function MatcherDiagnosticsSidebar(props: MatcherDiagnosticsSidebarProps)
               )}
               {framingApplied ? "Applied to Optics Reticle" : "Sync FOV & Roll to Optics Reticle"}
             </HudButton>
+
+            {publishTicket && onOpenPublishGallery && (
+              <HudButton
+                variant="ghost"
+                onClick={onOpenPublishGallery}
+                data-tip="Opt-in: strip EXIF/GPS and publish this verified plate to the public Skyra Gallery"
+                className="justify-center gap-1.5 rounded-lg bg-emerald-500/12 py-1.5 text-xs text-emerald-200 hover:bg-emerald-500/20"
+              >
+                <Upload size={13} strokeWidth={1.5} aria-hidden="true" />
+                Publish to Skyra Gallery
+              </HudButton>
+            )}
           </div>
         </div>
       )}

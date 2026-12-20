@@ -2012,6 +2012,7 @@ export function App() {
         status={plateSolver.status}
         solvedOn={plateSolver.solvedOn}
         cloudPayloadBytes={plateSolver.cloudPayloadBytes}
+        publishTicket={plateSolver.publishTicket}
         solveMode={plateSolver.solveMode}
         photoName={plateSolver.photoName}
         isFits={plateSolver.isFits}
