@@ -175,8 +175,10 @@ export function createGalleryRouter(options: GalleryRouterOptions): Hono {
     if (!Number.isFinite(raDeg) || !Number.isFinite(decDeg) || !Number.isFinite(radiusDeg)) {
       return c.json({ error: "Invalid sky cone parameters." }, 400);
     }
-    const cells = sampleConeHealpixCells(raDeg, decDeg, radiusDeg);
-    const records = await store.queryByHealpix(cells, 40);
+    const r = Math.max(1, Math.min(60, radiusDeg));
+    const records = store.queryByCone
+      ? await store.queryByCone(raDeg, decDeg, r, 40)
+      : await store.queryByHealpix(sampleConeHealpixCells(raDeg, decDeg, r), 40);
     c.header("Cache-Control", "public, max-age=60");
     return c.json({
       available: true,

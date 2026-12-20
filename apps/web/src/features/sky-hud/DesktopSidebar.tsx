@@ -6,6 +6,7 @@ import {
   Check,
   CloudSun,
   EyeOff,
+  Globe,
   Grid3X3,
   LayoutGrid,
   Moon,
@@ -42,6 +43,7 @@ export interface DesktopSidebarProps extends Omit<PlannerWorkspaceProps, "active
   readonly gridEnabled: boolean;
   readonly atmosphereEnabled: boolean;
   readonly satellitesEnabled: boolean;
+  readonly atlasEnabled?: boolean;
   readonly nightMode: boolean;
   readonly isDaylight: boolean;
   readonly paused: boolean;
@@ -72,6 +74,7 @@ export interface DesktopSidebarProps extends Omit<PlannerWorkspaceProps, "active
   readonly onToggleAtmosphere: () => void;
   readonly onCycleGroundMode: () => void;
   readonly onToggleSatellites: () => void;
+  readonly onToggleAtlas?: () => void;
   readonly onToggleNightMode: () => void;
   readonly onToggleImmersiveHud: () => void;
   readonly onChangeStarMagOffset: (offset: number) => void;
@@ -122,6 +125,7 @@ export function DesktopSidebar(props: DesktopSidebarProps) {
     atmosphereEnabled,
     groundMode,
     satellitesEnabled,
+    atlasEnabled = false,
     nightMode,
     isDaylight,
     paused,
@@ -154,6 +158,7 @@ export function DesktopSidebar(props: DesktopSidebarProps) {
     onToggleAtmosphere,
     onCycleGroundMode,
     onToggleSatellites,
+    onToggleAtlas,
     onToggleNightMode,
     onToggleImmersiveHud,
     onChangeStarMagOffset,
@@ -201,7 +206,8 @@ export function DesktopSidebar(props: DesktopSidebarProps) {
     { label: "Grid", active: gridEnabled, icon: Grid3X3, onClick: onToggleGrid, shortcut: "G" },
     { label: "Atmo", active: atmosphereEnabled, icon: CloudSun, onClick: onToggleAtmosphere, shortcut: "A" },
     { label: groundButtonLabel, active: groundMode !== "off", icon: Mountain, onClick: onCycleGroundMode, shortcut: "U" },
-    { label: "Sats", active: satellitesEnabled, icon: Satellite, onClick: onToggleSatellites, shortcut: "S" }
+    { label: "Sats", active: satellitesEnabled, icon: Satellite, onClick: onToggleSatellites, shortcut: "S" },
+    ...(onToggleAtlas ? [{ label: "Atlas", active: atlasEnabled, icon: Globe, onClick: onToggleAtlas, shortcut: "Live" }] : [])
   ] as const;
 
   const tabs: ReadonlyArray<{ readonly id: SidebarTab; readonly label: string; readonly dotHex?: string }> = [
@@ -303,7 +309,7 @@ export function DesktopSidebar(props: DesktopSidebarProps) {
           <div
             role="toolbar"
             aria-label="Quick sky overlays"
-            className="grid shrink-0 grid-cols-6 gap-1 px-3 pb-2.5"
+            className={`grid shrink-0 gap-1 px-3 pb-2.5 ${onToggleAtlas ? "grid-cols-7" : "grid-cols-6"}`}
           >
             {quickToggles.map((item) => {
               const Icon = item.icon;

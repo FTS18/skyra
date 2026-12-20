@@ -10,6 +10,7 @@ import {
   type GalleryVisibility
 } from "../../lib/galleryClient.ts";
 import { encodeGalleryWebpAssets, type EncodedGalleryAssets } from "./encodeGalleryWebp.ts";
+import { GalleryLegalModal } from "./GalleryLegalModal.tsx";
 import { SignInPanel } from "./SignInPanel.tsx";
 
 export interface PublishToGalleryModalProps {
@@ -52,6 +53,7 @@ export function PublishToGalleryModal({
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [publishedPlate, setPublishedPlate] = useState<GalleryPlateView | null>(null);
+  const [legalOpen, setLegalOpen] = useState(false);
 
   useEffect(() => subscribeAuthState(setAuthUser), []);
 
@@ -332,6 +334,18 @@ export function PublishToGalleryModal({
                 </span>
               </label>
 
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLegalOpen(true);
+                  }}
+                  className="text-[10.5px] text-(--skyra-text-muted) underline hover:text-(--skyra-text-primary)"
+                >
+                  Privacy, EXIF Stripping &amp; Content Terms
+                </button>
+              </div>
+
               {errorMsg && <p className="text-[11px] text-(--skyra-danger-text)">{errorMsg}</p>}
 
               <button
@@ -355,6 +369,12 @@ export function PublishToGalleryModal({
           )}
         </div>
       </div>
+      <GalleryLegalModal
+        open={legalOpen}
+        onClose={() => {
+          setLegalOpen(false);
+        }}
+      />
     </div>
   );
 }

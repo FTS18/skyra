@@ -94,6 +94,7 @@ export interface GalleryStore {
   listPublic(params: GalleryListParams): Promise<{ readonly items: readonly GalleryPlateRecord[]; readonly hasMore: boolean }>;
   listByOwner(ownerId: string, limit: number, offset: number): Promise<{ readonly items: readonly GalleryPlateRecord[]; readonly hasMore: boolean }>;
   queryByHealpix(cells: readonly number[], limit: number): Promise<readonly GalleryPlateRecord[]>;
+  queryByCone?(raDeg: number, decDeg: number, radiusDeg: number, limit: number): Promise<readonly GalleryPlateRecord[]>;
   getPlateById(id: string): Promise<GalleryPlateRecord | null>;
   getBlob(id: string, variant: GalleryMediaVariant): Promise<Uint8Array | null>;
   updateVisibility(id: string, visibility: GalleryVisibility, shareToken: string | null): Promise<boolean>;
@@ -201,6 +202,33 @@ export class MemoryGalleryStore implements GalleryStore {
     const cellSet = new Set(cells);
     const matches = Array.from(this.plates.values())
       .filter((p) => p.visibility === "public" && p.status === "live" && cellSet.has(p.healpixO5))
+      .sort((a, b) => b.logOddsScore - a.logOddsScore)
+      .slice(0, limit);
+    return Promise.resolve(matches);
+  }
+
+  queryByCone(raDeg: number, decDeg: number, radiusDeg: number, limit: number): Promise<readonly GalleryPlateRecord[]> {
+    const cos = Math.cos;
+    const sin = Math.sin;
+    const D2R = Math.PI / 180;
+    const raR = raDeg * D2R;
+    const decR = decDeg * D2R;
+    const cx = cos(decR) * cos(raR);
+    const cy = sin(decR);
+    const cz = cos(decR) * sin(raR);
+    const matches = Array.from(this.plates.values())
+      .filter((p) => {
+        if (p.visibility !== "public" || p.status !== "live") return false;
+        const pRa = p.raDeg * D2R;
+        const pDec = p.decDeg * D2R;
+        const px = cos(pDec) * cos(pRa);
+        const py = sin(pDec);
+        const pz = cos(pDec) * sin(pRa);
+        const dot = Math.max(-1, Math.min(1, cx * px + cy * py + cz * pz));
+        const sepDeg = (Math.acos(dot) * 180) / Math.PI;
+        const halfDiag = 0.5 * Math.hypot(p.fovWDeg, p.fovHDeg);
+        return sepDeg <= radiusDeg + halfDiag + 2;
+      })
       .sort((a, b) => b.logOddsScore - a.logOddsScore)
       .slice(0, limit);
     return Promise.resolve(matches);

@@ -12,7 +12,6 @@ import {
   fetchVaultPlates,
   getGalleryDeleteToken,
   reportGalleryPlate,
-  resolveGalleryMediaUrl,
   updatePlateVisibility,
   type GalleryPlateView,
   type GalleryReportReason,
@@ -21,6 +20,7 @@ import {
 } from "../../lib/galleryClient.ts";
 import { formatDecDms, formatRaHms } from "../matcher/matcherUtils.ts";
 import type { SolveHistoryEntry } from "../matcher/solveHistory.ts";
+import { GalleryLegalModal } from "./GalleryLegalModal.tsx";
 import { SignInPanel } from "./SignInPanel.tsx";
 import { VaultImage } from "./VaultImage.tsx";
 
@@ -50,6 +50,7 @@ export function GalleryModal({
   onJumpToCoords
 }: GalleryModalProps) {
   const [tab, setTab] = useState<"public" | "vault">("public");
+  const [legalOpen, setLegalOpen] = useState(false);
   const [authUser, setAuthUser] = useState<SkyraAuthUser | null>(null);
   const [authOpen, setAuthOpen] = useState(false);
   const [items, setItems] = useState<readonly GalleryPlateView[]>([]);
@@ -194,6 +195,15 @@ export function GalleryModal({
                 </button>
               )
             )}
+            <button
+              type="button"
+              onClick={() => {
+                setLegalOpen(true);
+              }}
+              className="rounded-lg px-2 py-1 text-[10.5px] text-(--skyra-text-muted) hover:bg-(--skyra-surface-hover) hover:text-(--skyra-text-primary)"
+            >
+              Privacy &amp; Terms
+            </button>
             <button
               type="button"
               onClick={onClose}
@@ -352,19 +362,27 @@ export function GalleryModal({
                       ))}
                     </div>
                   )}
-                  {selected.visibility === "unlisted" && selected.shareToken && (
+                  {(selected.visibility === "public" || (selected.visibility === "unlisted" && selected.shareToken)) && (
                     <button
                       type="button"
                       onClick={() => {
-                        const url = resolveGalleryMediaUrl(selected.displayUrl);
-                        void navigator.clipboard.writeText(url).then(() => {
-                          setStatusMsg("Unlisted image URL copied to clipboard.");
+                        const base = `${window.location.origin}${window.location.pathname}`;
+                        const shareUrl =
+                          selected.visibility === "unlisted" && selected.shareToken
+                            ? `${base}?plate=${encodeURIComponent(selected.id)}&token=${encodeURIComponent(selected.shareToken)}`
+                            : `${base}?plate=${encodeURIComponent(selected.id)}`;
+                        void navigator.clipboard.writeText(shareUrl).then(() => {
+                          setStatusMsg(
+                            selected.visibility === "unlisted"
+                              ? "Unlisted share link copied to clipboard."
+                              : "Public plate permalink copied to clipboard."
+                          );
                         });
                       }}
-                      className="inline-flex items-center gap-1 rounded-md bg-sky-500/15 px-2.5 py-1 text-[11px] text-sky-200"
+                      className="inline-flex items-center gap-1 rounded-md bg-sky-500/15 px-2.5 py-1 text-[11px] text-sky-200 hover:bg-sky-500/25"
                     >
                       <Copy size={11} aria-hidden="true" />
-                      Copy Unlisted URL
+                      {selected.visibility === "unlisted" ? "Copy Unlisted Link" : "Share Link"}
                     </button>
                   )}
                   {!isOwner(selected) && (
@@ -636,6 +654,12 @@ export function GalleryModal({
           )}
         </div>
       </div>
+      <GalleryLegalModal
+        open={legalOpen}
+        onClose={() => {
+          setLegalOpen(false);
+        }}
+      />
     </div>
   );
 }

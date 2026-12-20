@@ -356,18 +356,66 @@ export class D1GalleryStore implements GalleryStore {
 
   async queryByHealpix(cells: readonly number[], limit: number): Promise<readonly GalleryPlateRecord[]> {
     if (cells.length === 0) return [];
-    const placeholders = cells.map(() => "?").join(",");
+    const CHUNK = 80;
+    const byId = new Map<string, PlateRow>();
+    for (let i = 0; i < cells.length; i += CHUNK) {
+      const slice = cells.slice(i, i + CHUNK);
+      const placeholders = slice.map(() => "?").join(",");
+      const res = (await this.db
+        .prepare(
+          `SELECT * FROM gallery_plates
+           WHERE visibility = 'public' AND status = 'live' AND healpix_o5 IN (${placeholders})
+           ORDER BY log_odds_score DESC
+           LIMIT ?`
+        )
+        .bind(...slice, limit)
+        .all()) as { readonly results: readonly PlateRow[] };
+      for (const r of res.results) {
+        if (!byId.has(r.id)) byId.set(r.id, r);
+      }
+    }
+    const rows = Array.from(byId.values())
+      .sort((a, b) => b.log_odds_score - a.log_odds_score)
+      .slice(0, limit);
+    const tagMap = await this.fetchTagsForIds(rows.map((r) => r.id));
+    return rows.map((r) => mapPlateRow(r, tagMap.get(r.id) ?? []));
+  }
+
+  async queryByCone(
+    raDeg: number,
+    decDeg: number,
+    radiusDeg: number,
+    limit: number
+  ): Promise<readonly GalleryPlateRecord[]> {
+    const decMargin = Math.min(90, radiusDeg + 50);
+    const decMin = Math.max(-90, decDeg - decMargin);
+    const decMax = Math.min(90, decDeg + decMargin);
     const res = (await this.db
       .prepare(
         `SELECT * FROM gallery_plates
-         WHERE visibility = 'public' AND status = 'live' AND healpix_o5 IN (${placeholders})
+         WHERE visibility = 'public' AND status = 'live' AND dec_deg BETWEEN ? AND ?
          ORDER BY log_odds_score DESC
          LIMIT ?`
       )
-      .bind(...cells, limit)
+      .bind(decMin, decMax, Math.max(limit * 4, 160))
       .all()) as { readonly results: readonly PlateRow[] };
-    const tagMap = await this.fetchTagsForIds(res.results.map((r) => r.id));
-    return res.results.map((r) => mapPlateRow(r, tagMap.get(r.id) ?? []));
+
+    const D2R = Math.PI / 180;
+    const cx = Math.cos(decDeg * D2R) * Math.cos(raDeg * D2R);
+    const cy = Math.sin(decDeg * D2R);
+    const cz = Math.cos(decDeg * D2R) * Math.sin(raDeg * D2R);
+    const rows = res.results
+      .filter((r) => {
+        const px = Math.cos(r.dec_deg * D2R) * Math.cos(r.ra_deg * D2R);
+        const py = Math.sin(r.dec_deg * D2R);
+        const pz = Math.cos(r.dec_deg * D2R) * Math.sin(r.ra_deg * D2R);
+        const dot = Math.max(-1, Math.min(1, cx * px + cy * py + cz * pz));
+        const sepDeg = (Math.acos(dot) * 180) / Math.PI;
+        return sepDeg <= radiusDeg + 0.5 * Math.hypot(r.fov_w_deg, r.fov_h_deg) + 2;
+      })
+      .slice(0, limit);
+    const tagMap = await this.fetchTagsForIds(rows.map((r) => r.id));
+    return rows.map((r) => mapPlateRow(r, tagMap.get(r.id) ?? []));
   }
 
   async getPlateById(id: string): Promise<GalleryPlateRecord | null> {

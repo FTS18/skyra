@@ -328,6 +328,12 @@ export {
   type StarQuadIndex
 } from "./astrometry/starQuadIndex.ts";
 export {
+  buildTangentBasisFromRoll,
+  reconstructCameraProjectionModel,
+  reconstructPlateSolution,
+  type PlateSummaryReconstructionInput
+} from "./astrometry/plateReconstruction.ts";
+export {
   buildReferenceBodiesForTimestamp,
   cameraPixelToEqUnit,
   estimateDateFromMoonPixel,

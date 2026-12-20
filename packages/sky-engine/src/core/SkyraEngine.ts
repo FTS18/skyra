@@ -38,6 +38,10 @@ import {
 import { LodTileManager } from "../lod/LodTileManager.ts";
 import { CatalogWorkerClient } from "../workers/CatalogWorkerClient.ts";
 import { AtmosphereDome, type GroundMode, type HorizonProfile } from "./AtmosphereDome.ts";
+import {
+  CommunityAtlasLayer,
+  type AtlasPlateFootprint
+} from "./CommunityAtlasLayer.ts";
 import { ConstellationLayer, type ConstellationCatalogItem } from "./ConstellationLayer.ts";
 import { DsoLayer, type DsoCatalogItem } from "./DsoLayer.ts";
 import { HipsSurveyLayer, type HipsSurveyBand } from "./HipsSurveyLayer.ts";
@@ -62,6 +66,8 @@ export interface EngineTelemetry {
   readonly starCount: number;
   readonly altitudeDeg: number;
   readonly azimuthDeg: number;
+  readonly centerRaHours: number;
+  readonly centerDecDeg: number;
   readonly fovDeg: number;
   readonly simulationTimeMs: number;
   readonly lstHours: number;
@@ -104,6 +110,7 @@ export class SkyraEngine {
   private readonly milkyWayLayer = new MilkyWayLayer();
   private readonly hipsSurveyLayer = new HipsSurveyLayer();
   private readonly photoOverlayLayer = new PhotoOverlayLayer();
+  private readonly communityAtlasLayer = new CommunityAtlasLayer();
   private readonly constellationLayer = new ConstellationLayer();
   private readonly dsoLayer = new DsoLayer();
   private readonly horizonOverlay = new HorizonOverlay();
@@ -255,6 +262,7 @@ export class SkyraEngine {
     this.skyGroup.add(this.milkyWayLayer.mesh);
     this.skyGroup.add(this.hipsSurveyLayer.group);
     this.skyGroup.add(this.photoOverlayLayer.group);
+    this.skyGroup.add(this.communityAtlasLayer.group);
     this.skyGroup.add(this.lodManager.group);
     this.skyGroup.add(this.constellationLayer.group);
     this.skyGroup.add(this.solarSystemLayer.group);
@@ -702,6 +710,13 @@ export class SkyraEngine {
     this.photoOverlayLayer.setFootprint(model);
   }
 
+  public setCommunityAtlasFootprints(
+    plates: readonly AtlasPlateFootprint[],
+    highlightedId: string | null = null
+  ): void {
+    this.communityAtlasLayer.setFootprints(plates, highlightedId);
+  }
+
   public unprojectClientPointToEq(clientX: number, clientY: number): CartesianVec3 | null {
     if (this.disposed) return null;
     const rect = this.canvasElement.getBoundingClientRect();
@@ -759,6 +774,7 @@ export class SkyraEngine {
     this.horizonOverlay.dispose();
     this.hipsSurveyLayer.dispose();
     this.photoOverlayLayer.dispose();
+    this.communityAtlasLayer.dispose();
     this.solarSystemLayer.dispose();
     this.targetPathLayer.dispose();
     this.orreryLayer.dispose();
@@ -1194,11 +1210,21 @@ export class SkyraEngine {
     this.lastTelemetryTime = now;
 
     const view = this.skyCamera.getViewState();
+    this.skyCamera.threeCamera.getWorldDirection(this.scratchLookWorld);
+    this.scratchInvSkyQuat.copy(this.skyGroup.quaternion).invert();
+    this.scratchLookWorld.applyQuaternion(this.scratchInvSkyQuat).normalize();
+    const lookEq = unitCartesianToRaDec({
+      x: this.scratchLookWorld.x,
+      y: this.scratchLookWorld.y,
+      z: this.scratchLookWorld.z
+    });
     this.onTelemetry?.({
       fps,
       starCount: this.starLayer.count + this.lodManager.getLoadedStarCount(),
       altitudeDeg: view.altitudeDeg,
       azimuthDeg: view.azimuthDeg,
+      centerRaHours: lookEq.raHours,
+      centerDecDeg: lookEq.decDeg,
       fovDeg: view.fovDeg,
       simulationTimeMs: this.simTimeMs,
       lstHours: localSiderealTimeHours(new Date(this.simTimeMs), this.observer.longitudeDeg),

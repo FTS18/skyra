@@ -1,5 +1,5 @@
 import type { GroundMode } from "@skyra/sky-engine";
-import { Camera, CloudSun, Compass, EyeOff, Layers, Moon, Mountain, Satellite } from "lucide-react";
+import { Camera, CloudSun, Compass, EyeOff, Globe, Layers, Moon, Mountain, Satellite } from "lucide-react";
 import type { RefObject } from "react";
 import { MobileSheet } from "./MobileSheet.tsx";
 
@@ -10,6 +10,7 @@ export interface MobileToolsPopoverProps {
   readonly atmosphereEnabled: boolean;
   readonly groundMode: GroundMode;
   readonly satellitesEnabled: boolean;
+  readonly atlasEnabled?: boolean;
   readonly arEnabled: boolean;
   readonly nightMode: boolean;
   readonly isDaylight: boolean;
@@ -17,6 +18,7 @@ export interface MobileToolsPopoverProps {
   readonly onToggleAtmosphere: () => void;
   readonly onCycleGroundMode: () => void;
   readonly onToggleSatellites: () => void;
+  readonly onToggleAtlas?: () => void;
   readonly onToggleAr: () => void;
   readonly onToggleNightMode: () => void;
   readonly onToggleImmersiveHud: () => void;
@@ -29,6 +31,7 @@ export function MobileToolsPopover({
   atmosphereEnabled,
   groundMode,
   satellitesEnabled,
+  atlasEnabled = false,
   arEnabled,
   nightMode,
   isDaylight,
@@ -36,6 +39,7 @@ export function MobileToolsPopover({
   onToggleAtmosphere,
   onCycleGroundMode,
   onToggleSatellites,
+  onToggleAtlas,
   onToggleAr,
   onToggleNightMode,
   onToggleImmersiveHud,
@@ -68,6 +72,16 @@ export function MobileToolsPopover({
       icon: Satellite,
       onClick: onToggleSatellites
     },
+    ...(onToggleAtlas
+      ? [
+          {
+            label: "Atlas",
+            active: atlasEnabled,
+            icon: Globe,
+            onClick: onToggleAtlas
+          }
+        ]
+      : []),
     {
       label: "AR",
       active: arEnabled,

@@ -185,6 +185,45 @@ function buildAutoMaskTexture(grid: AutoMaskTileGrid | null | undefined): DataTe
   return tex;
 }
 
+export function buildSphericalFootprintPositions(
+  model: CameraProjectionModel,
+  radius: number,
+  steps = 16
+): Float32Array {
+  const cx = model.crpixX ?? model.width * 0.5;
+  const cy = model.crpixY ?? model.height * 0.5;
+  const perimeter: [number, number][] = [];
+  for (let i = 0; i < steps; i += 1) perimeter.push([(i / steps) * model.width, 0]);
+  for (let i = 0; i < steps; i += 1) perimeter.push([model.width, (i / steps) * model.height]);
+  for (let i = 0; i < steps; i += 1) perimeter.push([(1 - i / steps) * model.width, model.height]);
+  for (let i = 0; i < steps; i += 1) perimeter.push([0, (1 - i / steps) * model.height]);
+
+  const positions = new Float32Array(perimeter.length * 3);
+  for (let i = 0; i < perimeter.length; i += 1) {
+    const pair = perimeter[i];
+    if (!pair) continue;
+    const cam = imagePixelToCameraUnitRay(
+      pair[0],
+      pair[1],
+      cx,
+      cy,
+      model.focalLengthPx,
+      model.radialK1,
+      model.parity,
+      model.projectionKind ?? "tan-sip",
+      model.sip
+    );
+    const wx = model.rightEq.x * cam.x + model.downEq.x * cam.y + model.centerEq.x * cam.z;
+    const wy = model.rightEq.y * cam.x + model.downEq.y * cam.y + model.centerEq.y * cam.z;
+    const wz = model.rightEq.z * cam.x + model.downEq.z * cam.y + model.centerEq.z * cam.z;
+    const len = Math.hypot(wx, wy, wz) || 1;
+    positions[i * 3] = (wx / len) * radius;
+    positions[i * 3 + 1] = (wy / len) * radius;
+    positions[i * 3 + 2] = (wz / len) * radius;
+  }
+  return positions;
+}
+
 /**
  * Renders a plate-solved astronomical photograph wrapped onto the 3D celestial sphere inside SkyraEngine.skyGroup,
  * with edge feathering, real-elevation horizon masking, and urban skyglow attenuation.
@@ -331,39 +370,7 @@ export class PhotoOverlayLayer {
       this.footprintLine = null;
     }
     if (!model) return;
-    const cx = model.crpixX ?? model.width * 0.5;
-    const cy = model.crpixY ?? model.height * 0.5;
-    const steps = 16;
-    const perimeter: [number, number][] = [];
-    for (let i = 0; i < steps; i += 1) perimeter.push([(i / steps) * model.width, 0]);
-    for (let i = 0; i < steps; i += 1) perimeter.push([model.width, (i / steps) * model.height]);
-    for (let i = 0; i < steps; i += 1) perimeter.push([(1 - i / steps) * model.width, model.height]);
-    for (let i = 0; i < steps; i += 1) perimeter.push([0, (1 - i / steps) * model.height]);
-
-    const r = OVERLAY_SPHERE_RADIUS + 0.15;
-    const positions = new Float32Array(perimeter.length * 3);
-    for (let i = 0; i < perimeter.length; i += 1) {
-      const pair = perimeter[i];
-      if (!pair) continue;
-      const cam = imagePixelToCameraUnitRay(
-        pair[0],
-        pair[1],
-        cx,
-        cy,
-        model.focalLengthPx,
-        model.radialK1,
-        model.parity,
-        model.projectionKind ?? "tan-sip",
-        model.sip
-      );
-      const wx = model.rightEq.x * cam.x + model.downEq.x * cam.y + model.centerEq.x * cam.z;
-      const wy = model.rightEq.y * cam.x + model.downEq.y * cam.y + model.centerEq.y * cam.z;
-      const wz = model.rightEq.z * cam.x + model.downEq.z * cam.y + model.centerEq.z * cam.z;
-      const len = Math.hypot(wx, wy, wz) || 1;
-      positions[i * 3] = (wx / len) * r;
-      positions[i * 3 + 1] = (wy / len) * r;
-      positions[i * 3 + 2] = (wz / len) * r;
-    }
+    const positions = buildSphericalFootprintPositions(model, OVERLAY_SPHERE_RADIUS + 0.15, 16);
     const geo = new BufferGeometry();
     geo.setAttribute("position", new BufferAttribute(positions, 3));
     const mat = new LineBasicMaterial({

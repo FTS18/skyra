@@ -1,7 +1,7 @@
 import { computePixelScaleArcsec } from "@skyra/astro-core";
 import { Hono } from "hono";
 import { z } from "zod";
-import { CloudSolverBusyError, type CloudPlateSolver } from "../lib/cloudSolver.ts";
+import { CloudSolverBusyError, type CloudSolverService } from "../lib/cloudSolver.ts";
 import { isEligibleForGalleryPublish, signPublishTicket } from "../lib/publishTicket.ts";
 
 const MAX_BODY_BYTES = 256 * 1024;
@@ -45,7 +45,7 @@ const solveSourcesSchema = z.object({
 });
 
 export function createSolveSourcesRouter(
-  solver: CloudPlateSolver | null,
+  solver: CloudSolverService | null,
   publishSecret?: string
 ): Hono {
   const router = new Hono();

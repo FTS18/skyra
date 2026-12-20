@@ -47,6 +47,7 @@ import {
 } from "@skyra/astro-core";
 import {
   SkyraEngine,
+  type AtlasPlateFootprint,
   type ConstellationCatalogItem,
   type DsoCatalogItem,
   type EngineTelemetry,
@@ -187,6 +188,8 @@ const INITIAL_TELEMETRY: EngineTelemetry = {
   starCount: 0,
   altitudeDeg: 20,
   azimuthDeg: 0,
+  centerRaHours: 0,
+  centerDecDeg: 0,
   fovDeg: 70,
   simulationTimeMs: Date.now(),
   lstHours: 0,
@@ -811,6 +814,13 @@ export function useSkyraEngine(
     engineRef.current?.setSolvedPhotoFootprint(model);
   }, []);
 
+  const setCommunityAtlasFootprints = useCallback(
+    (plates: readonly AtlasPlateFootprint[], highlightedId: string | null = null) => {
+      engineRef.current?.setCommunityAtlasFootprints(plates, highlightedId);
+    },
+    []
+  );
+
   const unprojectClientPointToEq = useCallback(
     (clientX: number, clientY: number): CartesianVec3 | null => {
       return engineRef.current?.unprojectClientPointToEq(clientX, clientY) ?? null;
@@ -1317,6 +1327,7 @@ export function useSkyraEngine(
     setSolvedPhotoOverlayOptions,
     setSolvedPhotoOverlayOpacity,
     setSolvedPhotoFootprint,
+    setCommunityAtlasFootprints,
     unprojectClientPointToEq,
     captureSkySnapshotDataUrl,
     getPlateSolverConstellations,

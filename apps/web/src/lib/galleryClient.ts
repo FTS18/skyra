@@ -126,6 +126,43 @@ export async function fetchGalleryFeed(params: {
   };
 }
 
+export async function fetchGalleryAtlas(params: {
+  readonly raDeg: number;
+  readonly decDeg: number;
+  readonly radiusDeg: number;
+  readonly signal?: AbortSignal;
+}): Promise<{ readonly available: boolean; readonly items: readonly GalleryPlateView[] }> {
+  const qs = new URLSearchParams({
+    ra: params.raDeg.toFixed(3),
+    dec: params.decDeg.toFixed(3),
+    radiusDeg: params.radiusDeg.toFixed(2)
+  });
+  const res = await fetch(`${galleryApiBase()}/api/gallery/atlas?${qs.toString()}`, {
+    signal: params.signal ?? AbortSignal.timeout(10_000)
+  });
+  if (!res.ok) throw new Error(`Atlas fetch failed (${String(res.status)}).`);
+  return (await res.json()) as {
+    readonly available: boolean;
+    readonly items: readonly GalleryPlateView[];
+  };
+}
+
+export async function fetchGalleryPlateById(
+  plateId: string,
+  shareToken?: string | null
+): Promise<GalleryPlateView> {
+  const qs = shareToken?.trim() ? `?token=${encodeURIComponent(shareToken.trim())}` : "";
+  const idToken = await getFirebaseIdToken();
+  const res = await fetch(`${galleryApiBase()}/api/gallery/${encodeURIComponent(plateId)}${qs}`, {
+    headers: idToken ? { Authorization: `Bearer ${idToken}` } : {},
+    signal: AbortSignal.timeout(10_000)
+  });
+  if (!res.ok) {
+    throw new Error(res.status === 404 ? "Shared plate not found or private." : `Could not load plate (${String(res.status)}).`);
+  }
+  return (await res.json()) as GalleryPlateView;
+}
+
 export async function fetchVaultPlates(): Promise<{
   readonly items: readonly GalleryPlateView[];
   readonly hasMore: boolean;

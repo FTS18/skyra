@@ -164,6 +164,11 @@ void test("Gallery lifecycle: publish, replay block, list, atlas, report auto-hi
   const atlasJson = (await atlasRes.json()) as { readonly items: readonly { readonly id: string }[] };
   assert.equal(atlasJson.items.length, 1);
 
+  const wideAtlasRes = await app.request("http://localhost/api/gallery/atlas?ra=81.2&dec=1.6&radiusDeg=45");
+  assert.equal(wideAtlasRes.status, 200);
+  const wideAtlasJson = (await wideAtlasRes.json()) as { readonly items: readonly { readonly id: string }[] };
+  assert.equal(wideAtlasJson.items.length, 1);
+
   const mediaRes = await app.request(`http://localhost${pubJson.plate.displayUrl}`);
   assert.equal(mediaRes.status, 200);
   assert.equal(mediaRes.headers.get("content-type"), "image/webp");

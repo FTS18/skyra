@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { cors } from "hono/cors";
-import type { CloudPlateSolver } from "./lib/cloudSolver.ts";
+import type { CloudSolverService } from "./lib/cloudSolver.ts";
 import type { ApiEnv } from "./lib/env.ts";
 import type { GalleryStore } from "./lib/galleryStore.ts";
 import { createAlertsRouter } from "./routes/alerts.ts";
@@ -13,7 +13,7 @@ import { createWeatherRouter } from "./routes/weather.ts";
 import { createWikiRouter } from "./routes/wiki.ts";
 
 export interface ApiAppOptions {
-  readonly cloudSolver?: CloudPlateSolver | null;
+  readonly cloudSolver?: CloudSolverService | null;
   readonly galleryStore?: GalleryStore | null;
 }
 

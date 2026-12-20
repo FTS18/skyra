@@ -10,6 +10,7 @@ import {
 import { createApiApp } from "./app.ts";
 import { CloudPackManager } from "./lib/cloudPackManager.ts";
 import { CloudPlateSolver } from "./lib/cloudSolver.ts";
+import { ThreadedCloudPlateSolver } from "./lib/cloudSolverHost.ts";
 
 const TEST_ENV = {
   PORT: 8787,
@@ -148,4 +149,56 @@ void test("POST /api/solve-sources validates payloads and solves synthetic Orion
   assert.ok(solved.outcome.ok && solved.outcome.solution);
   assert.ok(Math.abs(solved.outcome.solution.centerRaHours - 5.58) < 0.05);
   assert.ok(Math.abs(solved.outcome.solution.centerDecDeg - (-1.2)) < 0.25);
+});
+
+void test("ThreadedCloudPlateSolver isolates solving onto worker_threads without blocking /health", async () => {
+  const manager = new CloudPackManager({ ...TEST_ENV, SKYRA_PACK_BASE_URL: "" });
+  const wideIdx = await manager.getIndex("wide");
+  const model = buildCameraModel(5.58, -1.2, 28, 1280, 960);
+  const stars: DetectedStarBlob[] = [];
+  for (const s of wideIdx.stars) {
+    if (s.magnitude > 6.2) continue;
+    const px = projectEqToImagePixel(s.unitEq, model);
+    if (!px.inFront || px.x < 12 || px.x > 1268 || px.y < 12 || px.y > 948) continue;
+    stars.push({
+      x: px.x,
+      y: px.y,
+      peak: Math.min(255, Math.pow(10, -0.4 * s.magnitude) * 600),
+      flux: Math.max(20, Math.pow(10, -0.4 * s.magnitude) * 1500),
+      fwhmPx: 2.3,
+      eccentricity: 0.12,
+      snr: 24,
+      trailAngleRad: 0,
+      areaPx: 9
+    });
+  }
+  stars.sort((a, b) => b.flux - a.flux);
+
+  const threaded = new ThreadedCloudPlateSolver({ ...TEST_ENV, SKYRA_PACK_BASE_URL: "" });
+  try {
+    const app = createApiApp(TEST_ENV, { cloudSolver: threaded });
+    const solvePromise = app.request("http://localhost/api/solve-sources", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        width: 1280,
+        height: 960,
+        stars: stars.slice(0, 80),
+        hintedVerticalFovDeg: null,
+        fovHintSource: "none",
+        parityMode: "normal"
+      })
+    });
+    // Health endpoint must reply immediately while the worker thread warms/solves.
+    const healthRes = await app.request("http://localhost/health");
+    assert.equal(healthRes.status, 200);
+
+    const solveRes = await solvePromise;
+    assert.equal(solveRes.status, 200);
+    const body = (await solveRes.json()) as { readonly ok: boolean; readonly indexSource?: string };
+    assert.equal(body.ok, true);
+    assert.equal(body.indexSource, "wide");
+  } finally {
+    await threaded.close();
+  }
 });

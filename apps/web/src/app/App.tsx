@@ -37,6 +37,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { buildSyncedOpticsFraming } from "../features/matcher/matcherUtils.ts";
+import { LiveAtlasStrip } from "../features/gallery/LiveAtlasStrip.tsx";
 import { SkyPhotoMatcherModal } from "../features/matcher/SkyPhotoMatcherModal.tsx";
 import {
   deleteSolveHistoryEntry,
@@ -61,7 +62,9 @@ import { SearchPanel, type SearchableTarget } from "../features/sky-hud/SearchPa
 import { TimeControlPill } from "../features/sky-hud/TimeControlPill.tsx";
 import { useAnimatedPresence } from "../hooks/useAnimatedPresence.ts";
 import { useAstroWeather } from "../hooks/useAstroWeather.ts";
+import { useCommunityAtlas } from "../hooks/useCommunityAtlas.ts";
 import { useDeviceSensors } from "../hooks/useDeviceSensors.ts";
+import { fetchGalleryPlateById } from "../lib/galleryClient.ts";
 import { useIsDesktop } from "../hooks/useIsMobile.ts";
 import {
   usePlateSolver,
@@ -182,6 +185,7 @@ export function App() {
     setSolvedPhotoOverlay,
     setSolvedPhotoOverlayOptions,
     setSolvedPhotoFootprint,
+    setCommunityAtlasFootprints,
     unprojectClientPointToEq,
     captureSkySnapshotDataUrl,
     getPlateSolverConstellations,
@@ -1101,6 +1105,18 @@ export function App() {
     }
   };
 
+  const communityAtlas = useCommunityAtlas({
+    viewMode,
+    centerRaHours: telemetry.centerRaHours,
+    centerDecDeg: telemetry.centerDecDeg,
+    fovDeg: telemetry.fovDeg,
+    setCommunityAtlasFootprints,
+    setSolvedPhotoOverlay,
+    flyToUnitEquatorial,
+    onActiveOverlayChange: setPhotoOverlayActive,
+    onToast: showToast
+  });
+
   const sharedOverlayControlsProps = {
     labelsEnabled,
     constellationsEnabled,
@@ -1114,6 +1130,7 @@ export function App() {
     hipsBand,
     atmosphereEnabled,
     satellitesEnabled,
+    atlasEnabled: communityAtlas.enabled,
     nightMode,
     isDaylight: telemetry.isDaylight,
     paused: timePaused,
@@ -1191,6 +1208,10 @@ export function App() {
       triggerHaptic("light");
       setSatellitesEnabled((prev) => !prev);
     },
+    onToggleAtlas: () => {
+      triggerHaptic("light");
+      communityAtlas.toggleAtlas();
+    },
     onToggleImmersiveHud: () => {
       triggerHaptic("light");
       toggleImmersiveHud();
@@ -1204,6 +1225,22 @@ export function App() {
     },
     onUpdateTime: handleUpdateTime
   };
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const sharedPlateId = params.get("plate")?.trim();
+    if (!sharedPlateId) return;
+    const sharedToken = params.get("token")?.trim();
+    setMatcherOpen(true);
+    void fetchGalleryPlateById(sharedPlateId, sharedToken)
+      .then((plate) => {
+        void plateSolver.openGalleryPlate(plate);
+        showToast(`Loaded shared plate "${plate.title}"`);
+      })
+      .catch((err: unknown) => {
+        showToast(err instanceof Error ? err.message : "Could not load shared plate link");
+      });
+  }, []);
 
   useEffect(() => {
     void loadObservationEntries().then(setObservationEntries);
@@ -1882,6 +1919,36 @@ export function App() {
             <ObjectInfoCard
               {...objectInfoActionProps}
               selection={displaySelection}
+            />
+          </div>
+        )}
+
+        {!plannerOpen && !displaySelection && communityAtlas.enabled && viewMode === "sky" && (
+          <div className="mb-2 flex justify-start">
+            <LiveAtlasStrip
+              plates={communityAtlas.plates}
+              loading={communityAtlas.loading}
+              highlightedId={communityAtlas.highlightedId}
+              projectedId={communityAtlas.projectedPlateId}
+              onHoverPlate={communityAtlas.setHighlightedId}
+              onFlyTo={(unitEq, fovDeg) => {
+                setViewModeState("sky");
+                prepareCameraMove();
+                flyToUnitEquatorial(unitEq, fovDeg);
+              }}
+              onProjectPlate={(plate) => {
+                setViewModeState("sky");
+                prepareCameraMove();
+                void communityAtlas.projectPlateOnSky(plate);
+              }}
+              onAnalyzePlate={(plate) => {
+                setMatcherOpen(true);
+                void plateSolver.openGalleryPlate(plate);
+              }}
+              onOpenGallery={() => {
+                setMatcherOpen(true);
+              }}
+              onClose={communityAtlas.toggleAtlas}
             />
           </div>
         )}

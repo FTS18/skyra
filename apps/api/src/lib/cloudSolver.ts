@@ -38,6 +38,20 @@ export interface CloudSolveResponsePayload {
   readonly outcome: PlateSolveOutcome;
 }
 
+export type CloudSolverStatus = {
+  readonly available: boolean;
+  readonly wasmActive: boolean;
+  readonly queuedCount: number;
+  readonly heapUsedMb: number;
+  readonly rssMb: number;
+} & ReturnType<CloudPackManager["getStatus"]>;
+
+export interface CloudSolverService {
+  warmBaseline(): Promise<void>;
+  getStatus(): CloudSolverStatus;
+  solve(input: CloudSolveRequestInput): Promise<CloudSolveResponsePayload>;
+}
+
 const MAX_QUEUE_DEPTH = 12;
 
 export class CloudSolverBusyError extends Error {
@@ -46,7 +60,7 @@ export class CloudSolverBusyError extends Error {
   }
 }
 
-export class CloudPlateSolver {
+export class CloudPlateSolver implements CloudSolverService {
   public readonly packs: CloudPackManager;
   private queueTail: Promise<void> = Promise.resolve();
   private queuedCount = 0;
@@ -68,7 +82,7 @@ export class CloudPlateSolver {
     ]);
   }
 
-  public getStatus() {
+  public getStatus(): CloudSolverStatus {
     const mem = process.memoryUsage();
     return {
       available: true,

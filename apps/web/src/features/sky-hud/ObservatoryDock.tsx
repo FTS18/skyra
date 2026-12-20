@@ -9,6 +9,7 @@ import {
   CloudSun,
   Compass,
   EyeOff,
+  Globe,
   Moon,
   Mountain,
   Navigation,
@@ -44,6 +45,7 @@ export interface ObservatoryDockProps {
   readonly atmosphereEnabled: boolean;
   readonly groundMode: GroundMode;
   readonly satellitesEnabled: boolean;
+  readonly atlasEnabled?: boolean;
   readonly gyroEnabled: boolean;
   readonly arEnabled: boolean;
   readonly plannerOpen: boolean;
@@ -61,6 +63,7 @@ export interface ObservatoryDockProps {
   readonly onToggleAtmosphere: () => void;
   readonly onCycleGroundMode: () => void;
   readonly onToggleSatellites: () => void;
+  readonly onToggleAtlas?: () => void;
   readonly onToggleGyro: () => void;
   readonly onToggleAr: () => void;
   readonly onToggleImmersiveHud: () => void;
@@ -101,6 +104,7 @@ export function ObservatoryDock({
   atmosphereEnabled,
   groundMode,
   satellitesEnabled,
+  atlasEnabled = false,
   gyroEnabled,
   arEnabled,
   plannerOpen,
@@ -118,6 +122,7 @@ export function ObservatoryDock({
   onToggleAtmosphere,
   onCycleGroundMode,
   onToggleSatellites,
+  onToggleAtlas,
   onToggleGyro,
   onToggleAr,
   onToggleImmersiveHud,
@@ -265,6 +270,7 @@ export function ObservatoryDock({
         atmosphereEnabled={atmosphereEnabled}
         groundMode={groundMode}
         satellitesEnabled={satellitesEnabled}
+        atlasEnabled={atlasEnabled}
         arEnabled={arEnabled}
         nightMode={nightMode}
         isDaylight={isDaylight}
@@ -272,6 +278,7 @@ export function ObservatoryDock({
         onToggleAtmosphere={onToggleAtmosphere}
         onCycleGroundMode={onCycleGroundMode}
         onToggleSatellites={onToggleSatellites}
+        {...(onToggleAtlas ? { onToggleAtlas } : {})}
         onToggleAr={onToggleAr}
         onToggleNightMode={onToggleNightMode}
         onToggleImmersiveHud={onToggleImmersiveHud}
@@ -407,6 +414,21 @@ export function ObservatoryDock({
             <Satellite size={15} strokeWidth={1.5} aria-hidden="true" />
             <span className="hidden xl:inline">Sats</span>
           </HudButton>
+
+          {onToggleAtlas && (
+            <HudButton
+              variant="dock"
+              active={atlasEnabled}
+              onClick={onToggleAtlas}
+              aria-pressed={atlasEnabled}
+              aria-label="Toggle Skyra Live Atlas community footprints"
+              data-tip="Toggle Live Atlas community photos on 3D sky"
+              className="hidden md:inline-flex md:px-2.5 xl:px-3"
+            >
+              <Globe size={15} strokeWidth={1.5} aria-hidden="true" />
+              <span className="hidden xl:inline">Atlas</span>
+            </HudButton>
+          )}
 
           <HudButton
             variant="dock"

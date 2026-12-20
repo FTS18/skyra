@@ -2,6 +2,7 @@ export {
   SkyraCamera,
   type CameraViewState
 } from "./camera/SkyraCamera.ts";
+export type { AtlasPlateFootprint } from "./core/CommunityAtlasLayer.ts";
 export type { ConstellationCatalogItem } from "./core/ConstellationLayer.ts";
 export type { GroundMode, HorizonProfile } from "./core/AtmosphereDome.ts";
 export type { DsoCatalogItem } from "./core/DsoLayer.ts";
