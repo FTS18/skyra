@@ -24,6 +24,8 @@ export interface BlinkMatchEntry {
   readonly positionAngleDeg: number | null;
   readonly rateArcsecPerHour: number | null;
   readonly snr: number;
+  readonly estimatedMag?: number;
+  readonly estimatedMagErr?: number;
 }
 
 export interface CatalogBlinkResult {
@@ -117,7 +119,17 @@ export function compareTwoSolveCatalogs(
         sepArcsec: bestSepArcsec,
         positionAngleDeg: pa,
         rateArcsecPerHour: rate,
-        snr: Math.max(a.snr, b.snr)
+        snr: Math.max(a.snr, b.snr),
+        ...(typeof b.estimatedMag === "number"
+          ? { estimatedMag: b.estimatedMag }
+          : typeof a.estimatedMag === "number"
+            ? { estimatedMag: a.estimatedMag }
+            : {}),
+        ...(typeof b.estimatedMagErr === "number"
+          ? { estimatedMagErr: b.estimatedMagErr }
+          : typeof a.estimatedMagErr === "number"
+            ? { estimatedMagErr: a.estimatedMagErr }
+            : {})
       });
     } else {
       onlyACount += 1;
@@ -130,7 +142,9 @@ export function compareTwoSolveCatalogs(
         sepArcsec: null,
         positionAngleDeg: null,
         rateArcsecPerHour: null,
-        snr: a.snr
+        snr: a.snr,
+        ...(typeof a.estimatedMag === "number" ? { estimatedMag: a.estimatedMag } : {}),
+        ...(typeof a.estimatedMagErr === "number" ? { estimatedMagErr: a.estimatedMagErr } : {})
       });
     }
   }
@@ -149,7 +163,9 @@ export function compareTwoSolveCatalogs(
       sepArcsec: null,
       positionAngleDeg: null,
       rateArcsecPerHour: null,
-      snr: b.snr
+      snr: b.snr,
+      ...(typeof b.estimatedMag === "number" ? { estimatedMag: b.estimatedMag } : {}),
+      ...(typeof b.estimatedMagErr === "number" ? { estimatedMagErr: b.estimatedMagErr } : {})
     });
   }
 

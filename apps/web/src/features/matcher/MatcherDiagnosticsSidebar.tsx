@@ -30,6 +30,8 @@ import {
   Upload
 } from "lucide-react";
 import { hasCloudSolverConfigured, type SolveExecutionMode } from "../../lib/apiClient.ts";
+import { raDecToUnitCartesian } from "@skyra/astro-core";
+import type { GalleryPlateView } from "../../lib/galleryClient.ts";
 import type { PlateIndexSource } from "../../workers/plateSolverProtocol.ts";
 import type { HorizonMaskMode, PlateFovHintMode, PlateSolveStatus } from "../../hooks/usePlateSolver.ts";
 import type { SearchableTarget } from "../sky-hud/SearchPanel.tsx";
@@ -37,6 +39,7 @@ import { CalibrationDiagnosticsCard } from "./CalibrationDiagnosticsCard.tsx";
 import type { AnnotationLayerVisibility } from "./drawPhotoAnnotations.ts";
 import { ExternalSurveyLinks } from "./ExternalSurveyLinks.tsx";
 import { IdentifiedTagsSection } from "./IdentifiedTagsSection.tsx";
+import { NearbyAtlasCard } from "./NearbyAtlasCard.tsx";
 import {
   formatDecDms,
   formatEquivalent35mm,
@@ -115,6 +118,12 @@ export interface MatcherDiagnosticsSidebarProps {
   readonly onApplySite: (loc: ObserverLocation, label: string) => void;
   readonly onApplyTimeAndSite: (utcTimeMs: number, loc: ObserverLocation, label: string) => void;
   readonly onPacksChanged?: () => void;
+  readonly nearbyPlates?: readonly GalleryPlateView[];
+  readonly nearbyLoading?: boolean;
+  readonly nearbyError?: string | null;
+  readonly onBlinkNearbyPlate?: (plate: GalleryPlateView) => void;
+  readonly onAnalyzeGalleryPlate?: (plate: GalleryPlateView) => void;
+  readonly onRefreshNearby?: () => void;
 }
 
 const QUALITY_BADGE_TONE = {
@@ -199,7 +208,13 @@ export function MatcherDiagnosticsSidebar(props: MatcherDiagnosticsSidebarProps)
     onApplyTime,
     onApplySite,
     onApplyTimeAndSite,
-    onPacksChanged
+    onPacksChanged,
+    nearbyPlates = [],
+    nearbyLoading = false,
+    nearbyError = null,
+    onBlinkNearbyPlate,
+    onAnalyzeGalleryPlate,
+    onRefreshNearby
   } = props;
 
   const isBusy =
@@ -840,6 +855,31 @@ export function MatcherDiagnosticsSidebar(props: MatcherDiagnosticsSidebarProps)
           annotations={annotations}
           constellations={constellations}
           onSelectTarget={onSelectTarget}
+        />
+      )}
+
+      {solution && onBlinkNearbyPlate && onRefreshNearby && (
+        <NearbyAtlasCard
+          centerRaHours={solution.centerRaHours}
+          centerDecDeg={solution.centerDecDeg}
+          fovHeightDeg={solution.fovHeightDeg}
+          plates={nearbyPlates}
+          loading={nearbyLoading}
+          error={nearbyError}
+          onBlinkPlate={onBlinkNearbyPlate}
+          {...(onAnalyzeGalleryPlate ? { onAnalyzePlate: onAnalyzeGalleryPlate } : {})}
+          onJumpToPlate={(plate) => {
+            onSelectTarget({
+              id: `nearby-${plate.id}`,
+              name: plate.title,
+              kind: "dso",
+              subtitle: `Community plate · ${plate.fovHDeg.toFixed(1)}°`,
+              magnitude: 0,
+              unitPosition: raDecToUnitCartesian((((plate.raDeg % 360) + 360) % 360) / 15, plate.decDeg)
+            });
+            onJumpAndClose();
+          }}
+          onRefresh={onRefreshNearby}
         />
       )}
 

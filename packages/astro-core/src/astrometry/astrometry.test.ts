@@ -658,5 +658,44 @@ void describe("astrometry engine", () => {
       }
       assert.equal(leftMasked, 0, `Dark starry left half must not be masked (got ${String(leftMasked)} tiles)`);
     }
+
+    // 3. Dark observatory dome silhouette at bottom touching border against dark rural sky (baseMeanLum ~ 22).
+    const dw = 360;
+    const dh = 260;
+    const domeRgba = new Uint8ClampedArray(dw * dh * 4);
+    for (let y = 0; y < dh; y += 1) {
+      for (let x = 0; x < dw; x += 1) {
+        const off = (y * dw + x) * 4;
+        if (y >= dh * 0.72) {
+          domeRgba[off] = 4;
+          domeRgba[off + 1] = 5;
+          domeRgba[off + 2] = 6;
+        } else {
+          domeRgba[off] = 20;
+          domeRgba[off + 1] = 26;
+          domeRgba[off + 2] = 42;
+        }
+        domeRgba[off + 3] = 255;
+      }
+    }
+    for (let s = 0; s < 90; s += 1) {
+      const cx = Math.floor(rand() * (dw - 12)) + 6;
+      const cy = Math.floor(rand() * (dh * 0.65 - 12)) + 6;
+      const peak = 140 + Math.floor(rand() * 110);
+      for (let dy = -2; dy <= 2; dy += 1) {
+        for (let dx = -2; dx <= 2; dx += 1) {
+          const val = Math.round(peak * Math.exp(-(dx * dx + dy * dy) / 1.5));
+          const off = ((cy + dy) * dw + (cx + dx)) * 4;
+          domeRgba[off] = Math.min(255, (domeRgba[off] ?? 0) + val);
+          domeRgba[off + 1] = Math.min(255, (domeRgba[off + 1] ?? 0) + val);
+          domeRgba[off + 2] = Math.min(255, (domeRgba[off + 2] ?? 0) + val);
+        }
+      }
+    }
+    const domeRes = extractStarsFromRgba(domeRgba, dw, dh, { autoMaskHorizon: true });
+    assert.ok(
+      (domeRes.autoMaskGrid?.maskedPct ?? 0) >= 12,
+      `Dark silhouette horizon must be auto-masked (got ${String(domeRes.autoMaskGrid?.maskedPct ?? 0)}%)`
+    );
   });
 });

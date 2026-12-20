@@ -71,8 +71,8 @@ const TYCHO_PACK_SPECS: readonly TychoPackSpec[] = [
     fovRangeDeg: "0.22°–0.65°",
     maxMagnitude: 11.8,
     tiers: [
-      { name: "t05a", healpixOrder: 7, maxPerCell: 3, maxMagnitude: 11.8, minDiamDeg: 0.22, maxDiamDeg: 0.44, maxQuadsPerStar: 5, passes: 3 },
-      { name: "t05b", healpixOrder: 7, maxPerCell: 3, maxMagnitude: 11.6, minDiamDeg: 0.36, maxDiamDeg: 0.65, maxQuadsPerStar: 4, passes: 3 }
+      { name: "t05a", healpixOrder: 7, maxPerCell: 3, maxMagnitude: 11.8, minDiamDeg: 0.22, maxDiamDeg: 0.44, maxQuadsPerStar: 5, passes: 8 },
+      { name: "t05b", healpixOrder: 7, maxPerCell: 3, maxMagnitude: 11.6, minDiamDeg: 0.36, maxDiamDeg: 0.65, maxQuadsPerStar: 4, passes: 6 }
     ]
   },
   {
@@ -82,8 +82,8 @@ const TYCHO_PACK_SPECS: readonly TychoPackSpec[] = [
     fovRangeDeg: "0.48°–1.35°",
     maxMagnitude: 11.4,
     tiers: [
-      { name: "t10a", healpixOrder: 6, maxPerCell: 4, maxMagnitude: 11.4, minDiamDeg: 0.48, maxDiamDeg: 0.88, maxQuadsPerStar: 6, passes: 3 },
-      { name: "t10b", healpixOrder: 6, maxPerCell: 4, maxMagnitude: 11.0, minDiamDeg: 0.72, maxDiamDeg: 1.35, maxQuadsPerStar: 5, passes: 3 }
+      { name: "t10a", healpixOrder: 6, maxPerCell: 4, maxMagnitude: 11.4, minDiamDeg: 0.48, maxDiamDeg: 0.88, maxQuadsPerStar: 6, passes: 10 },
+      { name: "t10b", healpixOrder: 6, maxPerCell: 4, maxMagnitude: 11.0, minDiamDeg: 0.72, maxDiamDeg: 1.35, maxQuadsPerStar: 5, passes: 8 }
     ]
   },
   {
@@ -93,8 +93,8 @@ const TYCHO_PACK_SPECS: readonly TychoPackSpec[] = [
     fovRangeDeg: "0.95°–2.10°",
     maxMagnitude: 10.8,
     tiers: [
-      { name: "t20a", healpixOrder: 5, maxPerCell: 4, maxMagnitude: 10.8, minDiamDeg: 0.95, maxDiamDeg: 1.55, maxQuadsPerStar: 5, passes: 3 },
-      { name: "t20b", healpixOrder: 5, maxPerCell: 4, maxMagnitude: 10.3, minDiamDeg: 1.35, maxDiamDeg: 2.1, maxQuadsPerStar: 4, passes: 2 }
+      { name: "t20a", healpixOrder: 5, maxPerCell: 4, maxMagnitude: 10.8, minDiamDeg: 0.95, maxDiamDeg: 1.55, maxQuadsPerStar: 5, passes: 12 },
+      { name: "t20b", healpixOrder: 5, maxPerCell: 4, maxMagnitude: 10.3, minDiamDeg: 1.35, maxDiamDeg: 2.1, maxQuadsPerStar: 4, passes: 8 }
     ]
   }
 ];
@@ -213,7 +213,7 @@ function compactStarsForSpec(
   const kept = new Uint8Array(sortedStars.length);
   for (const tier of spec.tiers) {
     const passCount = Math.max(1, tier.passes ?? 1);
-    const keepPerCell = tier.maxPerCell + Math.max(1, Math.floor(tier.maxPerCell * 0.5)) * (passCount - 1) + 1;
+    const keepPerCell = Math.min(20, tier.maxPerCell + Math.max(1, Math.floor(tier.maxPerCell * 0.5)) * (passCount - 1) + 1);
     const cellCounts = new Map<number, number>();
     const tierMaxMag = Math.min(maxMag, tier.maxMagnitude);
     for (let i = 0; i < sortedStars.length; i += 1) {

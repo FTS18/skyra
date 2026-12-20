@@ -474,6 +474,12 @@ void describe("astrometry pro upgrades", () => {
     }
     assert.equal(outcome.solution.indexSource, "core");
     assert.ok((outcome.solution.unmatchedTransients?.length ?? 0) >= 1);
+    assert.ok(
+      Math.abs((outcome.solution.photometricZeropoint ?? 0) - 7.5) < 0.15,
+      `Expected ZP ~7.5, got ${String(outcome.solution.photometricZeropoint)} (inliers=${String(outcome.solution.matchedPairs.length)})`
+    );
+    const estMag = outcome.solution.unmatchedTransients?.[0]?.estimatedMag ?? 0;
+    assert.ok(Math.abs(estMag - 1.14) < 0.25, `Expected transient mag ~1.14, got ${String(estMag)}`);
 
     const wcs = formatFitsWcsHeader(outcome.solution, "test.fits");
     assert.ok(wcs.includes("CTYPE1"));
@@ -590,5 +596,50 @@ void describe("astrometry pro upgrades", () => {
     const hit = ext.stars.find((s) => Math.hypot(s.x - 384, s.y - 384) < 4);
     assert.ok(hit !== undefined, "Expected recovered centroid near (384, 384)");
     assert.ok(hit.peak >= 180, "Expected recovered bright star peak to stay unattenuated");
+  });
+
+  void it("builds unique 16-pass uniform spatial quads across crowded and sparse cells", () => {
+    const stars = Array.from({ length: 65 }, (_, i) => {
+      const raHours = i < 45 ? 10 + ((i % 9) - 4) * 0.08 : (i * 1.13) % 24;
+      const decDeg = i < 45 ? 20 + (Math.floor(i / 9) - 2) * 0.8 : -40 + ((i * 7) % 80);
+      return {
+        index: i,
+        id: i + 1,
+        unitEq: raDecToUnitCartesian(raHours, decDeg),
+        magnitude: 4.5 + (i % 6) * 0.4,
+        bvColor: 0.5
+      };
+    });
+    const index = buildMultiPassQuadIndex(
+      stars,
+      [
+        {
+          name: "wide",
+          healpixOrder: 3,
+          maxPerCell: 3,
+          maxMagnitude: 9.0,
+          minDiamDeg: 0.4,
+          maxDiamDeg: 18,
+          maxQuadsPerStar: 12,
+          passes: 16
+        }
+      ],
+      true
+    );
+    assert.ok(index.quadCount >= 20, `Expected >= 20 unique quads across 16 passes, got ${String(index.quadCount)}`);
+    const packedSet = new Set<string>();
+    for (let q = 0; q < index.quadCount; q += 1) {
+      const base = q * 4;
+      const key = [
+        index.quadStarIds[base] ?? 0,
+        index.quadStarIds[base + 1] ?? 0,
+        index.quadStarIds[base + 2] ?? 0,
+        index.quadStarIds[base + 3] ?? 0
+      ]
+        .sort((a, b) => a - b)
+        .join(",");
+      assert.equal(packedSet.has(key), false, `Duplicate quad star set ${key}`);
+      packedSet.add(key);
+    }
   });
 });

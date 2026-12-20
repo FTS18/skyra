@@ -38,12 +38,12 @@ const GAIA_PACK_FILENAME = "plate_index_gaia_03.bin";
 const TAP_MAXREC = 2_000_000;
 const DOWNLOAD_CONCURRENCY = 2;
 const GAIA_TIERS: readonly QuadScaleTierConfig[] = [
-  { name: "g03a", healpixOrder: 8, maxPerCell: 2, maxMagnitude: 14.0, minDiamDeg: 0.14, maxDiamDeg: 0.32, maxQuadsPerStar: 3, passes: 3 },
-  { name: "g03b", healpixOrder: 7, maxPerCell: 3, maxMagnitude: 13.2, minDiamDeg: 0.26, maxDiamDeg: 0.55, maxQuadsPerStar: 3, passes: 3 }
+  { name: "g03a", healpixOrder: 8, maxPerCell: 2, maxMagnitude: 13.6, minDiamDeg: 0.14, maxDiamDeg: 0.32, maxQuadsPerStar: 3, passes: 4 },
+  { name: "g03b", healpixOrder: 7, maxPerCell: 3, maxMagnitude: 13.0, minDiamDeg: 0.26, maxDiamDeg: 0.55, maxQuadsPerStar: 3, passes: 4 }
 ];
 const GAIA_ULTRA_TIERS: readonly QuadScaleTierConfig[] = [
-  { name: "g015a", healpixOrder: 9, maxPerCell: 2, maxMagnitude: 14.5, minDiamDeg: 0.08, maxDiamDeg: 0.18, maxQuadsPerStar: 3, passes: 3 },
-  { name: "g015b", healpixOrder: 8, maxPerCell: 3, maxMagnitude: 13.8, minDiamDeg: 0.16, maxDiamDeg: 0.28, maxQuadsPerStar: 3, passes: 3 }
+  { name: "g015a", healpixOrder: 9, maxPerCell: 2, maxMagnitude: 14.5, minDiamDeg: 0.08, maxDiamDeg: 0.18, maxQuadsPerStar: 3, passes: 8 },
+  { name: "g015b", healpixOrder: 8, maxPerCell: 3, maxMagnitude: 13.8, minDiamDeg: 0.16, maxDiamDeg: 0.28, maxQuadsPerStar: 3, passes: 6 }
 ];
 
 interface PackManifestEntry {
@@ -179,7 +179,7 @@ async function streamCompactFromCsvFiles(
 ): Promise<{ readonly totalParsed: number; readonly compacted: IndexedStarEntry[] }> {
   const tierStates = GAIA_TIERS.map((tier) => {
     const passCount = Math.max(1, tier.passes ?? 1);
-    const keepPerCell = tier.maxPerCell + Math.max(1, Math.floor(tier.maxPerCell * 0.5)) * (passCount - 1) + 1;
+    const keepPerCell = Math.min(18, tier.maxPerCell + Math.max(1, Math.floor(tier.maxPerCell * 0.5)) * (passCount - 1) + 1);
     const tierMaxMag = Math.min(maxMag, tier.maxMagnitude);
     return { tier, keepPerCell, tierMaxMag, cells: new Map<number, IndexedStarEntry[]>() };
   });

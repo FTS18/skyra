@@ -3,8 +3,17 @@ import { getFirebaseIdToken } from "./firebaseAuth.ts";
 
 export type GalleryVisibility = "public" | "unlisted" | "private";
 export type GalleryLicense = "cc-by-4.0" | "cc0";
-export type GallerySortMode = "newest" | "score";
+export type GallerySortMode = "newest" | "score" | "likes";
 export type GalleryReportReason = "nsfw" | "copyright" | "privacy_pii" | "spam" | "other";
+
+export interface PlateTransientEntry {
+  readonly raHours: number;
+  readonly decDeg: number;
+  readonly snr: number;
+  readonly flux: number;
+  readonly estimatedMag?: number;
+  readonly estimatedMagErr?: number;
+}
 
 export interface GalleryPlateView {
   readonly id: string;
@@ -30,8 +39,10 @@ export interface GalleryPlateView {
   readonly indexSource: string;
   readonly displayUrl: string;
   readonly thumbUrl: string;
+  readonly likesCount?: number;
   readonly createdAt: number;
   readonly dsoTags: readonly string[];
+  readonly unmatchedTransients?: readonly PlateTransientEntry[];
 }
 
 export interface PublishGalleryPayload {
@@ -46,6 +57,7 @@ export interface PublishGalleryPayload {
   readonly dsoTags: readonly string[];
   readonly displayWebpBase64: string;
   readonly thumbWebpBase64: string;
+  readonly unmatchedTransients?: readonly PlateTransientEntry[];
 }
 
 const DELETE_TOKENS_KEY = "skyra.gallery_delete_tokens.v1";
@@ -108,12 +120,14 @@ export async function fetchGalleryFeed(params: {
   readonly limit?: number;
   readonly offset?: number;
   readonly dso?: string;
+  readonly author?: string;
   readonly sort?: GallerySortMode;
 }): Promise<{ readonly available: boolean; readonly items: readonly GalleryPlateView[]; readonly hasMore: boolean }> {
   const qs = new URLSearchParams();
   if (params.limit) qs.set("limit", String(params.limit));
   if (params.offset) qs.set("offset", String(params.offset));
   if (params.dso?.trim()) qs.set("dso", params.dso.trim());
+  if (params.author?.trim()) qs.set("author", params.author.trim());
   if (params.sort) qs.set("sort", params.sort);
   const res = await fetch(`${galleryApiBase()}/api/gallery?${qs.toString()}`, {
     signal: AbortSignal.timeout(10_000)
@@ -241,6 +255,19 @@ export async function reportGalleryPlate(
   });
   if (!res.ok) throw new Error(`Report failed (${String(res.status)}).`);
   return (await res.json()) as { readonly accepted: boolean; readonly autoHidden: boolean };
+}
+
+export async function toggleGalleryPlateLike(
+  plateId: string
+): Promise<{ readonly liked: boolean; readonly likesCount: number }> {
+  const idToken = await getFirebaseIdToken();
+  const res = await fetch(`${galleryApiBase()}/api/gallery/${plateId}/like`, {
+    method: "POST",
+    headers: idToken ? { Authorization: `Bearer ${idToken}` } : {},
+    signal: AbortSignal.timeout(10_000)
+  });
+  if (!res.ok) throw new Error(`Like toggle failed (${String(res.status)}).`);
+  return (await res.json()) as { readonly liked: boolean; readonly likesCount: number };
 }
 
 export async function deleteGalleryPlate(plateId: string, deleteToken?: string | null): Promise<void> {

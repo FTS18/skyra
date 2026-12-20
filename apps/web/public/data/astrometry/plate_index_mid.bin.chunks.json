@@ -1,18 +1,28 @@
 {
   "version": 1,
   "filename": "plate_index_mid.bin",
-  "byteSize": 26412560,
-  "sha256": "e44f885e29bd698c4d12678db03643d7f15d7a56be44a4b725b0be4f5ab7940a",
+  "byteSize": 55223208,
+  "sha256": "3c31cfdc93a715900e940fc76207732aa6a7e7dd91e727cb235e50fab1be241b",
   "parts": [
     {
       "filename": "plate_index_mid.bin.part0",
       "byteSize": 16777216,
-      "sha256": "87e8a09f827ede1fe0f3b7864d2ebde03b0e4455c6ce72afd460a8dd4a291cc2"
+      "sha256": "42e8125f1c39d3027afd6dc8b336da2604765758040205ce13a138ea6821c97e"
     },
     {
       "filename": "plate_index_mid.bin.part1",
-      "byteSize": 9635344,
-      "sha256": "5498ac53d8e5f0aedba04daace8aabed2a77d900eb454ee76ee22c0ab7af6d9d"
+      "byteSize": 16777216,
+      "sha256": "e5b3764ad31a9d092491c70a0541c8c245bb0e0ce8934949d441a8699ed4ca27"
+    },
+    {
+      "filename": "plate_index_mid.bin.part2",
+      "byteSize": 16777216,
+      "sha256": "530993dfe1ebc291a80e901e7f214543d6e5765edd29aeee334f5b3ff0552ec7"
+    },
+    {
+      "filename": "plate_index_mid.bin.part3",
+      "byteSize": 4891560,
+      "sha256": "c0dfc1729d4a376dcd8e7fca9949b6014d651e1eb0224996b6809538b3d4422c"
     }
   ]
 }

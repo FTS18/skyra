@@ -544,15 +544,23 @@ function buildScores(f: TileFeatures, blobCounts?: Float32Array): Float32Array {
     // a brighter starry sky before dark-starfield protection skips them. Skip cool-blue dark panels
     // contrasted against warm skyglow comparisons and tiles that actually hold detected point sources.
     const notCoolStarPanel = !(f.baseWarm >= 0.12 && (f.warmExcess[i] ?? 0) <= -0.02);
-    const hasNoBlob = !blobCounts || (blobCounts[i] ?? 0) === 0;
-    const isDarkHorizonSilhouette =
-      hasNoBlob &&
-      notCoolStarPanel &&
+    const tileBlobs = blobCounts ? (blobCounts[i] ?? 0) : 0;
+    const isBrightSkyDome =
+      tileBlobs === 0 &&
       f.baseMeanLum >= 40 &&
       meanL <= Math.min(26, f.baseMeanLum * 0.4) &&
-      (f.lumaStd[i] ?? 0) <= Math.max(9, f.baseStd * 0.72) &&
+      (f.lumaStd[i] ?? 0) <= Math.max(9, f.baseStd * 0.72);
+    // Catch pitch-black silhouettes (observatory domes, dark trees) even against dark rural skies (baseMeanLum 16..39).
+    const isDarkSkyDome =
+      tileBlobs <= 1 &&
+      f.baseMeanLum >= 16 &&
+      meanL <= Math.min(12, f.baseMeanLum * 0.5) &&
+      (f.lumaStd[i] ?? 0) <= Math.max(5.5, f.baseStd * 0.55);
+    const isDarkHorizonSilhouette =
+      notCoolStarPanel &&
       edgeFrac < 0.25 &&
-      clip < 0.02;
+      clip < 0.02 &&
+      (isBrightSkyDome || isDarkSkyDome);
     if (isDarkHorizonSilhouette) {
       scores[i] = BASE_SCORE_THRESHOLD + 1.8;
       continue;

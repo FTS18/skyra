@@ -1,4 +1,4 @@
-import { Compass, Copy, Flag, Globe, HardDrive, Lock, LogOut, ScanSearch, Search, Trash2, Upload, User, X } from "lucide-react";
+import { Compass, Copy, Flag, Globe, HardDrive, Heart, Lock, LogOut, ScanSearch, Search, Trash2, Upload, User, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import {
   isFirebaseAuthConfigured,
@@ -12,6 +12,7 @@ import {
   fetchVaultPlates,
   getGalleryDeleteToken,
   reportGalleryPlate,
+  toggleGalleryPlateLike,
   updatePlateVisibility,
   type GalleryPlateView,
   type GalleryReportReason,
@@ -21,6 +22,7 @@ import {
 import { formatDecDms, formatRaHms } from "../matcher/matcherUtils.ts";
 import type { SolveHistoryEntry } from "../matcher/solveHistory.ts";
 import { GalleryLegalModal } from "./GalleryLegalModal.tsx";
+import { GalleryNearbyPlatesStrip } from "./GalleryNearbyPlatesStrip.tsx";
 import { SignInPanel } from "./SignInPanel.tsx";
 import { VaultImage } from "./VaultImage.tsx";
 
@@ -32,6 +34,7 @@ export interface GalleryModalProps {
   readonly onDeleteLocalEntry?: (id: string) => void;
   readonly onAnalyzeLocalEntry?: (entry: SolveHistoryEntry) => void;
   readonly onAnalyzeGalleryPlate?: (plate: GalleryPlateView) => void;
+  readonly onBlinkGalleryPair?: (plateA: GalleryPlateView, plateB: GalleryPlateView, pool: readonly GalleryPlateView[]) => void;
   readonly onOpenPublishActive?: () => void;
   readonly onClose: () => void;
   readonly onJumpToCoords?: (raHours: number, decDeg: number, fovDeg: number, label: string) => void;
@@ -45,6 +48,7 @@ export function GalleryModal({
   onDeleteLocalEntry,
   onAnalyzeLocalEntry,
   onAnalyzeGalleryPlate,
+  onBlinkGalleryPair,
   onOpenPublishActive,
   onClose,
   onJumpToCoords
@@ -58,6 +62,8 @@ export function GalleryModal({
   const [available, setAvailable] = useState(true);
   const [sort, setSort] = useState<GallerySortMode>("newest");
   const [dsoQuery, setDsoQuery] = useState("");
+  const [authorQuery, setAuthorQuery] = useState("");
+  const [likedIds, setLikedIds] = useState<Set<string>>(() => new Set());
   const [selected, setSelected] = useState<GalleryPlateView | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -78,7 +84,7 @@ export function GalleryModal({
         setAvailable(true);
         setItems(res.items);
       } else {
-        const res = await fetchGalleryFeed({ limit: 24, sort, dso: dsoQuery });
+        const res = await fetchGalleryFeed({ limit: 24, sort, dso: dsoQuery, author: authorQuery });
         setAvailable(res.available);
         setItems(res.items);
       }
@@ -87,7 +93,7 @@ export function GalleryModal({
     } finally {
       setLoading(false);
     }
-  }, [authUser, dsoQuery, sort, tab]);
+  }, [authUser, authorQuery, dsoQuery, sort, tab]);
 
   useEffect(() => {
     if (!open) return;
@@ -140,6 +146,29 @@ export function GalleryModal({
       setStatusMsg(`Visibility changed to ${nextVis}.`);
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : "Failed to update visibility.");
+    }
+  };
+
+  const handleToggleLike = async (plate: GalleryPlateView) => {
+    const prevLikes = plate.likesCount ?? 0;
+    const wasLiked = likedIds.has(plate.id);
+    const optimisticCount = Math.max(0, prevLikes + (wasLiked ? -1 : 1));
+    const applyPatch = (count: number, liked: boolean) => {
+      setLikedIds((prev) => {
+        const next = new Set(prev);
+        if (liked) next.add(plate.id);
+        else next.delete(plate.id);
+        return next;
+      });
+      setItems((prev) => prev.map((p) => (p.id === plate.id ? { ...p, likesCount: count } : p)));
+      setSelected((prev) => (prev && prev.id === plate.id ? { ...prev, likesCount: count } : prev));
+    };
+    applyPatch(optimisticCount, !wasLiked);
+    try {
+      const res = await toggleGalleryPlateLike(plate.id);
+      applyPatch(res.likesCount, res.liked);
+    } catch {
+      applyPatch(prevLikes, wasLiked);
     }
   };
 
@@ -261,7 +290,7 @@ export function GalleryModal({
                   />
                 </label>
                 <div className="flex shrink-0 gap-0.5 rounded-lg bg-(--skyra-bg-canvas)/60 p-0.5">
-                  {(["newest", "score"] as const).map((mode) => (
+                  {(["newest", "score", "likes"] as const).map((mode) => (
                     <button
                       key={mode}
                       type="button"
@@ -275,10 +304,22 @@ export function GalleryModal({
                           : "text-(--skyra-text-muted)"
                       }`}
                     >
-                      {mode === "newest" ? "Newest" : "Top Score"}
+                      {mode === "newest" ? "Newest" : mode === "score" ? "Top Score" : "Top Likes"}
                     </button>
                   ))}
                 </div>
+                {authorQuery && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthorQuery("");
+                    }}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-(--skyra-accent)/20 px-2 py-1 text-[10px] text-(--skyra-accent)"
+                  >
+                    By: {authorQuery}
+                    <X size={10} aria-hidden="true" />
+                  </button>
+                )}
               </>
             )}
           </div>
@@ -385,6 +426,27 @@ export function GalleryModal({
                       {selected.visibility === "unlisted" ? "Copy Unlisted Link" : "Share Link"}
                     </button>
                   )}
+                  {selected.visibility === "public" && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void handleToggleLike(selected);
+                      }}
+                      aria-pressed={likedIds.has(selected.id)}
+                      className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] tabular-nums transition-colors ${
+                        likedIds.has(selected.id)
+                          ? "bg-rose-500/25 text-rose-200"
+                          : "bg-(--skyra-surface-hover)/45 text-(--skyra-text-secondary) hover:text-rose-200"
+                      }`}
+                    >
+                      <Heart
+                        size={11}
+                        fill={likedIds.has(selected.id) ? "currentColor" : "none"}
+                        aria-hidden="true"
+                      />
+                      {String(selected.likesCount ?? 0)}
+                    </button>
+                  )}
                   {!isOwner(selected) && (
                     <button
                       type="button"
@@ -421,7 +483,17 @@ export function GalleryModal({
                 <div>
                   <div className="text-sm font-semibold text-(--skyra-text-primary)">{selected.title}</div>
                   {selected.ownerName && (
-                    <div className="text-[10.5px] text-(--skyra-text-muted)">By {selected.ownerName}</div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthorQuery(selected.ownerName ?? "");
+                        setTab("public");
+                        setSelected(null);
+                      }}
+                      className="text-left text-[10.5px] text-(--skyra-accent) hover:underline"
+                    >
+                      By {selected.ownerName}
+                    </button>
                   )}
                   {selected.notes && <p className="mt-1 text-[11px] text-(--skyra-text-secondary)">{selected.notes}</p>}
                   <div className="mt-1 text-[10px] uppercase text-(--skyra-text-muted)">
@@ -434,6 +506,22 @@ export function GalleryModal({
                   <div>{String(selected.matchedInliers)} stars · score {Math.round(selected.logOddsScore)} · RMS {selected.residualRmsPx.toFixed(2)}px</div>
                 </div>
               </div>
+              {selected.visibility === "public" && (
+                <GalleryNearbyPlatesStrip
+                  plate={selected}
+                  onSelectPlate={(nextPlate) => {
+                    setSelected(nextPlate);
+                  }}
+                  {...(onBlinkGalleryPair
+                    ? {
+                        onBlinkPair: (plateA, plateB, pool) => {
+                          onBlinkGalleryPair(plateA, plateB, pool);
+                          onClose();
+                        }
+                      }
+                    : {})}
+                />
+              )}
             </div>
           ) : tab === "vault" ? (
             <div className="flex flex-col gap-4">
@@ -643,6 +731,12 @@ export function GalleryModal({
                   <div className="p-2">
                     <div className="flex items-center justify-between gap-1.5">
                       <span className="truncate text-xs font-medium text-(--skyra-text-primary)">{plate.title}</span>
+                      {(plate.likesCount ?? 0) > 0 && (
+                        <span className="inline-flex shrink-0 items-center gap-0.5 text-[10px] tabular-nums text-rose-300">
+                          <Heart size={9} fill="currentColor" aria-hidden="true" />
+                          {String(plate.likesCount)}
+                        </span>
+                      )}
                     </div>
                     <div className="mt-0.5 text-[10px] tabular-nums text-(--skyra-text-muted)">
                       {formatRaHms(plate.raDeg / 15)} · {plate.fovWDeg.toFixed(1)}°×{plate.fovHDeg.toFixed(1)}° · {String(plate.matchedInliers)} stars

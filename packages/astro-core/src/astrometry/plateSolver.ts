@@ -1793,11 +1793,15 @@ export function solveSkyPhotoFromDetections(
   const rollDeg = computeCelestialRollDeg(finalModel);
 
   const matchedPairs: MatchedStarPair[] = [];
+  const zpSamples: number[] = [];
   for (let i = 0; i < postMetrics.matchedIndices.length; i += 1) {
     const detIdx = postMetrics.matchedIndices[i];
     const cat = postMetrics.matchedCatalog[i];
     const det = detIdx !== undefined ? detectedStars[detIdx] : undefined;
     if (detIdx === undefined || !cat || !det) continue;
+    if (det.flux > 0 && Number.isFinite(cat.magnitude)) {
+      zpSamples.push(cat.magnitude + 2.5 * Math.log10(det.flux));
+    }
     const proj = projectEqToImagePixel(cat.unitEq, finalModel);
     const eq = unitCartesianToRaDec(cat.unitEq);
     matchedPairs.push({
@@ -1813,6 +1817,17 @@ export function solveSkyPhotoFromDetections(
       errorPx: Math.hypot(det.x - proj.x, det.y - proj.y),
       inFrame: proj.x >= 0 && proj.x <= width && proj.y >= 0 && proj.y <= height
     });
+  }
+
+  let photometricZeropoint: number | undefined;
+  let photometricZeropointErr: number | undefined;
+  if (zpSamples.length >= 4) {
+    zpSamples.sort((a, b) => a - b);
+    const zpMed = zpSamples[zpSamples.length >> 1] ?? 0;
+    const absDevs = zpSamples.map((z) => Math.abs(z - zpMed)).sort((a, b) => a - b);
+    const mad = absDevs[absDevs.length >> 1] ?? 0.2;
+    photometricZeropoint = Number(zpMed.toFixed(3));
+    photometricZeropointErr = Number(Math.max(0.08, Math.min(1.5, 1.4826 * mad)).toFixed(2));
   }
 
   const allFrameStars = queryCatalogStarsInFrame(index, finalModel);
@@ -1918,13 +1933,21 @@ export function solveSkyPhotoFromDetections(
         z: finalModel.rightEq.z * camRay.x + finalModel.downEq.z * camRay.y + finalModel.centerEq.z * camRay.z
       };
       const eq = unitCartesianToRaDec(eqVec);
+      const estMag =
+        photometricZeropoint !== undefined && det.flux > 0
+          ? Number((photometricZeropoint - 2.5 * Math.log10(det.flux)).toFixed(2))
+          : undefined;
       unmatchedTransients.push({
         x: det.x,
         y: det.y,
         snr: det.snr,
         flux: det.flux,
         raHours: eq.raHours,
-        decDeg: eq.decDeg
+        decDeg: eq.decDeg,
+        ...(estMag !== undefined ? { estimatedMag: estMag } : {}),
+        ...(estMag !== undefined && photometricZeropointErr !== undefined
+          ? { estimatedMagErr: photometricZeropointErr }
+          : {})
       });
     }
   }
@@ -1948,6 +1971,8 @@ export function solveSkyPhotoFromDetections(
       confidenceTier,
       fovHintSourceUsed: hintSource,
       ...(postMetrics.magnitudeRankCorr !== null ? { magnitudeRankCorr: postMetrics.magnitudeRankCorr } : {}),
+      ...(photometricZeropoint !== undefined ? { photometricZeropoint } : {}),
+      ...(photometricZeropointErr !== undefined ? { photometricZeropointErr } : {}),
       indexSource: options.indexSource ?? "runtime",
       projection: finalModel,
       matchedPairs,

@@ -38,6 +38,7 @@ import type { PlateIndexSource } from "../../workers/plateSolverProtocol.ts";
 import type { HorizonMaskMode, PlateFovHintMode, PlateSolveStatus } from "../../hooks/usePlateSolver.ts";
 import type { SearchableTarget } from "../sky-hud/SearchPanel.tsx";
 import type { GalleryPlateView } from "../../lib/galleryClient.ts";
+import { fetchGalleryAtlas } from "../../lib/galleryClient.ts";
 import { GalleryModal } from "../gallery/GalleryModal.tsx";
 import { PublishToGalleryModal } from "../gallery/PublishToGalleryModal.tsx";
 import { BatchSolveModal } from "./BatchSolveModal.tsx";
@@ -229,6 +230,54 @@ export function SkyPhotoMatcherModal(props: SkyPhotoMatcherModalProps) {
   const [blinkOpen, setBlinkOpen] = useState(false);
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [publishOpen, setPublishOpen] = useState(false);
+  const [initialBlinkPlateAId, setInitialBlinkPlateAId] = useState<string | null>(null);
+  const [initialBlinkPlateId, setInitialBlinkPlateId] = useState<string | null>(null);
+  const [galleryBlinkPool, setGalleryBlinkPool] = useState<readonly GalleryPlateView[] | null>(null);
+  const [nearbyPlates, setNearbyPlates] = useState<readonly GalleryPlateView[]>([]);
+  const [nearbyLoading, setNearbyLoading] = useState(false);
+  const [nearbyError, setNearbyError] = useState<string | null>(null);
+  const [nearbyNonce, setNearbyNonce] = useState(0);
+
+  useEffect(() => {
+    if (!open || !solution) {
+      setNearbyPlates([]);
+      setNearbyLoading(false);
+      setNearbyError(null);
+      return;
+    }
+    const ac = new AbortController();
+    const raDeg = (((solution.centerRaHours * 15) % 360) + 360) % 360;
+    const radiusDeg = Math.max(
+      1.8,
+      Math.min(25, Math.hypot(solution.fovWidthDeg, solution.fovHeightDeg) * 0.85)
+    );
+    setNearbyLoading(true);
+    setNearbyError(null);
+    void fetchGalleryAtlas({
+      raDeg,
+      decDeg: solution.centerDecDeg,
+      radiusDeg,
+      signal: ac.signal
+    })
+      .then((res) => {
+        if (!ac.signal.aborted) {
+          setNearbyPlates(res.items);
+        }
+      })
+      .catch((err: unknown) => {
+        if (!ac.signal.aborted) {
+          setNearbyError(err instanceof Error ? err.message : "Could not load nearby sky plates.");
+        }
+      })
+      .finally(() => {
+        if (!ac.signal.aborted) {
+          setNearbyLoading(false);
+        }
+      });
+    return () => {
+      ac.abort();
+    };
+  }, [open, solution, nearbyNonce]);
 
   useEffect(() => {
     setMaskToolActive(false);
@@ -377,6 +426,9 @@ export function SkyPhotoMatcherModal(props: SkyPhotoMatcherModalProps) {
             <HudButton
               variant="ghost"
               onClick={() => {
+                setGalleryBlinkPool(null);
+                setInitialBlinkPlateAId(null);
+                setInitialBlinkPlateId(null);
                 setBlinkOpen(true);
               }}
               data-tip="Compare unmatched detections across 2 solved frames in RA/Dec"
@@ -650,6 +702,19 @@ export function SkyPhotoMatcherModal(props: SkyPhotoMatcherModalProps) {
                 onApplySite={onApplySite}
                 onApplyTimeAndSite={onApplyTimeAndSite}
                 {...(onPacksChanged ? { onPacksChanged } : {})}
+                nearbyPlates={nearbyPlates}
+                nearbyLoading={nearbyLoading}
+                nearbyError={nearbyError}
+                onBlinkNearbyPlate={(plate) => {
+                  setGalleryBlinkPool(null);
+                  setInitialBlinkPlateAId(null);
+                  setInitialBlinkPlateId(plate.id);
+                  setBlinkOpen(true);
+                }}
+                {...(onAnalyzeGalleryPlate ? { onAnalyzeGalleryPlate } : {})}
+                onRefreshNearby={() => {
+                  setNearbyNonce((n) => n + 1);
+                }}
               />
             </div>
           )}
@@ -669,8 +734,13 @@ export function SkyPhotoMatcherModal(props: SkyPhotoMatcherModalProps) {
         history={solveHistory}
         currentPhotoName={photoName}
         currentSolution={solution}
+        currentImageElement={imageElement}
+        nearbyPlates={galleryBlinkPool ?? nearbyPlates}
+        initialPlateAId={initialBlinkPlateAId}
+        initialPlateBId={initialBlinkPlateId}
         onClose={() => {
           setBlinkOpen(false);
+          setGalleryBlinkPool(null);
         }}
       />
       <GalleryModal
@@ -687,6 +757,12 @@ export function SkyPhotoMatcherModal(props: SkyPhotoMatcherModalProps) {
         onDeleteLocalEntry={onDeleteHistoryEntry}
         {...(onOpenHistoryEntry ? { onAnalyzeLocalEntry: onOpenHistoryEntry } : {})}
         {...(onAnalyzeGalleryPlate ? { onAnalyzeGalleryPlate } : {})}
+        onBlinkGalleryPair={(plateA, plateB, pool) => {
+          setGalleryBlinkPool(pool);
+          setInitialBlinkPlateAId(plateA.id);
+          setInitialBlinkPlateId(plateB.id);
+          setBlinkOpen(true);
+        }}
         onOpenPublishActive={() => {
           setPublishOpen(true);
         }}

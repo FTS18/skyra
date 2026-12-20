@@ -1,8 +1,23 @@
 export type GalleryVisibility = "public" | "unlisted" | "private";
 export type GalleryLicense = "cc-by-4.0" | "cc0";
 export type GalleryReportReason = "nsfw" | "copyright" | "privacy_pii" | "spam" | "other";
-export type GallerySortMode = "newest" | "score";
+export type GallerySortMode = "newest" | "score" | "likes";
 export type GalleryMediaVariant = "display" | "thumb";
+export type GalleryModerationAction = "restore" | "remove" | "dismiss_reports";
+
+export interface GalleryLikeResult {
+  readonly liked: boolean;
+  readonly likesCount: number;
+}
+
+export interface PlateTransientEntry {
+  readonly raHours: number;
+  readonly decDeg: number;
+  readonly snr: number;
+  readonly flux: number;
+  readonly estimatedMag?: number;
+  readonly estimatedMagErr?: number;
+}
 
 export interface GalleryPlateRecord {
   readonly id: string;
@@ -36,8 +51,11 @@ export interface GalleryPlateRecord {
   readonly thumbBytes: number;
   readonly sha256: string;
   readonly reportCount: number;
+  readonly likesCount?: number;
+  readonly nsfwScore?: number | null;
   readonly createdAt: number;
   readonly dsoTags: readonly string[];
+  readonly unmatchedTransients?: readonly PlateTransientEntry[];
 }
 
 export interface GalleryPlatePublicView {
@@ -64,8 +82,10 @@ export interface GalleryPlatePublicView {
   readonly indexSource: string;
   readonly displayUrl: string;
   readonly thumbUrl: string;
+  readonly likesCount: number;
   readonly createdAt: number;
   readonly dsoTags: readonly string[];
+  readonly unmatchedTransients?: readonly PlateTransientEntry[];
 }
 
 export interface GalleryCreateInput {
@@ -78,6 +98,7 @@ export interface GalleryListParams {
   readonly limit: number;
   readonly offset: number;
   readonly dso?: string;
+  readonly author?: string;
   readonly sort: GallerySortMode;
 }
 
@@ -99,6 +120,9 @@ export interface GalleryStore {
   getBlob(id: string, variant: GalleryMediaVariant): Promise<Uint8Array | null>;
   updateVisibility(id: string, visibility: GalleryVisibility, shareToken: string | null): Promise<boolean>;
   recordReport(id: string, reason: GalleryReportReason, details: string | null, ipHash: string, hideThreshold: number, nowMs: number): Promise<GalleryReportResult | null>;
+  toggleLike?(id: string, voterHash: string, nowMs: number): Promise<GalleryLikeResult | null>;
+  listModerationQueue?(limit: number): Promise<readonly GalleryPlateRecord[]>;
+  resolveModeration?(id: string, action: GalleryModerationAction, nsfwScore?: number | null): Promise<boolean>;
   deletePlate(id: string): Promise<boolean>;
 }
 
@@ -136,8 +160,12 @@ export function toPublicPlateView(
     indexSource: rec.indexSource,
     displayUrl: useDirectR2 ? `${String(r2Base)}/plates/${rec.id}/display.webp` : `/api/gallery/${rec.id}/media/display${tokenQuery}`,
     thumbUrl: useDirectR2 ? `${String(r2Base)}/plates/${rec.id}/thumb.webp` : `/api/gallery/${rec.id}/media/thumb${tokenQuery}`,
+    likesCount: rec.likesCount ?? 0,
     createdAt: rec.createdAt,
-    dsoTags: rec.dsoTags
+    dsoTags: rec.dsoTags,
+    ...(rec.unmatchedTransients && rec.unmatchedTransients.length > 0
+      ? { unmatchedTransients: rec.unmatchedTransients }
+      : {})
   };
 }
 
@@ -146,6 +174,7 @@ export class MemoryGalleryStore implements GalleryStore {
   private readonly usedJtis = new Set<string>();
   private readonly blobs = new Map<string, Uint8Array>();
   private readonly reports = new Map<string, Set<string>>();
+  private readonly likes = new Map<string, Set<string>>();
   private readonly rateLimits = new Map<string, number>();
 
   hasTicketJti(jti: string): Promise<boolean> {
@@ -169,6 +198,7 @@ export class MemoryGalleryStore implements GalleryStore {
 
   listPublic(params: GalleryListParams): Promise<{ readonly items: readonly GalleryPlateRecord[]; readonly hasMore: boolean }> {
     const normDso = params.dso?.trim().toUpperCase();
+    const normAuthor = params.author?.trim().toLowerCase();
     let list = Array.from(this.plates.values()).filter(
       (p) => p.visibility === "public" && p.status === "live"
     );
@@ -179,8 +209,19 @@ export class MemoryGalleryStore implements GalleryStore {
           p.dsoTags.some((t) => t.toUpperCase().includes(normDso))
       );
     }
+    if (normAuthor) {
+      list = list.filter(
+        (p) =>
+          p.ownerId?.toLowerCase() === normAuthor ||
+          (p.ownerName?.toLowerCase().includes(normAuthor) ?? false)
+      );
+    }
     list.sort((a, b) =>
-      params.sort === "score" ? b.logOddsScore - a.logOddsScore : b.createdAt - a.createdAt
+      params.sort === "score"
+        ? b.logOddsScore - a.logOddsScore
+        : params.sort === "likes"
+          ? (b.likesCount ?? 0) - (a.likesCount ?? 0) || b.createdAt - a.createdAt
+          : b.createdAt - a.createdAt
     );
     const slice = list.slice(params.offset, params.offset + params.limit);
     return Promise.resolve({ items: slice, hasMore: params.offset + params.limit < list.length });
@@ -255,7 +296,7 @@ export class MemoryGalleryStore implements GalleryStore {
 
   recordReport(
     id: string,
-    _reason: GalleryReportReason,
+    reason: GalleryReportReason,
     _details: string | null,
     ipHash: string,
     hideThreshold: number
@@ -270,8 +311,62 @@ export class MemoryGalleryStore implements GalleryStore {
     this.reports.set(id, seen);
     const nextCount = p.reportCount + 1;
     const autoHidden = nextCount >= hideThreshold;
-    this.plates.set(id, { ...p, reportCount: nextCount, status: autoHidden ? "hidden" : p.status });
+    const nextNsfw = reason === "nsfw" ? Math.min(1, (p.nsfwScore ?? 0) + 0.35) : p.nsfwScore ?? null;
+    this.plates.set(id, {
+      ...p,
+      reportCount: nextCount,
+      nsfwScore: nextNsfw,
+      status: autoHidden ? "hidden" : p.status
+    });
     return Promise.resolve({ accepted: true, reportCount: nextCount, autoHidden });
+  }
+
+  toggleLike(id: string, voterHash: string): Promise<GalleryLikeResult | null> {
+    const p = this.plates.get(id);
+    if (!p || p.status !== "live") return Promise.resolve(null);
+    const voters = this.likes.get(id) ?? new Set<string>();
+    let liked: boolean;
+    if (voters.has(voterHash)) {
+      voters.delete(voterHash);
+      liked = false;
+    } else {
+      voters.add(voterHash);
+      liked = true;
+    }
+    this.likes.set(id, voters);
+    const likesCount = voters.size;
+    this.plates.set(id, { ...p, likesCount });
+    return Promise.resolve({ liked, likesCount });
+  }
+
+  listModerationQueue(limit: number): Promise<readonly GalleryPlateRecord[]> {
+    const queue = Array.from(this.plates.values())
+      .filter((p) => p.status !== "removed" && (p.reportCount > 0 || p.status === "hidden"))
+      .sort((a, b) => b.reportCount - a.reportCount || b.createdAt - a.createdAt)
+      .slice(0, limit);
+    return Promise.resolve(queue);
+  }
+
+  resolveModeration(
+    id: string,
+    action: GalleryModerationAction,
+    nsfwScore?: number | null
+  ): Promise<boolean> {
+    const p = this.plates.get(id);
+    if (!p || p.status === "removed") return Promise.resolve(false);
+    if (action === "remove") {
+      this.plates.set(id, { ...p, status: "removed" });
+      return Promise.resolve(true);
+    }
+    const nextStatus = action === "restore" ? "live" : p.status;
+    const nextReports = action === "dismiss_reports" ? 0 : p.reportCount;
+    this.plates.set(id, {
+      ...p,
+      status: nextStatus,
+      reportCount: nextReports,
+      ...(nsfwScore !== undefined ? { nsfwScore } : {})
+    });
+    return Promise.resolve(true);
   }
 
   deletePlate(id: string): Promise<boolean> {

@@ -1,12 +1,15 @@
 import type {
   GalleryCreateInput,
+  GalleryLikeResult,
   GalleryListParams,
   GalleryMediaVariant,
+  GalleryModerationAction,
   GalleryPlateRecord,
   GalleryReportReason,
   GalleryReportResult,
   GalleryStore,
-  GalleryVisibility
+  GalleryVisibility,
+  PlateTransientEntry
 } from "./galleryStore.ts";
 
 export interface D1PreparedStatementLike {
@@ -85,10 +88,49 @@ interface PlateRow {
   readonly thumb_bytes: number;
   readonly sha256: string;
   readonly report_count: number;
+  readonly likes_count?: number;
+  readonly nsfw_score?: number | null;
   readonly created_at: number;
+  readonly transients_json?: string | null;
+}
+
+function parseTransientsJson(raw: string | null | undefined): readonly PlateTransientEntry[] | undefined {
+  if (!raw) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed) || parsed.length === 0) return undefined;
+    const valid: PlateTransientEntry[] = [];
+    for (const item of parsed) {
+      if (
+        typeof item === "object" &&
+        item !== null &&
+        typeof (item as PlateTransientEntry).raHours === "number" &&
+        typeof (item as PlateTransientEntry).decDeg === "number" &&
+        typeof (item as PlateTransientEntry).snr === "number" &&
+        typeof (item as PlateTransientEntry).flux === "number"
+      ) {
+        valid.push({
+          raHours: (item as PlateTransientEntry).raHours,
+          decDeg: (item as PlateTransientEntry).decDeg,
+          snr: (item as PlateTransientEntry).snr,
+          flux: (item as PlateTransientEntry).flux,
+          ...(typeof (item as PlateTransientEntry).estimatedMag === "number"
+            ? { estimatedMag: (item as PlateTransientEntry).estimatedMag }
+            : {}),
+          ...(typeof (item as PlateTransientEntry).estimatedMagErr === "number"
+            ? { estimatedMagErr: (item as PlateTransientEntry).estimatedMagErr }
+            : {})
+        });
+      }
+    }
+    return valid.length > 0 ? valid : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function mapPlateRow(row: PlateRow, dsoTags: readonly string[]): GalleryPlateRecord {
+  const transients = parseTransientsJson(row.transients_json);
   return {
     id: row.id,
     ticketJti: row.ticket_jti,
@@ -121,8 +163,11 @@ function mapPlateRow(row: PlateRow, dsoTags: readonly string[]): GalleryPlateRec
     thumbBytes: row.thumb_bytes,
     sha256: row.sha256,
     reportCount: row.report_count,
+    likesCount: row.likes_count ?? 0,
+    ...(row.nsfw_score !== undefined ? { nsfwScore: row.nsfw_score } : {}),
     createdAt: row.created_at,
-    dsoTags
+    dsoTags,
+    ...(transients ? { unmatchedTransients: transients } : {})
   };
 }
 
@@ -243,8 +288,8 @@ export class D1GalleryStore implements GalleryStore {
             title, notes, capture_month, coarse_region,
             ra_deg, dec_deg, fov_w_deg, fov_h_deg, roll_deg, parity, pixel_scale_arcsec,
             matched_inliers, log_odds_score, residual_rms_px, index_source, healpix_o5,
-            display_bytes, thumb_bytes, sha256, report_count, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            display_bytes, thumb_bytes, sha256, report_count, created_at, transients_json
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .bind(
           p.id, p.ticketJti, p.deleteTokenHash, p.ownerId, p.ownerName, p.shareToken,
@@ -252,7 +297,10 @@ export class D1GalleryStore implements GalleryStore {
           p.title, p.notes, p.captureMonth, p.coarseRegion,
           p.raDeg, p.decDeg, p.fovWDeg, p.fovHDeg, p.rollDeg, p.parity, p.pixelScaleArcsec,
           p.matchedInliers, p.logOddsScore, p.residualRmsPx, p.indexSource, p.healpixO5,
-          p.displayBytes, p.thumbBytes, p.sha256, p.reportCount, p.createdAt
+          p.displayBytes, p.thumbBytes, p.sha256, p.reportCount, p.createdAt,
+          p.unmatchedTransients && p.unmatchedTransients.length > 0
+            ? JSON.stringify(p.unmatchedTransients)
+            : null
         )
     ];
     if (!targetBucket) {
@@ -274,32 +322,36 @@ export class D1GalleryStore implements GalleryStore {
   }
 
   async listPublic(params: GalleryListParams): Promise<{ readonly items: readonly GalleryPlateRecord[]; readonly hasMore: boolean }> {
-    const orderCol = params.sort === "score" ? "log_odds_score DESC" : "created_at DESC";
+    const orderCol =
+      params.sort === "score"
+        ? "g.log_odds_score DESC"
+        : params.sort === "likes"
+          ? "g.likes_count DESC, g.created_at DESC"
+          : "g.created_at DESC";
     const normDso = params.dso?.trim().toUpperCase() ?? "";
+    const normAuthor = params.author?.trim() ?? "";
     const fetchLimit = params.limit + 1;
+    const joins = normDso ? "LEFT JOIN plate_dso_tags t ON t.plate_id = g.id" : "";
+    const clauses: string[] = ["g.visibility = 'public'", "g.status = 'live'"];
+    const binds: unknown[] = [];
 
-    const res = (normDso
-      ? await this.db
-          .prepare(
-            `SELECT DISTINCT g.* FROM gallery_plates g
-             LEFT JOIN plate_dso_tags t ON t.plate_id = g.id
-             WHERE g.visibility = 'public' AND g.status = 'live'
-               AND (UPPER(g.title) LIKE ? OR UPPER(COALESCE(t.dso_id, '')) LIKE ?)
-             ORDER BY g.${orderCol}
-             LIMIT ? OFFSET ?`
-          )
-          .bind(`%${normDso}%`, `%${normDso}%`, fetchLimit, params.offset)
-          .all()
-      : await this.db
-          .prepare(
-            `SELECT * FROM gallery_plates
-             WHERE visibility = 'public' AND status = 'live'
-             ORDER BY ${orderCol}
-             LIMIT ? OFFSET ?`
-          )
-          .bind(fetchLimit, params.offset)
-          .all()) as { readonly results: readonly PlateRow[] };
+    if (normDso) {
+      clauses.push("(UPPER(g.title) LIKE ? OR UPPER(COALESCE(t.dso_id, '')) LIKE ?)");
+      binds.push(`%${normDso}%`, `%${normDso}%`);
+    }
+    if (normAuthor) {
+      clauses.push("(g.owner_id = ? OR LOWER(COALESCE(g.owner_name, '')) LIKE ?)");
+      binds.push(normAuthor, `%${normAuthor.toLowerCase()}%`);
+    }
 
+    binds.push(fetchLimit, params.offset);
+    const selectPrefix = normDso ? "SELECT DISTINCT g.*" : "SELECT g.*";
+    const sql = `${selectPrefix} FROM gallery_plates g ${joins}
+      WHERE ${clauses.join(" AND ")}
+      ORDER BY ${orderCol}
+      LIMIT ? OFFSET ?`;
+
+    const res = (await this.db.prepare(sql).bind(...binds).all()) as { readonly results: readonly PlateRow[] };
     const hasMore = res.results.length > params.limit;
     const rows = hasMore ? res.results.slice(0, params.limit) : res.results;
     const tagMap = await this.fetchTagsForIds(rows.map((r) => r.id));
@@ -463,18 +515,98 @@ export class D1GalleryStore implements GalleryStore {
     }
     const nextCount = plate.reportCount + 1;
     const autoHidden = nextCount >= hideThreshold;
+    const nextNsfw =
+      reason === "nsfw"
+        ? Math.min(1, Number(((plate.nsfwScore ?? 0) + 0.35).toFixed(2)))
+        : (plate.nsfwScore ?? null);
     await this.db.batch([
       this.db
         .prepare("INSERT INTO plate_reports (id, plate_id, reason, details, reporter_ip_hash, status, created_at) VALUES (?, ?, ?, ?, ?, 'open', ?)")
         .bind(crypto.randomUUID(), id, reason, details, ipHash, nowMs),
       this.db
-        .prepare("UPDATE gallery_plates SET report_count = ?, status = ? WHERE id = ?")
-        .bind(nextCount, autoHidden ? "hidden" : plate.status, id)
+        .prepare("UPDATE gallery_plates SET report_count = ?, nsfw_score = ?, status = ? WHERE id = ?")
+        .bind(nextCount, nextNsfw, autoHidden ? "hidden" : plate.status, id)
     ]);
     if (autoHidden && plate.visibility === "public") {
       await this.movePlateObjects(id, this.r2Public, this.r2Private, "private");
     }
     return { accepted: true, reportCount: nextCount, autoHidden };
+  }
+
+  async toggleLike(id: string, voterHash: string, nowMs: number): Promise<GalleryLikeResult | null> {
+    const plate = (await this.db
+      .prepare("SELECT status FROM gallery_plates WHERE id = ? AND status = 'live' LIMIT 1")
+      .bind(id)
+      .first()) as { readonly status?: string } | null;
+    if (!plate?.status) return null;
+
+    const existing = await this.db
+      .prepare("SELECT 1 AS liked FROM plate_likes WHERE plate_id = ? AND voter_hash = ? LIMIT 1")
+      .bind(id, voterHash)
+      .first();
+    const liked = !existing;
+    if (existing) {
+      await this.db
+        .prepare("DELETE FROM plate_likes WHERE plate_id = ? AND voter_hash = ?")
+        .bind(id, voterHash)
+        .run();
+    } else {
+      await this.db
+        .prepare("INSERT INTO plate_likes (plate_id, voter_hash, created_at) VALUES (?, ?, ?)")
+        .bind(id, voterHash, nowMs)
+        .run();
+    }
+    const countRow = (await this.db
+      .prepare("SELECT COUNT(*) AS cnt FROM plate_likes WHERE plate_id = ?")
+      .bind(id)
+      .first()) as { readonly cnt?: number } | null;
+    const likesCount = countRow?.cnt ?? 0;
+    await this.db
+      .prepare("UPDATE gallery_plates SET likes_count = ? WHERE id = ?")
+      .bind(likesCount, id)
+      .run();
+    return { liked, likesCount };
+  }
+
+  async listModerationQueue(limit: number): Promise<readonly GalleryPlateRecord[]> {
+    const res = (await this.db
+      .prepare(
+        `SELECT * FROM gallery_plates
+         WHERE status != 'removed' AND (report_count > 0 OR status = 'hidden')
+         ORDER BY report_count DESC, created_at DESC
+         LIMIT ?`
+      )
+      .bind(limit)
+      .all()) as { readonly results: readonly PlateRow[] };
+    const tagMap = await this.fetchTagsForIds(res.results.map((r) => r.id));
+    return res.results.map((r) => mapPlateRow(r, tagMap.get(r.id) ?? []));
+  }
+
+  async resolveModeration(
+    id: string,
+    action: GalleryModerationAction,
+    nsfwScore?: number | null
+  ): Promise<boolean> {
+    const prev = await this.getPlateById(id);
+    if (!prev) return false;
+    if (action === "remove") {
+      return this.deletePlate(id);
+    }
+    const nextStatus = action === "restore" ? "live" : prev.status;
+    const nextReports = action === "dismiss_reports" ? 0 : prev.reportCount;
+    const nextNsfw = nsfwScore !== undefined ? nsfwScore : (prev.nsfwScore ?? null);
+    await this.db.batch([
+      this.db
+        .prepare("UPDATE gallery_plates SET status = ?, report_count = ?, nsfw_score = ? WHERE id = ?")
+        .bind(nextStatus, nextReports, nextNsfw, id),
+      ...(action === "dismiss_reports"
+        ? [this.db.prepare("UPDATE plate_reports SET status = 'dismissed' WHERE plate_id = ?").bind(id)]
+        : [])
+    ]);
+    if (action === "restore" && prev.status === "hidden" && prev.visibility === "public") {
+      await this.movePlateObjects(id, this.r2Private, this.r2Public, "public");
+    }
+    return true;
   }
 
   async deletePlate(id: string): Promise<boolean> {

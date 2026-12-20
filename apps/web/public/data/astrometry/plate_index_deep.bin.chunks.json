@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "filename": "plate_index_deep.bin",
+  "byteSize": 43603196,
+  "sha256": "aa37b82c683c83bdda6b1029b22baf4db7e6e66b95eb52d8b9b188ca51960c0a",
+  "parts": [
+    {
+      "filename": "plate_index_deep.bin.part0",
+      "byteSize": 16777216,
+      "sha256": "684f5a3050e208baa9a63f45340417ac632e7312e5f51feb8b417d1f898a260f"
+    },
+    {
+      "filename": "plate_index_deep.bin.part1",
+      "byteSize": 16777216,
+      "sha256": "c3e02e66724f2d2bbe83f82a5bad23a3c5f6d073578dd7cafa525261d1ee9664"
+    },
+    {
+      "filename": "plate_index_deep.bin.part2",
+      "byteSize": 10048764,
+      "sha256": "f66d269606bc200d053d7a2935c1fbbd99e48887c3742c3f011de59a55c30138"
+    }
+  ]
+}

@@ -197,6 +197,8 @@ export function formatSolutionJson(
       residualRmsPx: solution.residualRmsPx,
       logOddsScore: solution.logOddsScore,
       magnitudeRankCorr: solution.magnitudeRankCorr ?? null,
+      photometricZeropoint: solution.photometricZeropoint ?? null,
+      photometricZeropointErr: solution.photometricZeropointErr ?? null,
       indexSource: solution.indexSource ?? "runtime",
       confidenceTier: solution.confidenceTier,
       diagnostics: extraction?.quality ?? null,

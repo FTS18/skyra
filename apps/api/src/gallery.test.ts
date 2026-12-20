@@ -445,3 +445,145 @@ void test("R2 dual-bucket isolation and direct r2.dev URL generation", async () 
   await store.deletePlate("r2test01");
   assert.equal(privateBucket.objects.size, 0);
 });
+
+void test("2-Epoch Transients: persists unmatchedTransients on publish and returns them in atlas", async () => {
+  const store = new MemoryGalleryStore();
+  const app = createApiApp(TEST_ENV, { galleryStore: store });
+  const ticket = await signPublishTicket(
+    {
+      raDeg: 185.5,
+      decDeg: 15.8,
+      fovWDeg: 1.6,
+      fovHDeg: 1.1,
+      rollDeg: 12,
+      parity: 1,
+      scaleArcsec: 2.9,
+      inliers: 26,
+      score: 94,
+      rmsPx: 0.45,
+      indexSource: "tycho_10"
+    },
+    TEST_SECRET
+  );
+  const webpB64 = toBase64(makeMinimalWebp());
+  const pubRes = await app.request("http://localhost/api/gallery/publish", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "CF-Connecting-IP": "9.9.9.9" },
+    body: JSON.stringify({
+      publishTicket: ticket,
+      visibility: "public",
+      title: "M88 Transient Test",
+      license: "cc-by-4.0",
+      consentAccepted: true,
+      dsoTags: ["M 88"],
+      displayWebpBase64: webpB64,
+      thumbWebpBase64: webpB64,
+      unmatchedTransients: [
+        { raHours: 12.366, decDeg: 14.421, snr: 22.4, flux: 1850 }
+      ]
+    })
+  });
+  assert.equal(pubRes.status, 201);
+  const pubJson = (await pubRes.json()) as {
+    readonly plate: { readonly id: string; readonly unmatchedTransients?: readonly { readonly snr: number }[] };
+  };
+  assert.equal(pubJson.plate.unmatchedTransients?.length, 1);
+  assert.equal(pubJson.plate.unmatchedTransients[0]?.snr, 22.4);
+
+  const atlasRes = await app.request("http://localhost/api/gallery/atlas?ra=185.5&dec=15.8&radiusDeg=2.5");
+  assert.equal(atlasRes.status, 200);
+  const atlasJson = (await atlasRes.json()) as {
+    readonly items: readonly { readonly id: string; readonly unmatchedTransients?: readonly { readonly snr: number }[] }[];
+  };
+  const found = atlasJson.items.find((p) => p.id === pubJson.plate.id);
+  assert.ok(found);
+  assert.equal(found.unmatchedTransients?.length, 1);
+});
+
+void test("Community Features: author filter, likes toggle, and moderation queue resolve", async () => {
+  const store = new MemoryGalleryStore();
+  const app = createApiApp({ ...TEST_ENV, GALLERY_MODERATOR_KEY: "mod-secret-key-123456" }, { galleryStore: store });
+  const ticket = await signPublishTicket(
+    {
+      raDeg: 210.5,
+      decDeg: 54.3,
+      fovWDeg: 2.0,
+      fovHDeg: 1.5,
+      rollDeg: 0,
+      parity: 1,
+      scaleArcsec: 3.4,
+      inliers: 28,
+      score: 98,
+      rmsPx: 0.42,
+      indexSource: "tycho_20"
+    },
+    TEST_SECRET
+  );
+  const webpB64 = toBase64(makeMinimalWebp());
+  const pubRes = await app.request("http://localhost/api/gallery/publish", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "CF-Connecting-IP": "8.8.8.8" },
+    body: JSON.stringify({
+      publishTicket: ticket,
+      visibility: "public",
+      title: "M101 Pinwheel",
+      license: "cc0",
+      consentAccepted: true,
+      dsoTags: ["M 101"],
+      displayWebpBase64: webpB64,
+      thumbWebpBase64: webpB64
+    })
+  });
+  assert.equal(pubRes.status, 201);
+  const pubJson = (await pubRes.json()) as { readonly plate: { readonly id: string; readonly likesCount: number } };
+  assert.equal(pubJson.plate.likesCount, 0);
+
+  // Like & unlike idempotency
+  const like1 = await app.request(`http://localhost/api/gallery/${pubJson.plate.id}/like`, {
+    method: "POST",
+    headers: { "CF-Connecting-IP": "5.5.5.5" }
+  });
+  assert.equal(like1.status, 200);
+  const like1Json = (await like1.json()) as { readonly liked: boolean; readonly likesCount: number };
+  assert.equal(like1Json.liked, true);
+  assert.equal(like1Json.likesCount, 1);
+
+  const sortedLikes = await app.request("http://localhost/api/gallery?sort=likes");
+  assert.equal(sortedLikes.status, 200);
+  const sortedJson = (await sortedLikes.json()) as { readonly items: readonly { readonly likesCount: number }[] };
+  assert.equal(sortedJson.items[0]?.likesCount, 1);
+
+  const unlike = await app.request(`http://localhost/api/gallery/${pubJson.plate.id}/like`, {
+    method: "POST",
+    headers: { "CF-Connecting-IP": "5.5.5.5" }
+  });
+  const unlikeJson = (await unlike.json()) as { readonly liked: boolean; readonly likesCount: number };
+  assert.equal(unlikeJson.liked, false);
+  assert.equal(unlikeJson.likesCount, 0);
+
+  // NSFW report enters moderation queue; non-moderator rejected (403); moderator restores cleanly
+  await app.request(`http://localhost/api/gallery/${pubJson.plate.id}/report`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "CF-Connecting-IP": "6.6.6.6" },
+    body: JSON.stringify({ reason: "nsfw" })
+  });
+  const badMod = await app.request("http://localhost/api/gallery/moderation/queue");
+  assert.equal(badMod.status, 403);
+
+  const modQueue = await app.request("http://localhost/api/gallery/moderation/queue", {
+    headers: { "X-Moderator-Key": "mod-secret-key-123456" }
+  });
+  assert.equal(modQueue.status, 200);
+  const qJson = (await modQueue.json()) as {
+    readonly items: readonly { readonly id: string; readonly nsfwScore: number | null; readonly reportCount: number }[];
+  };
+  assert.equal(qJson.items.length, 1);
+  assert.ok((qJson.items[0]?.nsfwScore ?? 0) >= 0.35);
+
+  const dismiss = await app.request(`http://localhost/api/gallery/moderation/${pubJson.plate.id}/resolve`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Moderator-Key": "mod-secret-key-123456" },
+    body: JSON.stringify({ action: "dismiss_reports", nsfwScore: 0 })
+  });
+  assert.equal(dismiss.status, 200);
+});

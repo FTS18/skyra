@@ -10,6 +10,7 @@ import type { ApiEnv } from "./lib/env.ts";
 interface WorkerBindings {
   readonly CELESTRAK_CACHE_TTL_SECONDS?: string;
   readonly SKYRA_PUBLISH_SECRET?: string;
+  readonly GALLERY_MODERATOR_KEY?: string;
   readonly FIREBASE_PROJECT_ID?: string;
   readonly R2_PUBLIC_BASE_URL?: string;
   readonly GALLERY_DB?: D1DatabaseLike;
@@ -25,6 +26,7 @@ interface WorkerScheduledController {
 function buildWorkerEnv(bindings: WorkerBindings): ApiEnv {
   const ttl = Number(bindings.CELESTRAK_CACHE_TTL_SECONDS ?? "3600");
   const publishSecret = bindings.SKYRA_PUBLISH_SECRET?.trim();
+  const moderatorKey = bindings.GALLERY_MODERATOR_KEY?.trim();
   const firebaseProjectId = bindings.FIREBASE_PROJECT_ID?.trim();
   const r2PublicBaseUrl = bindings.R2_PUBLIC_BASE_URL?.trim();
   return {
@@ -32,6 +34,7 @@ function buildWorkerEnv(bindings: WorkerBindings): ApiEnv {
     CELESTRAK_CACHE_TTL_SECONDS: Number.isFinite(ttl) && ttl > 0 ? ttl : 3600,
     SKYRA_PACK_LRU_MAX: 1,
     ...(publishSecret ? { SKYRA_PUBLISH_SECRET: publishSecret } : {}),
+    ...(moderatorKey ? { GALLERY_MODERATOR_KEY: moderatorKey } : {}),
     ...(firebaseProjectId ? { FIREBASE_PROJECT_ID: firebaseProjectId } : {}),
     ...(r2PublicBaseUrl ? { R2_PUBLIC_BASE_URL: r2PublicBaseUrl } : {})
   };

@@ -116,6 +116,14 @@ export function PublishToGalleryModal({
         }
         ticket = verified.publishTicket;
       }
+      const transients = (solution.unmatchedTransients ?? []).slice(0, 40).map((t) => ({
+        raHours: Number(t.raHours.toFixed(6)),
+        decDeg: Number(t.decDeg.toFixed(5)),
+        snr: Number(t.snr.toFixed(1)),
+        flux: Math.round(t.flux),
+        ...(typeof t.estimatedMag === "number" ? { estimatedMag: Number(t.estimatedMag.toFixed(2)) } : {}),
+        ...(typeof t.estimatedMagErr === "number" ? { estimatedMagErr: Number(t.estimatedMagErr.toFixed(2)) } : {})
+      }));
       const res = await publishPlateToGallery({
         publishTicket: ticket,
         visibility,
@@ -127,7 +135,8 @@ export function PublishToGalleryModal({
         consentAccepted: true,
         dsoTags,
         displayWebpBase64: assets.displayBase64,
-        thumbWebpBase64: assets.thumbBase64
+        thumbWebpBase64: assets.thumbBase64,
+        ...(transients.length > 0 ? { unmatchedTransients: transients } : {})
       });
       setPublishedPlate(res.plate);
       onPublished?.(res.plate);

@@ -281,25 +281,39 @@ function buildTangentAxes(center: CartesianVec3): {
   };
 }
 
-function selectUniformTierStars(
+function buildTierCellMap(
   stars: readonly IndexedStarEntry[],
-  cfg: QuadScaleTierConfig,
-  passOffset = 0
-): IndexedStarEntry[] {
-  const cellCounts = new Map<number, number>();
-  const picked: IndexedStarEntry[] = [];
-  const skipPerCell = passOffset * Math.max(1, Math.floor(cfg.maxPerCell * 0.5));
-  const seenPerCell = new Map<number, number>();
+  cfg: QuadScaleTierConfig
+): Map<number, IndexedStarEntry[]> {
+  const byCell = new Map<number, IndexedStarEntry[]>();
   for (const star of stars) {
     if (star.magnitude > cfg.maxMagnitude) break;
     const cell = vecToHealpixNest(cfg.healpixOrder, star.unitEq);
-    const seen = seenPerCell.get(cell) ?? 0;
-    seenPerCell.set(cell, seen + 1);
-    if (seen < skipPerCell) continue;
-    const count = cellCounts.get(cell) ?? 0;
-    if (count >= cfg.maxPerCell) continue;
-    cellCounts.set(cell, count + 1);
-    picked.push(star);
+    let bucket = byCell.get(cell);
+    if (!bucket) {
+      bucket = [];
+      byCell.set(cell, bucket);
+    }
+    bucket.push(star);
+  }
+  return byCell;
+}
+
+function selectUniformFromCellMap(
+  byCell: ReadonlyMap<number, readonly IndexedStarEntry[]>,
+  cfg: QuadScaleTierConfig,
+  passOffset = 0
+): IndexedStarEntry[] {
+  const picked: IndexedStarEntry[] = [];
+  const step = Math.max(1, Math.floor(cfg.maxPerCell * 0.5));
+  const rawSkip = passOffset * step;
+  for (const list of byCell.values()) {
+    const count = Math.min(cfg.maxPerCell, list.length);
+    const start = rawSkip < list.length ? rawSkip : rawSkip % list.length;
+    for (let k = 0; k < count; k += 1) {
+      const s = list[(start + k) % list.length];
+      if (s) picked.push(s);
+    }
   }
   return picked;
 }
@@ -373,10 +387,12 @@ export function buildMultiPassQuadIndex(
     const cosMaxChord = Math.cos(maxChordRad);
     const radiusQueryDeg = Math.min(68, tier.maxDiamDeg * 1.02);
     const seenPairs = new Map<number, Set<number>>();
+    const seenAnchors = new Set<number>();
+    const byCell = buildTierCellMap(stars, tier);
     const passCount = Math.max(1, tier.passes ?? 1);
 
     for (let passIdx = 0; passIdx < passCount; passIdx += 1) {
-      const tierStars = selectUniformTierStars(stars, tier, passIdx);
+      const tierStars = selectUniformFromCellMap(byCell, tier, passIdx);
       if (tierStars.length < 4) continue;
       // Scale neighbor grid resolution to tier diameter so narrow Tycho-2 tiers stay fast.
       const decBuckets =
@@ -410,7 +426,8 @@ export function buildMultiPassQuadIndex(
 
       for (let i = 0; i < tierStars.length; i += 1) {
         const starA = tierStars[i];
-        if (!starA) continue;
+        if (!starA || seenAnchors.has(starA.index)) continue;
+        seenAnchors.add(starA.index);
         const centerDecIdx = starDecIdx[i] ?? 0;
         const centerRaIdx = starRaIdx[i] ?? 0;
         const minDecIdx = Math.max(0, centerDecIdx - decSpan);

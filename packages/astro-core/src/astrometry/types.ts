@@ -190,6 +190,8 @@ export interface UnmatchedTransient {
   readonly flux: number;
   readonly raHours: number;
   readonly decDeg: number;
+  readonly estimatedMag?: number;
+  readonly estimatedMagErr?: number;
 }
 
 export type ExtractionChannelMode = "auto" | "luminance" | "green";
@@ -232,6 +234,8 @@ export interface PlateSolveSolution {
   readonly confidenceTier: PlateSolveConfidenceTier;
   readonly fovHintSourceUsed: PlateFovHintSource;
   readonly magnitudeRankCorr?: number;
+  readonly photometricZeropoint?: number;
+  readonly photometricZeropointErr?: number;
   readonly indexSource?: PlateIndexKind;
   readonly projection: CameraProjectionModel;
   readonly matchedPairs: readonly MatchedStarPair[];

@@ -6,7 +6,8 @@ import {
   toPublicPlateView,
   type GalleryPlateRecord,
   type GalleryStore,
-  type GalleryVisibility
+  type GalleryVisibility,
+  type PlateTransientEntry
 } from "../lib/galleryStore.ts";
 import {
   sha256Hex,
@@ -37,7 +38,20 @@ const publishSchema = z.object({
   consentAccepted: z.literal(true),
   dsoTags: z.array(z.string().trim().min(1).max(32)).max(12).default([]),
   displayWebpBase64: z.string().min(20),
-  thumbWebpBase64: z.string().min(20)
+  thumbWebpBase64: z.string().min(20),
+  unmatchedTransients: z
+    .array(
+      z.object({
+        raHours: z.number().min(0).max(24),
+        decDeg: z.number().min(-90).max(90),
+        snr: z.number().nonnegative(),
+        flux: z.number().nonnegative(),
+        estimatedMag: z.number().min(-5).max(30).optional(),
+        estimatedMagErr: z.number().nonnegative().max(5).optional()
+      })
+    )
+    .max(40)
+    .optional()
 });
 
 const reportSchema = z.object({
@@ -47,6 +61,11 @@ const reportSchema = z.object({
 
 const visibilitySchema = z.object({
   visibility: z.enum(["public", "unlisted", "private"])
+});
+
+const moderationSchema = z.object({
+  action: z.enum(["restore", "remove", "dismiss_reports"]),
+  nsfwScore: z.number().min(0).max(1).nullable().optional()
 });
 
 function decodeBase64Bytes(input: string): Uint8Array | null {
@@ -114,6 +133,7 @@ function canViewPlate(
 export interface GalleryRouterOptions {
   readonly store: GalleryStore | null;
   readonly publishSecret?: string | undefined;
+  readonly moderatorKey?: string | undefined;
   readonly firebaseProjectId?: string | undefined;
   readonly r2PublicBaseUrl?: string | undefined;
   readonly verifyIdToken?: (token: string, projectId: string) => Promise<VerifiedFirebaseUser | null>;
@@ -121,9 +141,15 @@ export interface GalleryRouterOptions {
 
 export function createGalleryRouter(options: GalleryRouterOptions): Hono {
   const router = new Hono();
-  const { store, publishSecret, firebaseProjectId, r2PublicBaseUrl } = options;
+  const { store, publishSecret, moderatorKey, firebaseProjectId, r2PublicBaseUrl } = options;
   const verifyJwt = options.verifyIdToken ?? verifyFirebaseIdToken;
   const cleanR2Base = r2PublicBaseUrl?.trim().replace(/\/+$/, "");
+
+  const isModeratorRequest = (headers: Headers): boolean => {
+    if (!moderatorKey) return false;
+    const supplied = headers.get("x-moderator-key")?.trim() ?? "";
+    return Boolean(supplied && timingSafeEqualStr(supplied, moderatorKey));
+  };
 
   const toView = (plate: GalleryPlateRecord, includeShareToken = false) =>
     toPublicPlateView(plate, { includeShareToken, r2PublicBaseUrl: cleanR2Base });
@@ -142,14 +168,61 @@ export function createGalleryRouter(options: GalleryRouterOptions): Hono {
     const limit = Math.max(1, Math.min(48, Number(c.req.query("limit") ?? "24") || 24));
     const offset = Math.max(0, Number(c.req.query("offset") ?? "0") || 0);
     const dso = c.req.query("dso") ?? undefined;
-    const sort = c.req.query("sort") === "score" ? "score" : "newest";
-    const res = await store.listPublic({ limit, offset, sort, ...(dso ? { dso } : {}) });
+    const author = c.req.query("author") ?? undefined;
+    const rawSort = c.req.query("sort");
+    const sort = rawSort === "score" ? "score" : rawSort === "likes" ? "likes" : "newest";
+    const res = await store.listPublic({
+      limit,
+      offset,
+      sort,
+      ...(dso ? { dso } : {}),
+      ...(author ? { author } : {})
+    });
     c.header("Cache-Control", "public, max-age=30");
     return c.json({
       available: true,
       items: res.items.map((p) => toView(p)),
       hasMore: res.hasMore
     });
+  });
+
+  router.get("/moderation/queue", async (c) => {
+    if (!store) return c.json({ ok: false, error: "Gallery unavailable." }, 503);
+    if (!isModeratorRequest(c.req.raw.headers)) {
+      return c.json({ ok: false, error: "Moderator authorization required." }, 403);
+    }
+    const items = store.listModerationQueue ? await store.listModerationQueue(50) : [];
+    return c.json({
+      ok: true,
+      items: items.map((p) => ({
+        ...toView(p, true),
+        status: p.status,
+        reportCount: p.reportCount,
+        nsfwScore: p.nsfwScore ?? null
+      }))
+    });
+  });
+
+  router.post("/moderation/:id/resolve", async (c) => {
+    if (!store) return c.json({ ok: false, error: "Gallery unavailable." }, 503);
+    if (!isModeratorRequest(c.req.raw.headers)) {
+      return c.json({ ok: false, error: "Moderator authorization required." }, 403);
+    }
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ ok: false, error: "Invalid JSON payload." }, 400);
+    }
+    const parsed = moderationSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ ok: false, error: "Invalid moderation action." }, 400);
+    }
+    const ok = store.resolveModeration
+      ? await store.resolveModeration(c.req.param("id"), parsed.data.action, parsed.data.nsfwScore)
+      : false;
+    if (!ok) return c.json({ ok: false, error: "Plate not found." }, 404);
+    return c.json({ ok: true });
   });
 
   router.get("/vault", async (c) => {
@@ -256,6 +329,18 @@ export function createGalleryRouter(options: GalleryRouterOptions): Hono {
     );
     const uniqueTags = Array.from(new Set(parsed.data.dsoTags.map((d) => d.trim().toUpperCase()))).slice(0, 12);
 
+    const normalizedTransients: PlateTransientEntry[] | undefined =
+      parsed.data.unmatchedTransients && parsed.data.unmatchedTransients.length > 0
+        ? parsed.data.unmatchedTransients.map((item) => ({
+            raHours: item.raHours,
+            decDeg: item.decDeg,
+            snr: item.snr,
+            flux: item.flux,
+            ...(typeof item.estimatedMag === "number" ? { estimatedMag: item.estimatedMag } : {}),
+            ...(typeof item.estimatedMagErr === "number" ? { estimatedMagErr: item.estimatedMagErr } : {})
+          }))
+        : undefined;
+
     const plate: GalleryPlateRecord = {
       id,
       ticketJti: t.jti,
@@ -288,8 +373,10 @@ export function createGalleryRouter(options: GalleryRouterOptions): Hono {
       thumbBytes: thumbBytes.byteLength,
       sha256,
       reportCount: 0,
+      likesCount: 0,
       createdAt: nowMs,
-      dsoTags: uniqueTags
+      dsoTags: uniqueTags,
+      ...(normalizedTransients ? { unmatchedTransients: normalizedTransients } : {})
     };
     await store.createPlate({ plate, displayBytes, thumbBytes });
     return c.json(
@@ -395,6 +482,16 @@ export function createGalleryRouter(options: GalleryRouterOptions): Hono {
       REPORT_HIDE_THRESHOLD,
       Date.now()
     );
+    if (!result) return c.json({ ok: false, error: "Plate not found." }, 404);
+    return c.json({ ok: true, ...result });
+  });
+
+  router.post("/:id/like", async (c) => {
+    if (!store?.toggleLike) return c.json({ ok: false, error: "Gallery likes unavailable." }, 503);
+    const authUser = await resolveAuthUser(c.req.raw.headers);
+    const voterSeed = authUser ? `uid:${authUser.uid}` : `ip:${getClientIp(c.req.raw.headers)}`;
+    const voterHash = await sha256Hex(`${publishSecret ?? "skyra-like"}:${voterSeed}`);
+    const result = await store.toggleLike(c.req.param("id"), voterHash, Date.now());
     if (!result) return c.json({ ok: false, error: "Plate not found." }, 404);
     return c.json({ ok: true, ...result });
   });
