@@ -2,9 +2,8 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Cloud,
   Download,
-  FolderCheck,
-  FolderOpen,
   HardDrive,
   RefreshCw,
   Trash2,
@@ -12,15 +11,13 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  disconnectLocalPackFolder,
-  getLocalPackFolderStatus,
-  isLocalPackFolderSupported,
-  pickAndConnectLocalPackFolder,
-  requestLocalPackFolderPermission,
-  type LocalFolderStatus
-} from "../../lib/localPackFolder.ts";
+  getCloudApiBaseUrl,
+  getCustomCloudApiUrl,
+  normalizeCloudApiBaseUrl,
+  setCustomCloudApiUrl
+} from "../../lib/apiClient.ts";
+import { fetchCloudSolverStatus, type CloudSolverStatusResponse } from "../../lib/cloudSolveClient.ts";
 import {
-  clearLocalFolderPackRecords,
   deleteInstalledTychoPack,
   downloadAndInstallTychoPack,
   enableStreamPackMode,
@@ -30,7 +27,6 @@ import {
   getStorageQuotaSummary,
   listInstalledTychoPacks,
   reconcileInstalledTychoPacks,
-  registerLocalFolderPacks,
   TYCHO_PACK_DEFINITIONS,
   type InstalledPackRecord,
   type PackDownloadPhase,
@@ -40,29 +36,35 @@ import {
 } from "../../lib/platePackStore.ts";
 
 export interface TelescopePacksSectionProps {
+  readonly autoCloudFallback?: boolean;
+  readonly onToggleAutoCloudFallback?: (enabled: boolean) => void;
   readonly onInstalledChange?: (ids: readonly TychoPackId[]) => void;
   readonly onPacksChanged?: () => void;
 }
 
-const INITIAL_LOCAL_FOLDER: LocalFolderStatus = {
-  supported: isLocalPackFolderSupported(),
-  folderName: null,
-  permission: "none",
-  packs: []
-};
-
-export function TelescopePacksSection({ onInstalledChange, onPacksChanged }: TelescopePacksSectionProps) {
+export function TelescopePacksSection({
+  autoCloudFallback = true,
+  onToggleAutoCloudFallback,
+  onInstalledChange,
+  onPacksChanged
+}: TelescopePacksSectionProps) {
   const [open, setOpen] = useState(false);
   const [installed, setInstalled] = useState<readonly InstalledPackRecord[]>([]);
   const [manifestEntries, setManifestEntries] = useState<Readonly<Record<string, TychoPackManifestEntry>>>({});
-  const [localFolder, setLocalFolder] = useState<LocalFolderStatus>(INITIAL_LOCAL_FOLDER);
   const [downloadingId, setDownloadingId] = useState<TychoPackId | null>(null);
+  const [queuedIds, setQueuedIds] = useState<readonly TychoPackId[]>([]);
   const [downloadPhase, setDownloadPhase] = useState<PackDownloadPhase>("downloading");
   const [progressPct, setProgressPct] = useState(0);
   const [quota, setQuota] = useState<StorageQuotaSummary | null>(null);
   const [streamOfferId, setStreamOfferId] = useState<TychoPackId | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [cloudUrlInput, setCloudUrlInput] = useState<string>(() => getCustomCloudApiUrl() ?? getCloudApiBaseUrl() ?? "");
+  const [cloudStatus, setCloudStatus] = useState<CloudSolverStatusResponse | null>(null);
+  const [checkingCloud, setCheckingCloud] = useState(false);
+  const [cloudEditOpen, setCloudEditOpen] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
+  const downloadingIdRef = useRef<TychoPackId | null>(null);
+  const queueRef = useRef<TychoPackId[]>([]);
   const baseUrl = getPlatePackBaseUrl();
 
   const refreshInstalled = useCallback(() => {
@@ -74,13 +76,9 @@ export function TelescopePacksSection({ onInstalledChange, onPacksChanged }: Tel
   useEffect(() => {
     refreshInstalled();
     let active = true;
-    void Promise.all([
-      reconcileInstalledTychoPacks(),
-      getLocalPackFolderStatus(TYCHO_PACK_DEFINITIONS)
-    ]).then(([records, folderStatus]) => {
+    void reconcileInstalledTychoPacks().then((records) => {
       if (!active) return;
       setInstalled(records);
-      setLocalFolder(folderStatus);
       onInstalledChange?.(records.map((r) => r.id));
       void getStorageQuotaSummary().then((q) => {
         if (active) setQuota(q);
@@ -91,6 +89,21 @@ export function TelescopePacksSection({ onInstalledChange, onPacksChanged }: Tel
       abortRef.current?.abort();
     };
   }, [onInstalledChange, refreshInstalled]);
+
+  const refreshCloudStatus = useCallback(async (override?: string | null) => {
+    setCheckingCloud(true);
+    try {
+      const res = await fetchCloudSolverStatus(override);
+      setCloudStatus(res);
+    } finally {
+      setCheckingCloud(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    void refreshCloudStatus();
+  }, [open, refreshCloudStatus]);
 
   useEffect(() => {
     if (!open || !baseUrl || Object.keys(manifestEntries).length > 0) return;
@@ -112,29 +125,34 @@ export function TelescopePacksSection({ onInstalledChange, onPacksChanged }: Tel
     };
   }, [baseUrl, manifestEntries, open]);
 
-  const handleDownload = async (id: TychoPackId) => {
+  const startSingleDownload = async (id: TychoPackId) => {
     const entry = manifestEntries[id];
     if (!entry) {
       setErrorMsg("Manifest entry missing — verify your pack host serves manifest.json.");
       return;
     }
-    abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
+    downloadingIdRef.current = id;
     setErrorMsg(null);
     setStreamOfferId(null);
     setDownloadingId(id);
     setDownloadPhase("downloading");
     setProgressPct(0);
+    let wasAborted = false;
     try {
       await downloadAndInstallTychoPack(
         entry,
         (got, total) => {
-          setProgressPct(total > 0 ? Math.min(100, Math.round((got / total) * 100)) : 0);
+          if (abortRef.current === controller) {
+            setProgressPct(total > 0 ? Math.min(100, Math.round((got / total) * 100)) : 0);
+          }
         },
         controller.signal,
         (phase) => {
-          setDownloadPhase(phase);
+          if (abortRef.current === controller) {
+            setDownloadPhase(phase);
+          }
         }
       );
       refreshInstalled();
@@ -142,6 +160,7 @@ export function TelescopePacksSection({ onInstalledChange, onPacksChanged }: Tel
       void getStorageQuotaSummary().then(setQuota);
     } catch (err: unknown) {
       if (err instanceof DOMException && err.name === "AbortError") {
+        wasAborted = true;
         setErrorMsg("Download cancelled.");
       } else {
         const msg = err instanceof Error ? err.message : "Pack download failed.";
@@ -151,54 +170,50 @@ export function TelescopePacksSection({ onInstalledChange, onPacksChanged }: Tel
         }
       }
     } finally {
-      if (abortRef.current === controller) abortRef.current = null;
-      setDownloadingId(null);
-      setDownloadPhase("downloading");
-      setProgressPct(0);
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+        downloadingIdRef.current = null;
+        setDownloadingId(null);
+        setDownloadPhase("downloading");
+        setProgressPct(0);
+        if (!wasAborted && queueRef.current.length > 0) {
+          const [nextId, ...rest] = queueRef.current;
+          queueRef.current = rest;
+          setQueuedIds(rest);
+          if (nextId) {
+            void startSingleDownload(nextId);
+          }
+        }
+      }
     }
+  };
+
+  const handleDownload = (id: TychoPackId) => {
+    const entry = manifestEntries[id];
+    if (!entry) {
+      setErrorMsg("Manifest entry missing — verify your pack host serves manifest.json.");
+      return;
+    }
+    if (downloadingIdRef.current !== null) {
+      if (downloadingIdRef.current !== id && !queueRef.current.includes(id)) {
+        const nextQueue = [...queueRef.current, id];
+        queueRef.current = nextQueue;
+        setQueuedIds(nextQueue);
+        setErrorMsg(null);
+      }
+      return;
+    }
+    void startSingleDownload(id);
   };
 
   const handleCancel = () => {
     abortRef.current?.abort();
   };
 
-  const handleConnectFolder = async () => {
-    setErrorMsg(null);
-    setStreamOfferId(null);
-    try {
-      const status = await pickAndConnectLocalPackFolder(TYCHO_PACK_DEFINITIONS);
-      setLocalFolder(status);
-      registerLocalFolderPacks(status.packs);
-      refreshInstalled();
-      onPacksChanged?.();
-    } catch (err: unknown) {
-      if (err instanceof DOMException && err.name === "AbortError") return;
-      setErrorMsg(err instanceof Error ? err.message : "Could not connect local pack folder.");
-    }
-  };
-
-  const handleGrantFolderAccess = async () => {
-    setErrorMsg(null);
-    try {
-      const status = await requestLocalPackFolderPermission(TYCHO_PACK_DEFINITIONS);
-      setLocalFolder(status);
-      if (status.permission === "granted") {
-        registerLocalFolderPacks(status.packs);
-        refreshInstalled();
-        onPacksChanged?.();
-      }
-    } catch (err: unknown) {
-      setErrorMsg(err instanceof Error ? err.message : "Could not grant folder read permission.");
-    }
-  };
-
-  const handleDisconnectFolder = async () => {
-    setErrorMsg(null);
-    await disconnectLocalPackFolder();
-    clearLocalFolderPackRecords();
-    setLocalFolder({ supported: isLocalPackFolderSupported(), folderName: null, permission: "none", packs: [] });
-    refreshInstalled();
-    onPacksChanged?.();
+  const handleDequeue = (id: TychoPackId) => {
+    const nextQueue = queueRef.current.filter((q) => q !== id);
+    queueRef.current = nextQueue;
+    setQueuedIds(nextQueue);
   };
 
   const handleDelete = async (id: TychoPackId) => {
@@ -246,85 +261,14 @@ export function TelescopePacksSection({ onInstalledChange, onPacksChanged }: Tel
             </div>
           </div>
 
-          {localFolder.supported && (
-            <div className="flex items-center justify-between gap-2 rounded-lg bg-(--skyra-bg-canvas)/45 px-2.5 py-1.5 text-[10px]">
-              {localFolder.permission === "granted" ? (
-                <>
-                  <span className="flex min-w-0 items-center gap-1.5 text-emerald-300">
-                    <FolderCheck size={12} strokeWidth={1.6} className="shrink-0" aria-hidden="true" />
-                    <span className="truncate">
-                      Local: {localFolder.folderName} ({String(localFolder.packs.length)} packs · 0 MB quota)
-                    </span>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void handleDisconnectFolder();
-                    }}
-                    aria-label="Disconnect local pack folder"
-                    className="shrink-0 rounded p-1 text-(--skyra-text-muted) transition-colors hover:bg-rose-500/20 hover:text-rose-200"
-                  >
-                    <X size={11} strokeWidth={1.7} aria-hidden="true" />
-                  </button>
-                </>
-              ) : localFolder.permission === "prompt" ? (
-                <>
-                  <span className="truncate text-amber-200">
-                    Local folder: {localFolder.folderName} (needs access)
-                  </span>
-                  <div className="flex shrink-0 items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void handleGrantFolderAccess();
-                      }}
-                      className="rounded bg-amber-500/20 px-2 py-0.5 font-medium text-amber-200 transition-colors hover:bg-amber-500/30"
-                    >
-                      Grant Access
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void handleDisconnectFolder();
-                      }}
-                      aria-label="Disconnect local pack folder"
-                      className="rounded p-1 text-(--skyra-text-muted) transition-colors hover:bg-rose-500/20 hover:text-rose-200"
-                    >
-                      <X size={11} strokeWidth={1.7} aria-hidden="true" />
-                    </button>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <span className="truncate text-(--skyra-text-muted)">
-                    {localFolder.permission === "denied"
-                      ? "Folder access denied — pick again"
-                      : "Read packs straight from disk (no browser quota)"}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void handleConnectFolder();
-                    }}
-                    data-tip="Select your folder containing plate_index_*.bin files (e.g. tools/data-pipeline/dist/tycho-packs)"
-                    className="inline-flex shrink-0 items-center gap-1 rounded bg-(--skyra-accent)/15 px-2 py-0.5 font-medium text-(--skyra-accent) transition-colors hover:bg-(--skyra-accent)/25"
-                  >
-                    <FolderOpen size={11} strokeWidth={1.6} aria-hidden="true" />
-                    Local Folder
-                  </button>
-                </>
-              )}
-            </div>
-          )}
-
           <div className="flex flex-col gap-1.5">
             {TYCHO_PACK_DEFINITIONS.map((def) => {
               const rec = installed.find((r) => r.id === def.id);
               const entry = manifestEntries[def.id];
               const isDl = downloadingId === def.id;
+              const isQueued = queuedIds.includes(def.id);
               const isStale = Boolean(
                 rec &&
-                  rec.storage !== "local" &&
                   entry?.sha256 &&
                   rec.sha256 &&
                   rec.sha256.toLowerCase() !== entry.sha256.toLowerCase()
@@ -343,13 +287,11 @@ export function TelescopePacksSection({ onInstalledChange, onPacksChanged }: Tel
                         {def.fovRangeDeg}
                       </span>
                     </div>
-                    <div className="text-[9.5px] tabular-nums text-(--skyra-text-muted)">
+                    <div className="truncate text-[9.5px] tabular-nums text-(--skyra-text-muted)">
                       {rec
-                        ? rec.storage === "local"
-                          ? `Local disk · ${formatPackBytes(rec.byteSize)} (0 MB quota)`
-                          : rec.storage === "stream"
-                            ? `Live host stream · ${formatPackBytes(rec.byteSize)} (0 MB disk)`
-                            : `Cached in ${rec.storage.toUpperCase()} · ${formatPackBytes(rec.byteSize)}`
+                        ? rec.storage === "stream"
+                          ? `Live host stream · ${formatPackBytes(rec.byteSize)} (0 MB disk)`
+                          : `Cached in ${rec.storage.toUpperCase()} · ${formatPackBytes(rec.byteSize)}`
                         : `mag ≤ ${def.magLimit.toFixed(1)} · ${entry ? formatPackBytes(entry.byteSize) : def.approxSizeLabel}`}
                     </div>
                   </div>
@@ -371,6 +313,22 @@ export function TelescopePacksSection({ onInstalledChange, onPacksChanged }: Tel
                         <X size={11} strokeWidth={1.7} aria-hidden="true" />
                       </button>
                     </div>
+                  ) : isQueued ? (
+                    <div className="flex shrink-0 items-center gap-1">
+                      <span className="rounded bg-(--skyra-surface-hover)/60 px-1.5 py-0.5 text-[10px] font-medium text-(--skyra-text-secondary)">
+                        Queued
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleDequeue(def.id);
+                        }}
+                        aria-label={`Remove ${def.label} from download queue`}
+                        className="rounded p-1 text-(--skyra-text-muted) transition-colors hover:bg-rose-500/20 hover:text-rose-200"
+                      >
+                        <X size={11} strokeWidth={1.7} aria-hidden="true" />
+                      </button>
+                    </div>
                   ) : rec ? (
                     <div className="flex shrink-0 items-center gap-1">
                       {isStale ? (
@@ -378,7 +336,7 @@ export function TelescopePacksSection({ onInstalledChange, onPacksChanged }: Tel
                           type="button"
                           disabled={!baseUrl || !entry}
                           onClick={() => {
-                            void handleDownload(def.id);
+                            handleDownload(def.id);
                           }}
                           data-tip="A newer pack version is available on the pack host"
                           className="inline-flex items-center gap-0.5 rounded bg-amber-500/20 px-1.5 py-0.5 text-[9.5px] font-medium text-amber-200 transition-colors hover:bg-amber-500/30 disabled:opacity-45"
@@ -397,11 +355,7 @@ export function TelescopePacksSection({ onInstalledChange, onPacksChanged }: Tel
                         onClick={() => {
                           void handleDelete(def.id);
                         }}
-                        aria-label={
-                          rec.storage === "local"
-                            ? `Unlink ${def.label} local pack`
-                            : `Delete ${def.label} ${def.id === "gaia_03" ? "Gaia DR3" : "Tycho-2"} pack`
-                        }
+                        aria-label={`Delete ${def.label} ${def.id === "gaia_03" ? "Gaia DR3" : "Tycho-2"} pack`}
                         className="rounded p-1 text-(--skyra-text-muted) transition-colors hover:bg-rose-500/20 hover:text-rose-200"
                       >
                         <Trash2 size={11} strokeWidth={1.6} aria-hidden="true" />
@@ -412,12 +366,12 @@ export function TelescopePacksSection({ onInstalledChange, onPacksChanged }: Tel
                       type="button"
                       disabled={!baseUrl || !entry}
                       onClick={() => {
-                        void handleDownload(def.id);
+                        handleDownload(def.id);
                       }}
                       data-tip={
                         baseUrl
                           ? `Download ${def.label} SKQI pack to OPFS/IndexedDB`
-                          : "Connect a local pack folder or configure VITE_PLATE_PACK_BASE_URL"
+                          : "Configure VITE_PLATE_PACK_BASE_URL to enable pack downloads"
                       }
                       className="inline-flex shrink-0 items-center gap-1 rounded bg-(--skyra-accent)/15 px-2 py-0.5 text-[10px] font-medium tabular-nums text-(--skyra-accent) transition-colors hover:bg-(--skyra-accent)/25 disabled:opacity-45"
                     >
@@ -478,6 +432,95 @@ export function TelescopePacksSection({ onInstalledChange, onPacksChanged }: Tel
           {errorMsg && (
             <p className="text-[10px] text-(--skyra-danger-text)">{errorMsg}</p>
           )}
+
+          <div className="mt-1 rounded-lg bg-(--skyra-bg-canvas)/45 p-2 text-[10px]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="flex min-w-0 items-center gap-1.5 font-medium text-(--skyra-text-primary)">
+                <Cloud size={12} strokeWidth={1.6} className="shrink-0 text-(--skyra-accent)" aria-hidden="true" />
+                <span className="truncate">Skyra Cloud Solver (0 MB Packs)</span>
+              </span>
+              <div className="flex shrink-0 items-center gap-1">
+                {getCloudApiBaseUrl() !== null && onToggleAutoCloudFallback && (
+                  <button
+                    type="button"
+                    aria-pressed={autoCloudFallback}
+                    onClick={() => {
+                      onToggleAutoCloudFallback(!autoCloudFallback);
+                    }}
+                    data-tip="Automatically fall back to ~20 KB Cloud star-list solve when local packs miss"
+                    className={`rounded px-1.5 py-0.5 text-[9.5px] font-medium transition-colors ${
+                      autoCloudFallback
+                        ? "bg-emerald-500/20 text-emerald-300"
+                        : "bg-(--skyra-surface-hover)/50 text-(--skyra-text-muted)"
+                    }`}
+                  >
+                    {autoCloudFallback ? "Auto On" : "Auto Off"}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCloudEditOpen((v) => !v);
+                  }}
+                  className="rounded bg-(--skyra-surface-hover)/50 px-1.5 py-0.5 text-[9.5px] text-(--skyra-text-secondary) hover:text-(--skyra-text-primary)"
+                >
+                  {cloudEditOpen ? "Hide" : getCloudApiBaseUrl() !== null ? "URL" : "Connect"}
+                </button>
+              </div>
+            </div>
+            <div className="mt-1 text-[9.5px] text-(--skyra-text-muted)">
+              {checkingCloud
+                ? "Checking Cloud Solver status..."
+                : cloudStatus?.available
+                  ? `Connected · ${cloudStatus.wasmActive ? "WASM + " : ""}${String(cloudStatus.enabledPacks?.length ?? 0)} packs (${String(cloudStatus.heapUsedMb ?? 0)} MB RAM)`
+                  : getCloudApiBaseUrl() !== null
+                    ? "Endpoint configured (sleeping or unreachable right now — retries automatically on solve)."
+                    : "Optional: connect your Azure/Render Skyra API URL to solve <2° fields with 0 MB downloads."}
+            </div>
+            {cloudEditOpen && (
+              <form
+                className="mt-1.5 flex items-center gap-1"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const trimmed = cloudUrlInput.trim();
+                  if (!trimmed) {
+                    setCustomCloudApiUrl(null);
+                    setErrorMsg(null);
+                    void refreshCloudStatus();
+                    return;
+                  }
+                  const normalized = normalizeCloudApiBaseUrl(trimmed);
+                  if (!normalized) {
+                    setErrorMsg("Enter a valid https:// (or localhost) Cloud API URL.");
+                    return;
+                  }
+                  setCustomCloudApiUrl(normalized);
+                  setCloudUrlInput(normalized);
+                  setErrorMsg(null);
+                  void refreshCloudStatus(normalized);
+                }}
+              >
+                <input
+                  id="skyra-cloud-api-url"
+                  name="skyraCloudApiUrl"
+                  type="url"
+                  autoComplete="off"
+                  value={cloudUrlInput}
+                  onChange={(e) => {
+                    setCloudUrlInput(e.target.value);
+                  }}
+                  placeholder="https://your-skyra-api.azurecontainerapps.io"
+                  className="min-w-0 flex-1 rounded border border-(--skyra-border) bg-(--skyra-bg-canvas) px-2 py-1 text-[10px] text-(--skyra-text-primary) placeholder:text-(--skyra-text-muted)"
+                />
+                <button
+                  type="submit"
+                  className="shrink-0 rounded bg-(--skyra-accent)/20 px-2 py-1 text-[10px] font-medium text-(--skyra-accent) hover:bg-(--skyra-accent)/30"
+                >
+                  Save
+                </button>
+              </form>
+            )}
+          </div>
         </div>
       )}
     </div>

@@ -27,3 +27,7 @@
 ## ADR-007: Immediate Local Ephemeris Seeding & Honest Offline States
 - **Decision:** Seed TLE and comet catalogs from localStorage or bundled `./data/tle_live.json` / `./data/comets_live.json` immediately before background network sync, surface TLE staleness age in the UI, and display explicit unavailable states with retry for weather/space-weather/pass alerts offline.
 - **Why:** Prevents multi-second startup stalls on offline/firewalled networks and avoids misleading users with silent placeholder forecasts or active-looking offline alert toggles.
+
+## ADR-008: Hybrid Edge Chunked Catalogs & `~20 KB` Source-List Cloud Solver
+- **Decision:** Keep pixel decoding, auto foreground masking, star extraction, and `Wide`/`Mid`/`Deep` (`3°–80°`) solving local in Web Workers on Cloudflare Pages (`<= 16 MiB` binary chunks respecting Pages' 25 MiB cap), and add `POST /api/solve-sources` (`apps/api`) backed by Rust/WASM + LRU-cached `Tycho-2`/`Gaia DR3` packs (`apps/api/Dockerfile`, `render.yaml`) for `~20 KB` `(x, y, flux)` fallback solving.
+- **Why:** Raw photos never leave the user's device and mobile browsers solve `< 2°` telescope fields with `0 MB` pack downloads and `< 20 KB` API responses, fitting comfortably within Azure Container Apps / Student VMs and `512 MB` Render Free containers.

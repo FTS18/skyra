@@ -15,7 +15,8 @@ function buildWorkerEnv(bindings: WorkerBindings): ApiEnv {
   const ttl = Number(bindings.CELESTRAK_CACHE_TTL_SECONDS ?? "3600");
   return {
     PORT: 8787,
-    CELESTRAK_CACHE_TTL_SECONDS: Number.isFinite(ttl) && ttl > 0 ? ttl : 3600
+    CELESTRAK_CACHE_TTL_SECONDS: Number.isFinite(ttl) && ttl > 0 ? ttl : 3600,
+    SKYRA_PACK_LRU_MAX: 1
   };
 }
 

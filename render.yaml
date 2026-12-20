@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: skyra-api
+    runtime: docker
+    dockerfilePath: ./apps/api/Dockerfile
+    dockerContext: .
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: PORT
+        value: "8787"
+      - key: SKYRA_PACK_BASE_URL
+        value: "https://skyra-packs.pages.dev/"
+      - key: SKYRA_PACK_LRU_MAX
+        value: "1"
+      - key: SKYRA_ENABLED_PACKS
+        value: "wide,mid,deep,tycho_20,tycho_10"

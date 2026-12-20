@@ -2,7 +2,13 @@ import { z } from "zod";
 
 const envSchema = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(8787),
-  CELESTRAK_CACHE_TTL_SECONDS: z.coerce.number().int().positive().default(3600)
+  CELESTRAK_CACHE_TTL_SECONDS: z.coerce.number().int().positive().default(3600),
+  SKYRA_PACK_BASE_URL: z.string().trim().optional(),
+  SKYRA_PUBLIC_DATA_DIR: z.string().trim().optional(),
+  SKYRA_PACK_CACHE_DIR: z.string().trim().optional(),
+  SKYRA_WASM_PKG_DIR: z.string().trim().optional(),
+  SKYRA_PACK_LRU_MAX: z.coerce.number().int().min(1).max(4).default(1),
+  SKYRA_ENABLED_PACKS: z.string().trim().optional()
 });
 
 export type ApiEnv = z.infer<typeof envSchema>;

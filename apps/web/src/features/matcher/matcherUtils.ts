@@ -44,6 +44,7 @@ export const SOLVER_STAGE_LABELS: Readonly<Record<PlateSolveStatus, string>> = {
   "loading-tycho": "Loading installed Tycho-2 telescope pack...",
   indexing: "Building fallback quad index (first run only)...",
   solving: "Matching 4-star sky patterns (Bayesian verify)...",
+  "cloud-solving": "Solving on Skyra Cloud (~20 KB star list)...",
   projecting: "Projecting constellations, DSOs and transients...",
   solved: "Sky region matched",
   unmatched: "No pattern match",

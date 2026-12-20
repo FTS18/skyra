@@ -129,10 +129,11 @@ function prepareOptionalPackBundle(): void {
     [
       "/*",
       "  Access-Control-Allow-Origin: *",
+      "",
+      "/plate_index_*",
       "  Cache-Control: public, max-age=31536000, immutable",
       "",
       "/manifest.json",
-      "  Access-Control-Allow-Origin: *",
       "  Cache-Control: public, max-age=300",
       ""
     ].join("\n")

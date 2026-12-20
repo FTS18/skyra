@@ -1,6 +1,7 @@
 import {
   buildReferenceBodiesForTimestamp,
   parseSourceListText,
+  projectOverlayAnnotations,
   type ExifPhotoMetadata,
   type ExtraReferenceBody,
   type ExtractionChannelMode,
@@ -15,6 +16,12 @@ import {
   type StarExtractionResult
 } from "@skyra/astro-core";
 import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  getAutoCloudFallbackEnabled,
+  hasCloudSolverConfigured,
+  setAutoCloudFallbackEnabled
+} from "../lib/apiClient.ts";
+import { requestCloudPlateSolve } from "../lib/cloudSolveClient.ts";
 import { getInstalledTychoPackIds, getPlatePackBaseUrl } from "../lib/platePackStore.ts";
 import type {
   PlateIndexSource,
@@ -36,12 +43,16 @@ export type PlateSolveStatus =
   | "idle"
   | "decoding"
   | PlateSolverProgressStage
+  | "cloud-solving"
   | "solved"
   | "unmatched"
   | "error";
 
 export interface PlateSolverState {
   readonly status: PlateSolveStatus;
+  readonly solvedOn: "local" | "cloud" | null;
+  readonly cloudPayloadBytes: number | null;
+  readonly autoCloudFallback: boolean;
   readonly indexReady: boolean;
   readonly indexQuadCount: number | null;
   readonly indexStarCount: number | null;
@@ -85,6 +96,9 @@ const HIGH_RES_RETRY_MIN_DIM_PX = 1800;
 
 const INITIAL_STATE: PlateSolverState = {
   status: "idle",
+  solvedOn: null,
+  cloudPayloadBytes: null,
+  autoCloudFallback: getAutoCloudFallbackEnabled(),
   indexReady: false,
   indexQuadCount: null,
   indexStarCount: null,
@@ -187,9 +201,131 @@ export function usePlateSolver(options: UsePlateSolverOptions) {
   const activeRequestIdRef = useRef(0);
   const activeDecodeTokenRef = useRef(0);
   const autoRetriedHighResRef = useRef(false);
+  const cloudAbortRef = useRef<AbortController | null>(null);
   const stateRef = useRef(state);
   stateRef.current = state;
   const dispatchSolveRef = useRef<((decoded: DecodedPhotoBuffer, params: SolveDispatchParams) => void) | null>(null);
+
+  const runCloudSolve = useCallback(
+    async (
+      extraction: StarExtractionResult,
+      requestId: number,
+      width: number,
+      height: number,
+      hintedVerticalFovDeg: number | null,
+      fovHintSource: PlateFovHintSource,
+      parityMode: PlateParityMode,
+      useDeepIndex: boolean,
+      deepSearch: boolean,
+      planetsTimestampMs: number | null,
+      exif: ExifPhotoMetadata | null,
+      preferCloudPacksOnly: boolean,
+      localBestSource: PlateIndexSource | null,
+      localBestScore: number | null,
+      localAttemptedCount: number
+    ) => {
+      cloudAbortRef.current?.abort();
+      const controller = new AbortController();
+      cloudAbortRef.current = controller;
+      setState((prev) => ({
+        ...prev,
+        status: "cloud-solving",
+        extraction,
+        errorMessage: null
+      }));
+      try {
+        const extraReferenceBodies = buildPlanetsForPhoto(planetsTimestampMs, exif);
+        const cloudRes = await requestCloudPlateSolve({
+          width,
+          height,
+          stars: extraction.stars,
+          hintedVerticalFovDeg,
+          fovHintSource,
+          parityMode,
+          useDeepIndex,
+          deepSearch,
+          preferCloudPacksOnly,
+          extraReferenceBodies,
+          signal: controller.signal
+        });
+        if (requestId !== activeRequestIdRef.current) return;
+
+        if (cloudRes.outcome.ok) {
+          const sol = {
+            ...cloudRes.outcome.solution,
+            ...(cloudRes.indexSource ? { indexSource: cloudRes.indexSource } : {})
+          };
+          const annotations = projectOverlayAnnotations(
+            sol.projection,
+            optionsRef.current.getConstellations(),
+            optionsRef.current.getDsos(),
+            42
+          );
+          setState((prev) => ({
+            ...prev,
+            status: "solved",
+            solvedOn: "cloud",
+            cloudPayloadBytes: cloudRes.payloadBytes,
+            indexSource: cloudRes.indexSource ?? prev.indexSource,
+            indexQuadCount: cloudRes.indexQuadCount ?? prev.indexQuadCount,
+            indexStarCount: cloudRes.indexStarCount ?? prev.indexStarCount,
+            extraction,
+            horizonMaskBottomPct: extraction.horizonMaskBottomPct ?? prev.horizonMaskBottomPct,
+            attemptedPacksCount: localAttemptedCount + (cloudRes.attemptedPacksCount ?? 0),
+            bestNearMissSource: null,
+            bestNearMissScore: null,
+            solution: sol,
+            annotations,
+            failureReason: null,
+            errorMessage: null
+          }));
+          return;
+        }
+
+        const cloudBestScore = cloudRes.bestNearMissScore ?? null;
+        const useLocalNearMiss =
+          localBestScore !== null && (cloudBestScore === null || localBestScore > cloudBestScore);
+        setState((prev) => ({
+          ...prev,
+          status: "unmatched",
+          solvedOn: null,
+          cloudPayloadBytes: cloudRes.payloadBytes,
+          indexSource: (useLocalNearMiss ? localBestSource : cloudRes.indexSource) ?? prev.indexSource,
+          indexQuadCount: cloudRes.indexQuadCount ?? prev.indexQuadCount,
+          indexStarCount: cloudRes.indexStarCount ?? prev.indexStarCount,
+          extraction,
+          horizonMaskBottomPct: extraction.horizonMaskBottomPct ?? prev.horizonMaskBottomPct,
+          attemptedPacksCount: localAttemptedCount + (cloudRes.attemptedPacksCount ?? 0),
+          bestNearMissSource: useLocalNearMiss ? localBestSource : (cloudRes.bestNearMissSource ?? null),
+          bestNearMissScore: useLocalNearMiss ? localBestScore : cloudBestScore,
+          solution: null,
+          annotations: null,
+          failureReason: cloudRes.outcome.ok ? null : cloudRes.outcome.reason,
+          errorMessage: cloudRes.outcome.ok ? null : cloudRes.outcome.message
+        }));
+      } catch (err: unknown) {
+        if (controller.signal.aborted || requestId !== activeRequestIdRef.current) return;
+        const cloudErr = err instanceof Error ? err.message : "Cloud plate solve failed.";
+        setState((prev) => ({
+          ...prev,
+          status: "unmatched",
+          solvedOn: null,
+          extraction,
+          horizonMaskBottomPct: extraction.horizonMaskBottomPct ?? prev.horizonMaskBottomPct,
+          attemptedPacksCount: localAttemptedCount,
+          bestNearMissSource: localBestSource,
+          bestNearMissScore: localBestScore,
+          solution: null,
+          annotations: null,
+          failureReason: "no_pattern_match",
+          errorMessage: `Local & Cloud solve did not match (${cloudErr}).`
+        }));
+      } finally {
+        if (cloudAbortRef.current === controller) cloudAbortRef.current = null;
+      }
+    },
+    []
+  );
 
   const ensureWorker = useCallback((): Worker => {
     if (workerRef.current) return workerRef.current;
@@ -231,6 +367,8 @@ export function usePlateSolver(options: UsePlateSolverOptions) {
         setState((prev) => ({
           ...prev,
           status: "solved",
+          solvedOn: "local",
+          cloudPayloadBytes: null,
           indexSource: msg.indexSource,
           indexQuadCount: msg.indexQuadCount > 0 ? msg.indexQuadCount : prev.indexQuadCount,
           indexStarCount: msg.indexStarCount > 0 ? msg.indexStarCount : prev.indexStarCount,
@@ -299,9 +437,37 @@ export function usePlateSolver(options: UsePlateSolverOptions) {
       }
 
       const { reason, message } = msg.outcome;
+      if (
+        curr.autoCloudFallback &&
+        hasCloudSolverConfigured() &&
+        msg.extraction.stars.length >= 5
+      ) {
+        const installedLocal = new Set(getInstalledTychoPackIds());
+        const missingFullTycho = !installedLocal.has("gaia_03") || !installedLocal.has("tycho_05");
+        void runCloudSolve(
+          msg.extraction,
+          msg.requestId,
+          curr.width,
+          curr.height,
+          curr.resolvedFovHintDeg,
+          curr.fovHintSource,
+          curr.parityMode,
+          curr.useDeepIndex,
+          curr.deepSearch,
+          curr.planetsTimestampMs,
+          curr.exif,
+          missingFullTycho,
+          msg.bestNearMissSource ?? null,
+          msg.bestNearMissScore ?? null,
+          msg.attemptedPacksCount ?? 0
+        );
+        return;
+      }
       setState((prev) => ({
         ...prev,
         status: "unmatched",
+        solvedOn: null,
+        cloudPayloadBytes: null,
         indexSource: msg.indexSource,
         indexQuadCount: msg.indexQuadCount > 0 ? msg.indexQuadCount : prev.indexQuadCount,
         indexStarCount: msg.indexStarCount > 0 ? msg.indexStarCount : prev.indexStarCount,
@@ -322,6 +488,7 @@ export function usePlateSolver(options: UsePlateSolverOptions) {
 
   const dispatchSolve = useCallback(
     (decoded: DecodedPhotoBuffer, params: SolveDispatchParams) => {
+      cloudAbortRef.current?.abort();
       const worker = ensureWorker();
       const requestId = activeRequestIdRef.current + 1;
       activeRequestIdRef.current = requestId;
@@ -333,6 +500,8 @@ export function usePlateSolver(options: UsePlateSolverOptions) {
       setState((prev) => ({
         ...prev,
         status: "extracting",
+        solvedOn: null,
+        cloudPayloadBytes: null,
         photoName: decoded.photoName,
         isFits: decoded.isFits,
         previewUrl: decoded.previewUrl,
@@ -424,10 +593,13 @@ export function usePlateSolver(options: UsePlateSolverOptions) {
       activeDecodeTokenRef.current = decodeToken;
       activeRequestIdRef.current += 1;
       autoRetriedHighResRef.current = false;
+      cloudAbortRef.current?.abort();
 
       setState((prev) => ({
         ...prev,
         status: "decoding",
+        solvedOn: null,
+        cloudPayloadBytes: null,
         photoName: typeof source === "string" ? (label ?? "Skyra Sky Snapshot") : source.name,
         sourceListInfo: null,
         decodeMaxDimPx: DEFAULT_DECODE_DIMENSION_PX,
@@ -525,9 +697,12 @@ export function usePlateSolver(options: UsePlateSolverOptions) {
       activeDecodeTokenRef.current = decodeToken;
       activeRequestIdRef.current += 1;
       autoRetriedHighResRef.current = false;
+      cloudAbortRef.current?.abort();
       setState((prev) => ({
         ...prev,
         status: "decoding",
+        solvedOn: null,
+        cloudPayloadBytes: null,
         photoName: file.name,
         sourceListInfo: { payloadBytes: file.size, format: file.name.toLowerCase().endsWith(".json") ? "json" : "csv", inferredDimensions: false },
         solution: null,
@@ -564,7 +739,8 @@ export function usePlateSolver(options: UsePlateSolverOptions) {
           }
           previewUrl = canvas.toDataURL("image/png");
         }
-        const worker = ensureWorker();
+        cloudAbortRef.current?.abort();
+      const worker = ensureWorker();
         const requestId = activeRequestIdRef.current + 1;
         activeRequestIdRef.current = requestId;
         const img = new Image();
@@ -678,6 +854,35 @@ export function usePlateSolver(options: UsePlateSolverOptions) {
     retryCurrent({ planetsTimestampMs: timestampMs });
   }, [retryCurrent]);
 
+  const retryWithCloudSolve = useCallback(() => {
+    const curr = stateRef.current;
+    if (!curr.extraction || curr.extraction.stars.length < 5 || !hasCloudSolverConfigured()) return;
+    const reqId = activeRequestIdRef.current + 1;
+    activeRequestIdRef.current = reqId;
+    void runCloudSolve(
+      curr.extraction,
+      reqId,
+      curr.width,
+      curr.height,
+      curr.resolvedFovHintDeg,
+      curr.fovHintSource,
+      curr.parityMode,
+      true,
+      true,
+      curr.planetsTimestampMs,
+      curr.exif,
+      false,
+      curr.bestNearMissSource,
+      curr.bestNearMissScore,
+      curr.attemptedPacksCount
+    );
+  }, [runCloudSolve]);
+
+  const toggleAutoCloudFallback = useCallback((enabled: boolean) => {
+    setAutoCloudFallbackEnabled(enabled);
+    setState((prev) => ({ ...prev, autoCloudFallback: enabled }));
+  }, []);
+
   const invalidateExternalPacks = useCallback(() => {
     workerRef.current?.postMessage({ type: "INVALIDATE_PACKS" } satisfies PlateSolverWorkerRequest);
   }, []);
@@ -686,6 +891,7 @@ export function usePlateSolver(options: UsePlateSolverOptions) {
     activeDecodeTokenRef.current += 1;
     activeRequestIdRef.current += 1;
     autoRetriedHighResRef.current = false;
+    cloudAbortRef.current?.abort();
     const prev = cachedPhotoRef.current;
     if (prev?.isObjectUrl) {
       URL.revokeObjectURL(prev.previewUrl);
@@ -693,6 +899,7 @@ export function usePlateSolver(options: UsePlateSolverOptions) {
     cachedPhotoRef.current = null;
     setState((curr) => ({
       ...INITIAL_STATE,
+      autoCloudFallback: curr.autoCloudFallback,
       indexReady: curr.indexReady,
       indexQuadCount: curr.indexQuadCount,
       indexStarCount: curr.indexStarCount,
@@ -702,6 +909,7 @@ export function usePlateSolver(options: UsePlateSolverOptions) {
 
   useEffect(() => {
     return () => {
+      cloudAbortRef.current?.abort();
       const prev = cachedPhotoRef.current;
       if (prev?.isObjectUrl) {
         URL.revokeObjectURL(prev.previewUrl);
@@ -725,6 +933,8 @@ export function usePlateSolver(options: UsePlateSolverOptions) {
     retryWithChannelMode,
     retryWithDeepIndex,
     retryWithDeepSearch,
+    retryWithCloudSolve,
+    toggleAutoCloudFallback,
     retryWithPlanetsTimestamp,
     invalidateExternalPacks,
     clearPhoto

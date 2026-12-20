@@ -102,15 +102,15 @@ export function CatalogBlinkModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="flex max-h-[82dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-(--skyra-border) bg-(--skyra-bg-surface) p-4 shadow-2xl">
-        <div className="flex items-center justify-between gap-2 pb-3">
-          <div className="flex items-center gap-2">
-            <GitCompareArrows size={16} strokeWidth={1.6} className="text-(--skyra-accent)" aria-hidden="true" />
-            <div>
-              <h3 id="catalog-blink-title" className="text-sm font-semibold text-(--skyra-text-primary)">
+      <div className="flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-(--skyra-border) bg-(--skyra-bg-surface) p-3 shadow-2xl sm:max-h-[82dvh] sm:p-4">
+        <div className="flex shrink-0 items-start justify-between gap-2 pb-3">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <GitCompareArrows size={16} strokeWidth={1.6} className="shrink-0 text-(--skyra-accent)" aria-hidden="true" />
+            <div className="min-w-0 flex-1">
+              <h3 id="catalog-blink-title" className="truncate text-sm font-semibold text-(--skyra-text-primary)">
                 2-Frame Catalog Blink
               </h3>
-              <p className="text-[10.5px] text-(--skyra-text-muted)">
+              <p className="text-[10.5px] leading-snug text-(--skyra-text-muted)">
                 Cross-match unmatched detections in RA/Dec to spot moving or newly appearing objects.
               </p>
             </div>
@@ -119,7 +119,7 @@ export function CatalogBlinkModal({
             type="button"
             onClick={onClose}
             aria-label="Close 2-Frame Catalog Blink"
-            className="rounded-lg p-1.5 text-(--skyra-text-muted) hover:bg-(--skyra-surface-hover) hover:text-(--skyra-text-primary)"
+            className="shrink-0 rounded-lg p-1.5 text-(--skyra-text-muted) hover:bg-(--skyra-surface-hover) hover:text-(--skyra-text-primary)"
           >
             <X size={15} aria-hidden="true" />
           </button>
@@ -131,14 +131,14 @@ export function CatalogBlinkModal({
           </div>
         ) : (
           <div className="flex min-h-0 flex-1 flex-col gap-2.5">
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_1fr_auto]">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
               <select
                 aria-label="Blink Frame A"
                 value={frameA?.id ?? ""}
                 onChange={(e) => {
                   setIdA(e.target.value);
                 }}
-                className="rounded-lg bg-(--skyra-bg-canvas)/60 px-2 py-1.5 text-[11px] text-(--skyra-text-primary)"
+                className="min-w-0 w-full rounded-lg bg-(--skyra-bg-canvas)/60 px-2 py-1.5 text-[11px] text-(--skyra-text-primary)"
               >
                 {frames.map((f) => (
                   <option key={f.id} value={f.id} className="bg-[#0f172a] text-[#e2e8f0]">
@@ -152,7 +152,7 @@ export function CatalogBlinkModal({
                 onChange={(e) => {
                   setIdB(e.target.value);
                 }}
-                className="rounded-lg bg-(--skyra-bg-canvas)/60 px-2 py-1.5 text-[11px] text-(--skyra-text-primary)"
+                className="min-w-0 w-full rounded-lg bg-(--skyra-bg-canvas)/60 px-2 py-1.5 text-[11px] text-(--skyra-text-primary)"
               >
                 {frames.map((f) => (
                   <option key={f.id} value={f.id} className="bg-[#0f172a] text-[#e2e8f0]">
@@ -166,7 +166,7 @@ export function CatalogBlinkModal({
                 onChange={(e) => {
                   setMatchRadius(Number(e.target.value));
                 }}
-                className="rounded-lg bg-(--skyra-bg-canvas)/60 px-2 py-1.5 text-[11px] tabular-nums text-(--skyra-text-primary)"
+                className="w-full rounded-lg bg-(--skyra-bg-canvas)/60 px-2 py-1.5 text-[11px] tabular-nums text-(--skyra-text-primary) sm:w-auto"
               >
                 <option value="5" className="bg-[#0f172a] text-[#e2e8f0]">≤ 5&quot;</option>
                 <option value="15" className="bg-[#0f172a] text-[#e2e8f0]">≤ 15&quot;</option>
@@ -219,7 +219,7 @@ export function CatalogBlinkModal({
                         return (
                           <div
                             key={`${entry.kind}-${String(idx)}`}
-                            className="flex items-center justify-between gap-2 rounded-md bg-(--skyra-surface-hover)/25 px-2.5 py-1.5"
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-(--skyra-surface-hover)/25 px-2.5 py-1.5"
                           >
                             <span className="font-medium uppercase tracking-[0.04em] text-(--skyra-text-primary)">
                               {entry.kind.replace("_", " ")}

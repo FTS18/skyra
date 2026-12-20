@@ -4,11 +4,6 @@ import {
   resolveRelativeAssetUrl,
   type ChunkedBinaryPart
 } from "./chunkedBinaryFetch.ts";
-import {
-  getLocalPackFolderStatus,
-  readPackFromLocalFolder,
-  type LocalFolderPackFile
-} from "./localPackFolder.ts";
 
 export type TychoPackId = "gaia_03" | "tycho_05" | "tycho_10" | "tycho_20";
 
@@ -46,7 +41,7 @@ export interface InstalledPackRecord {
   readonly byteSize: number;
   readonly sha256: string;
   readonly installedAt: number;
-  readonly storage: "opfs" | "indexeddb" | "stream" | "local";
+  readonly storage: "opfs" | "indexeddb" | "stream";
   readonly partsCount?: number;
 }
 
@@ -276,44 +271,9 @@ export async function getStorageQuotaSummary(): Promise<StorageQuotaSummary | nu
   }
 }
 
-export function registerLocalFolderPacks(packs: readonly LocalFolderPackFile[]): InstalledPackRecord[] {
-  const meta = readMeta();
-  const now = Date.now();
-  const added: InstalledPackRecord[] = [];
-  for (const p of packs) {
-    const rec: InstalledPackRecord = {
-      id: p.id,
-      byteSize: p.byteSize,
-      sha256: p.sha256,
-      installedAt: now,
-      storage: "local"
-    };
-    meta[p.id] = rec;
-    added.push(rec);
-  }
-  writeMeta(meta);
-  return added;
-}
-
-export function clearLocalFolderPackRecords(): void {
-  const meta = readMeta();
-  const next: MetaMap = {};
-  let changed = false;
-  for (const [k, v] of Object.entries(meta)) {
-    if (v?.storage === "local") {
-      changed = true;
-      continue;
-    }
-    next[k] = v;
-  }
-  if (changed) writeMeta(next);
-}
-
 export async function reconcileInstalledTychoPacks(): Promise<InstalledPackRecord[]> {
   const meta = readMeta();
   const dir = await openOpfsDir();
-  const localStatus = await getLocalPackFolderStatus(TYCHO_PACK_DEFINITIONS);
-  const localById = new Map(localStatus.packs.map((p) => [p.id, p]));
   const kept: MetaMap = {};
   const out: InstalledPackRecord[] = [];
   const validFiles = new Set<string>();
@@ -322,19 +282,8 @@ export async function reconcileInstalledTychoPacks(): Promise<InstalledPackRecor
   for (const def of TYCHO_PACK_DEFINITIONS) {
     const rec = meta[def.id];
     if (!rec) continue;
-    if (rec.storage === "local") {
-      const found = localStatus.permission === "granted" ? localById.get(def.id) : undefined;
-      if (!found) {
-        changed = true;
-        continue;
-      }
-      const nextRec: InstalledPackRecord =
-        found.byteSize !== rec.byteSize || found.sha256 !== rec.sha256
-          ? { ...rec, byteSize: found.byteSize, sha256: found.sha256 }
-          : rec;
-      if (nextRec !== rec) changed = true;
-      kept[def.id] = nextRec;
-      out.push(nextRec);
+    if ((rec.storage as string) === "local") {
+      changed = true;
       continue;
     }
     if (rec.storage === "stream") {
@@ -507,18 +456,6 @@ export async function loadInstalledPackBuffer(
   id: TychoPackId,
   packBaseUrl?: string | null
 ): Promise<ArrayBuffer | null> {
-  const def = TYCHO_PACK_DEFINITIONS.find((d) => d.id === id);
-  if (def) {
-    try {
-      const localBuf = await readPackFromLocalFolder(def.filename);
-      if (localBuf) {
-        validateSkqiHeader(localBuf);
-        return localBuf;
-      }
-    } catch {
-      // Fall through to browser cache or stream if local read fails validation.
-    }
-  }
   const dir = await openOpfsDir();
   if (dir) {
     try {
@@ -549,6 +486,7 @@ export async function loadInstalledPackBuffer(
   } catch {
     // Fall through to optional direct pack host stream.
   }
+  const def = TYCHO_PACK_DEFINITIONS.find((d) => d.id === id);
   if (packBaseUrl && def) {
     try {
       const manifest = await fetchTychoPackManifest(packBaseUrl).catch(() => null);
@@ -832,14 +770,11 @@ export async function downloadAndInstallTychoPack(
 
 export async function deleteInstalledTychoPack(id: TychoPackId): Promise<void> {
   const meta = readMeta();
-  const existing = meta[id];
-  if (existing?.storage !== "local") {
-    const dir = await openOpfsDir();
-    if (dir) {
-      await removeAllOpfsPackFiles(dir, id);
-    }
-    await deleteIdbBuffer(id).catch(() => undefined);
+  const dir = await openOpfsDir();
+  if (dir) {
+    await removeAllOpfsPackFiles(dir, id);
   }
+  await deleteIdbBuffer(id).catch(() => undefined);
   const nextMeta: MetaMap = {};
   for (const [k, v] of Object.entries(meta)) {
     if (k !== id) nextMeta[k] = v;

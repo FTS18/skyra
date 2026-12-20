@@ -231,22 +231,30 @@ export function BatchSolveModal({ open, constellations, dsos, onClose }: BatchSo
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="flex max-h-[82dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-(--skyra-border) bg-(--skyra-bg-surface) p-4 shadow-2xl">
-        <div className="flex items-center justify-between gap-2 pb-3">
-          <div className="flex items-center gap-2">
-            <Files size={16} strokeWidth={1.6} className="text-(--skyra-accent)" aria-hidden="true" />
-            <div>
-              <h3 id="batch-solve-title" className="text-sm font-semibold text-(--skyra-text-primary)">
+      <div className="flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-(--skyra-border) bg-(--skyra-bg-surface) p-3 shadow-2xl sm:max-h-[82dvh] sm:p-4">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 pb-3">
+          <div className="order-1 flex min-w-0 flex-1 items-center gap-2">
+            <Files size={16} strokeWidth={1.6} className="shrink-0 text-(--skyra-accent)" aria-hidden="true" />
+            <div className="min-w-0 flex-1">
+              <h3 id="batch-solve-title" className="truncate text-sm font-semibold text-(--skyra-text-primary)">
                 Batch Auto-Tagger (FITS / JPEG)
               </h3>
-              <p className="text-[10.5px] text-(--skyra-text-muted)">
+              <p className="truncate text-[10.5px] text-(--skyra-text-muted)">
                 {rows.length > 0
                   ? `${String(solvedCount)}/${String(rows.length)} solved locally`
                   : "Queue multiple unlabeled frames to auto-generate WCS headers & summary CSV."}
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close Batch Auto-Tagger"
+            className="order-2 shrink-0 rounded-lg p-1.5 text-(--skyra-text-muted) hover:bg-(--skyra-surface-hover) hover:text-(--skyra-text-primary) sm:order-3"
+          >
+            <X size={15} aria-hidden="true" />
+          </button>
+          <div className="order-3 flex w-full items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:order-2 sm:w-auto sm:pb-0">
             <input
               ref={inputRef}
               type="file"
@@ -264,7 +272,7 @@ export function BatchSolveModal({ open, constellations, dsos, onClose }: BatchSo
               onClick={() => {
                 inputRef.current?.click();
               }}
-              className="inline-flex items-center gap-1 rounded-lg bg-(--skyra-accent)/20 px-2.5 py-1.5 text-[11px] font-medium text-(--skyra-accent) hover:bg-(--skyra-accent)/30 disabled:opacity-50"
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-(--skyra-accent)/20 px-2.5 py-1.5 text-[11px] font-medium text-(--skyra-accent) hover:bg-(--skyra-accent)/30 disabled:opacity-50"
             >
               <Upload size={12} aria-hidden="true" />
               Add Files
@@ -273,20 +281,12 @@ export function BatchSolveModal({ open, constellations, dsos, onClose }: BatchSo
               <button
                 type="button"
                 onClick={handleExportCsv}
-                className="inline-flex items-center gap-1 rounded-lg bg-(--skyra-surface-hover)/50 px-2.5 py-1.5 text-[11px] font-medium text-(--skyra-text-primary) hover:bg-(--skyra-surface-hover)"
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-(--skyra-surface-hover)/50 px-2.5 py-1.5 text-[11px] font-medium text-(--skyra-text-primary) hover:bg-(--skyra-surface-hover)"
               >
                 <Download size={12} aria-hidden="true" />
                 Summary CSV
               </button>
             )}
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close Batch Auto-Tagger"
-              className="rounded-lg p-1.5 text-(--skyra-text-muted) hover:bg-(--skyra-surface-hover) hover:text-(--skyra-text-primary)"
-            >
-              <X size={15} aria-hidden="true" />
-            </button>
           </div>
         </div>
 

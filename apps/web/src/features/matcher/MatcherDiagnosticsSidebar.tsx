@@ -18,6 +18,7 @@ import type { PhotoOverlayRenderOptions } from "@skyra/sky-engine";
 import { HudButton } from "@skyra/ui";
 import {
   Check,
+  Cloud,
   Compass,
   Crosshair,
   Eye,
@@ -27,6 +28,7 @@ import {
   SquareDashedMousePointer,
   Trash2
 } from "lucide-react";
+import { hasCloudSolverConfigured } from "../../lib/apiClient.ts";
 import type { PlateIndexSource } from "../../workers/plateSolverProtocol.ts";
 import type { HorizonMaskMode, PlateFovHintMode, PlateSolveStatus } from "../../hooks/usePlateSolver.ts";
 import type { SearchableTarget } from "../sky-hud/SearchPanel.tsx";
@@ -50,6 +52,9 @@ import { WcsExportBar } from "./WcsExportBar.tsx";
 
 export interface MatcherDiagnosticsSidebarProps {
   readonly status: PlateSolveStatus;
+  readonly solvedOn?: "local" | "cloud" | null;
+  readonly cloudPayloadBytes?: number | null;
+  readonly autoCloudFallback?: boolean;
   readonly photoName: string;
   readonly isFits: boolean;
   readonly imageElement: HTMLImageElement | null;
@@ -90,6 +95,8 @@ export interface MatcherDiagnosticsSidebarProps {
   readonly onChangeChannelMode: (mode: ExtractionChannelMode) => void;
   readonly onToggleDeepIndex: () => void;
   readonly onDeepSearch?: () => void;
+  readonly onCloudSolve?: () => void;
+  readonly onToggleAutoCloudFallback?: (enabled: boolean) => void;
   readonly onCheckPlanetsAtCurrentTime: () => void;
   readonly onJumpAndClose: () => void;
   readonly onToggleOverlay: () => void;
@@ -128,6 +135,9 @@ const HORIZON_MASK_PRESETS: readonly HorizonMaskMode[] = ["auto", 0, 15, 25, 35,
 export function MatcherDiagnosticsSidebar(props: MatcherDiagnosticsSidebarProps) {
   const {
     status,
+    solvedOn = null,
+    cloudPayloadBytes = null,
+    autoCloudFallback = true,
     photoName,
     isFits,
     imageElement,
@@ -168,6 +178,8 @@ export function MatcherDiagnosticsSidebar(props: MatcherDiagnosticsSidebarProps)
     onChangeChannelMode,
     onToggleDeepIndex,
     onDeepSearch,
+    onCloudSolve,
+    onToggleAutoCloudFallback,
     onCheckPlanetsAtCurrentTime,
     onJumpAndClose,
     onToggleOverlay,
@@ -194,6 +206,7 @@ export function MatcherDiagnosticsSidebar(props: MatcherDiagnosticsSidebarProps)
     status === "loading-tycho" ||
     status === "indexing" ||
     status === "solving" ||
+    status === "cloud-solving" ||
     status === "projecting";
 
   const confidenceBadge = solution ? CONFIDENCE_BADGE[solution.confidenceTier] : null;
@@ -498,9 +511,24 @@ export function MatcherDiagnosticsSidebar(props: MatcherDiagnosticsSidebarProps)
               <span className="text-[10px] uppercase tracking-[0.05em] text-(--skyra-text-muted)">
                 Model & Index
               </span>
-              <span className="font-medium tabular-nums text-(--skyra-text-secondary)">
-                {formatProjectionLabel(solution)} · {formatIndexSourceLabel(solution.indexSource ?? indexSource)}
-                {isFits ? " · FITS" : ""}
+              <span className="flex items-center gap-1.5 font-medium tabular-nums text-(--skyra-text-secondary)">
+                {solvedOn === "cloud" && (
+                  <span
+                    data-tip={
+                      cloudPayloadBytes
+                        ? `Solved via Skyra Cloud using ${(cloudPayloadBytes / 1024).toFixed(1)} KB star-list payload`
+                        : "Solved via Skyra Cloud"
+                    }
+                    className="inline-flex items-center gap-1 rounded bg-sky-400/18 px-1.5 py-0.5 text-[9.5px] font-semibold text-sky-200"
+                  >
+                    <Cloud size={10} strokeWidth={1.7} aria-hidden="true" />
+                    Cloud{cloudPayloadBytes ? ` · ${(cloudPayloadBytes / 1024).toFixed(0)}KB` : ""}
+                  </span>
+                )}
+                <span>
+                  {formatProjectionLabel(solution)} · {formatIndexSourceLabel(solution.indexSource ?? indexSource)}
+                  {isFits ? " · FITS" : ""}
+                </span>
               </span>
             </div>
           </div>
@@ -633,6 +661,18 @@ export function MatcherDiagnosticsSidebar(props: MatcherDiagnosticsSidebarProps)
                   {deepSearch ? "Re-run Deep Search (35s)" : "Deep Search (35s)"}
                 </button>
               )}
+              {onCloudSolve && hasCloudSolverConfigured() && extraction && extraction.stars.length >= 5 && (
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={onCloudSolve}
+                  data-tip="Send only the ~20 KB extracted star coordinates to Skyra Cloud (no photo uploaded, 0 MB packs downloaded)"
+                  className="inline-flex items-center gap-1 rounded-lg bg-sky-500/20 px-2.5 py-1 text-[11px] font-medium text-sky-200 transition-colors hover:bg-sky-500/30 disabled:opacity-50"
+                >
+                  <Cloud size={12} strokeWidth={1.6} aria-hidden="true" />
+                  Cloud Solve (~20 KB)
+                </button>
+              )}
             </div>
           )}
           <p className="mt-2 text-[11px] text-(--skyra-text-muted)">
@@ -725,7 +765,11 @@ export function MatcherDiagnosticsSidebar(props: MatcherDiagnosticsSidebarProps)
         />
       )}
 
-      <TelescopePacksSection {...(onPacksChanged ? { onPacksChanged } : {})} />
+      <TelescopePacksSection
+        autoCloudFallback={autoCloudFallback}
+        {...(onToggleAutoCloudFallback ? { onToggleAutoCloudFallback } : {})}
+        {...(onPacksChanged ? { onPacksChanged } : {})}
+      />
 
       {solution && <ExternalSurveyLinks solution={solution} />}
     </div>
