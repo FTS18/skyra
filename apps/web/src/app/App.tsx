@@ -384,12 +384,15 @@ export function App() {
     if (photoFootprintActive) {
       setSolvedPhotoFootprint(plateSolver.solution.projection);
     }
-    void saveSolveToHistory(
-      plateSolver.photoName ?? "skyra-photo",
-      plateSolver.solution,
-      plateSolver.imageElement
-    ).then(setSolveHistory);
-  }, [plateSolver.imageElement, plateSolver.photoName, plateSolver.solution, setSolvedPhotoFootprint, setSolvedPhotoOverlay]);
+    if (!plateSolver.isRestored) {
+      void saveSolveToHistory(
+        plateSolver.photoName ?? "skyra-photo",
+        plateSolver.solution,
+        plateSolver.imageElement,
+        plateSolver.extraction
+      ).then(setSolveHistory);
+    }
+  }, [plateSolver.extraction, plateSolver.imageElement, plateSolver.isRestored, plateSolver.photoName, plateSolver.solution, setSolvedPhotoFootprint, setSolvedPhotoOverlay]);
 
   const ephemerisMinuteBucket = Math.floor(telemetry.simulationTimeMs / 60_000);
   const indiaMode = useMemo(
@@ -2074,6 +2077,12 @@ export function App() {
         onApplySite={handleApplyMatcherSite}
         onApplyTimeAndSite={handleApplyMatcherTimeAndSite}
         onJumpHistoryEntry={handleJumpHistoryEntry}
+        onOpenHistoryEntry={(entry) => {
+          void plateSolver.openHistoryEntry(entry);
+        }}
+        onAnalyzeGalleryPlate={(plate) => {
+          void plateSolver.openGalleryPlate(plate);
+        }}
         onDeleteHistoryEntry={handleDeleteHistoryEntry}
         onClearPhoto={handleClearSolvedPhoto}
         onPacksChanged={plateSolver.invalidateExternalPacks}

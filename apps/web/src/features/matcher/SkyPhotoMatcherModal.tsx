@@ -37,6 +37,7 @@ import { hasCloudSolverConfigured, type SolveExecutionMode } from "../../lib/api
 import type { PlateIndexSource } from "../../workers/plateSolverProtocol.ts";
 import type { HorizonMaskMode, PlateFovHintMode, PlateSolveStatus } from "../../hooks/usePlateSolver.ts";
 import type { SearchableTarget } from "../sky-hud/SearchPanel.tsx";
+import type { GalleryPlateView } from "../../lib/galleryClient.ts";
 import { GalleryModal } from "../gallery/GalleryModal.tsx";
 import { PublishToGalleryModal } from "../gallery/PublishToGalleryModal.tsx";
 import { BatchSolveModal } from "./BatchSolveModal.tsx";
@@ -117,6 +118,8 @@ export interface SkyPhotoMatcherModalProps {
   readonly onApplySite: (loc: ObserverLocation, label: string) => void;
   readonly onApplyTimeAndSite: (utcTimeMs: number, loc: ObserverLocation, label: string) => void;
   readonly onJumpHistoryEntry: (entry: SolveHistoryEntry) => void;
+  readonly onOpenHistoryEntry?: (entry: SolveHistoryEntry) => void;
+  readonly onAnalyzeGalleryPlate?: (plate: GalleryPlateView) => void;
   readonly onDeleteHistoryEntry: (id: string) => void;
   readonly onClearPhoto: () => void;
   readonly onPacksChanged?: () => void;
@@ -207,6 +210,8 @@ export function SkyPhotoMatcherModal(props: SkyPhotoMatcherModalProps) {
     onApplySite,
     onApplyTimeAndSite,
     onJumpHistoryEntry,
+    onOpenHistoryEntry,
+    onAnalyzeGalleryPlate,
     onDeleteHistoryEntry,
     onClearPhoto,
     onPacksChanged
@@ -462,6 +467,7 @@ export function SkyPhotoMatcherModal(props: SkyPhotoMatcherModalProps) {
               </div>
               <SolveHistoryStrip
                 entries={solveHistory}
+                {...(onOpenHistoryEntry ? { onOpenEntry: onOpenHistoryEntry } : {})}
                 onJumpEntry={onJumpHistoryEntry}
                 onDeleteEntry={onDeleteHistoryEntry}
               />
@@ -679,6 +685,8 @@ export function SkyPhotoMatcherModal(props: SkyPhotoMatcherModalProps) {
             (publishTicket || (extraction && extraction.stars.length >= 12))
         )}
         onDeleteLocalEntry={onDeleteHistoryEntry}
+        {...(onOpenHistoryEntry ? { onAnalyzeLocalEntry: onOpenHistoryEntry } : {})}
+        {...(onAnalyzeGalleryPlate ? { onAnalyzeGalleryPlate } : {})}
         onOpenPublishActive={() => {
           setPublishOpen(true);
         }}

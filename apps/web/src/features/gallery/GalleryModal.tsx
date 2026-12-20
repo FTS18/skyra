@@ -1,4 +1,4 @@
-import { Compass, Copy, Flag, Globe, HardDrive, Lock, LogOut, Search, Trash2, Upload, User, X } from "lucide-react";
+import { Compass, Copy, Flag, Globe, HardDrive, Lock, LogOut, ScanSearch, Search, Trash2, Upload, User, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import {
   isFirebaseAuthConfigured,
@@ -30,6 +30,8 @@ export interface GalleryModalProps {
   readonly activePhotoName?: string | null;
   readonly activeCanPublish?: boolean;
   readonly onDeleteLocalEntry?: (id: string) => void;
+  readonly onAnalyzeLocalEntry?: (entry: SolveHistoryEntry) => void;
+  readonly onAnalyzeGalleryPlate?: (plate: GalleryPlateView) => void;
   readonly onOpenPublishActive?: () => void;
   readonly onClose: () => void;
   readonly onJumpToCoords?: (raHours: number, decDeg: number, fovDeg: number, label: string) => void;
@@ -41,6 +43,8 @@ export function GalleryModal({
   activePhotoName = null,
   activeCanPublish = false,
   onDeleteLocalEntry,
+  onAnalyzeLocalEntry,
+  onAnalyzeGalleryPlate,
   onOpenPublishActive,
   onClose,
   onJumpToCoords
@@ -302,6 +306,19 @@ export function GalleryModal({
                   Back
                 </button>
                 <div className="flex flex-wrap items-center gap-1.5">
+                  {onAnalyzeGalleryPlate && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onAnalyzeGalleryPlate(selected);
+                        onClose();
+                      }}
+                      className="inline-flex items-center gap-1 rounded-md bg-emerald-500/20 px-2.5 py-1 text-[11px] font-medium text-emerald-100 hover:bg-emerald-500/30"
+                    >
+                      <ScanSearch size={12} aria-hidden="true" />
+                      Analyze Plate
+                    </button>
+                  )}
                   {onJumpToCoords && (
                     <button
                       type="button"
@@ -489,22 +506,38 @@ export function GalleryModal({
                     {localHistory.map((entry) => (
                       <div
                         key={entry.id}
-                        className="flex flex-col overflow-hidden rounded-xl bg-(--skyra-surface-hover)/25 text-left"
+                        className="flex flex-col overflow-hidden rounded-xl bg-(--skyra-surface-hover)/25 text-left transition-colors hover:bg-(--skyra-surface-hover)/40"
                       >
-                        {entry.thumbnailUrl ? (
-                          <img
-                            src={entry.thumbnailUrl}
-                            alt={entry.photoName}
-                            loading="lazy"
-                            className="h-32 w-full bg-[#050810] object-cover"
-                          />
-                        ) : (
-                          <div className="flex h-32 w-full items-center justify-center bg-[#050810] text-[11px] text-(--skyra-text-muted)">
-                            FITS Plate
-                          </div>
-                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onAnalyzeLocalEntry?.(entry);
+                            onClose();
+                          }}
+                          className="text-left"
+                        >
+                          {entry.thumbnailUrl ? (
+                            <img
+                              src={entry.thumbnailUrl}
+                              alt={entry.photoName}
+                              loading="lazy"
+                              className="h-32 w-full bg-[#050810] object-cover"
+                            />
+                          ) : (
+                            <div className="flex h-32 w-full items-center justify-center bg-[#050810] text-[11px] text-(--skyra-text-muted)">
+                              FITS Plate
+                            </div>
+                          )}
+                        </button>
                         <div className="flex flex-1 flex-col justify-between gap-1.5 p-2">
-                          <div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onAnalyzeLocalEntry?.(entry);
+                              onClose();
+                            }}
+                            className="text-left"
+                          >
                             <div className="flex items-center justify-between gap-1">
                               <span className="truncate text-xs font-medium text-(--skyra-text-primary)">{entry.photoName}</span>
                               <span className="shrink-0 rounded bg-(--skyra-bg-canvas)/70 px-1.5 py-0.5 text-[9px] uppercase text-(--skyra-text-muted)">
@@ -514,8 +547,21 @@ export function GalleryModal({
                             <div className="mt-0.5 text-[10px] tabular-nums text-(--skyra-text-muted)">
                               {formatRaHms(entry.centerRaHours)} · {formatDecDms(entry.centerDecDeg)} · {entry.fovWidthDeg.toFixed(1)}°
                             </div>
-                          </div>
+                          </button>
                           <div className="flex items-center justify-end gap-1 pt-0.5">
+                            {onAnalyzeLocalEntry && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onAnalyzeLocalEntry(entry);
+                                  onClose();
+                                }}
+                                className="inline-flex items-center gap-1 rounded bg-emerald-500/20 px-2 py-0.5 text-[10px] text-emerald-100 hover:bg-emerald-500/30"
+                              >
+                                <ScanSearch size={10} aria-hidden="true" />
+                                Analyze
+                              </button>
+                            )}
                             {onJumpToCoords && (
                               <button
                                 type="button"

@@ -23,7 +23,7 @@ export interface DecodedPhotoBuffer {
 export const DEFAULT_DECODE_DIMENSION_PX = 1280;
 export const HIGH_RES_DECODE_DIMENSION_PX = 2048;
 
-function loadImageElement(src: string): Promise<HTMLImageElement> {
+export function loadImageElement(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => {

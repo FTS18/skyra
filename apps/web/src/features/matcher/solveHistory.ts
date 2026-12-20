@@ -1,7 +1,9 @@
 import {
   computePixelScaleArcsec,
   formatFitsWcsHeader,
+  type PlateIndexKind,
   type PlateSolveSolution,
+  type StarExtractionResult,
   type UnmatchedTransient
 } from "@skyra/astro-core";
 
@@ -17,10 +19,17 @@ export interface SolveHistoryEntry {
   readonly fovHeightDeg: number;
   readonly pixelScaleArcsec: number;
   readonly rollDeg: number;
+  readonly parity?: 1 | -1;
+  readonly matchedInliers?: number;
+  readonly logOddsScore?: number;
+  readonly indexSource?: PlateIndexKind;
   readonly residualRmsPx: number;
   readonly wcsHeader: string;
   readonly thumbnailUrl: string | null;
+  readonly analysisImageUrl?: string | null;
   readonly unmatchedTransients?: readonly UnmatchedTransient[];
+  readonly savedSolution?: PlateSolveSolution;
+  readonly savedExtraction?: StarExtractionResult;
 }
 
 const DB_NAME = "skyra-solve-history";
@@ -50,11 +59,15 @@ function openHistoryDb(): Promise<IDBDatabase> {
   });
 }
 
-function makeThumbnailDataUrl(image: HTMLImageElement | null): string | null {
+function makeScaledDataUrl(
+  image: HTMLImageElement | null,
+  maxWidth: number,
+  mime: string,
+  quality: number
+): string | null {
   if (!image || image.naturalWidth <= 0 || image.naturalHeight <= 0) return null;
   try {
-    const maxW = 160;
-    const scale = Math.min(1, maxW / image.naturalWidth);
+    const scale = Math.min(1, maxWidth / image.naturalWidth);
     const w = Math.max(32, Math.round(image.naturalWidth * scale));
     const h = Math.max(24, Math.round(image.naturalHeight * scale));
     const c = document.createElement("canvas");
@@ -63,10 +76,20 @@ function makeThumbnailDataUrl(image: HTMLImageElement | null): string | null {
     const ctx = c.getContext("2d");
     if (!ctx) return null;
     ctx.drawImage(image, 0, 0, w, h);
-    return c.toDataURL("image/jpeg", 0.72);
+    return c.toDataURL(mime, quality);
   } catch {
     return null;
   }
+}
+
+function compactExtractionForHistory(
+  extraction: StarExtractionResult | null | undefined
+): StarExtractionResult | undefined {
+  if (!extraction || extraction.stars.length === 0) return undefined;
+  return {
+    ...extraction,
+    stars: extraction.stars.slice(0, 180)
+  };
 }
 
 export async function loadSolveHistory(): Promise<SolveHistoryEntry[]> {
@@ -95,10 +118,13 @@ export async function loadSolveHistory(): Promise<SolveHistoryEntry[]> {
 export async function saveSolveToHistory(
   photoName: string,
   solution: PlateSolveSolution,
-  image: HTMLImageElement | null
+  image: HTMLImageElement | null,
+  extraction?: StarExtractionResult | null
 ): Promise<SolveHistoryEntry[]> {
+  const id = `${photoName}-${String(Math.round(solution.centerRaHours * 1000))}-${String(Math.round(solution.centerDecDeg * 100))}`;
+  const compactExtraction = compactExtractionForHistory(extraction);
   const entry: SolveHistoryEntry = {
-    id: `${photoName}-${String(Math.round(solution.centerRaHours * 1000))}-${String(Math.round(solution.centerDecDeg * 100))}`,
+    id,
     savedAtMs: Date.now(),
     photoName,
     width: solution.projection.width,
@@ -109,10 +135,17 @@ export async function saveSolveToHistory(
     fovHeightDeg: solution.fovHeightDeg,
     pixelScaleArcsec: computePixelScaleArcsec(solution),
     rollDeg: solution.rollDeg,
+    parity: solution.parity,
+    matchedInliers: solution.matchedInliers,
+    logOddsScore: solution.logOddsScore,
+    ...(solution.indexSource ? { indexSource: solution.indexSource } : {}),
     residualRmsPx: solution.residualRmsPx,
     wcsHeader: formatFitsWcsHeader(solution, photoName),
-    thumbnailUrl: makeThumbnailDataUrl(image),
-    unmatchedTransients: solution.unmatchedTransients ?? []
+    thumbnailUrl: makeScaledDataUrl(image, 160, "image/jpeg", 0.72),
+    analysisImageUrl: makeScaledDataUrl(image, 1280, "image/webp", 0.8),
+    unmatchedTransients: solution.unmatchedTransients ?? [],
+    savedSolution: solution,
+    ...(compactExtraction ? { savedExtraction: compactExtraction } : {})
   };
   try {
     const db = await openHistoryDb();

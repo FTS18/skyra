@@ -10,6 +10,7 @@ import {
   type OverlayDsoInput,
   type PhotoOverlayAnnotations,
   type PlateFovHintSource,
+  type PlateIndexKind,
   type PlateParityMode,
   type PlateSolveFailureReason,
   type PlateSolveSolution,
@@ -22,6 +23,13 @@ import {
   setSolverMode,
   type SolveExecutionMode
 } from "../lib/apiClient.ts";
+import { getFirebaseIdToken } from "../lib/firebaseAuth.ts";
+import { resolveGalleryMediaUrl, type GalleryPlateView } from "../lib/galleryClient.ts";
+import {
+  reconstructPlateSolution,
+  renderFallbackPlateCanvasUrl
+} from "../features/matcher/reconstructPlateSolution.ts";
+import type { SolveHistoryEntry } from "../features/matcher/solveHistory.ts";
 import { prewarmCloudSolver, requestCloudPlateSolve } from "../lib/cloudSolveClient.ts";
 import { getInstalledTychoPackIds, getPlatePackBaseUrl } from "../lib/platePackStore.ts";
 import type {
@@ -34,6 +42,7 @@ import {
   decodeSourcePhoto,
   DEFAULT_DECODE_DIMENSION_PX,
   HIGH_RES_DECODE_DIMENSION_PX,
+  loadImageElement,
   type DecodedPhotoBuffer
 } from "./platePhotoDecode.ts";
 
@@ -87,6 +96,7 @@ export interface PlateSolverState {
   readonly annotations: PhotoOverlayAnnotations | null;
   readonly failureReason: PlateSolveFailureReason | null;
   readonly errorMessage: string | null;
+  readonly isRestored?: boolean;
 }
 
 export interface UsePlateSolverOptions {
@@ -133,8 +143,31 @@ const INITIAL_STATE: PlateSolverState = {
   solution: null,
   annotations: null,
   failureReason: null,
-  errorMessage: null
+  errorMessage: null,
+  isRestored: false
 };
+
+const VALID_PLATE_INDEXES = new Set<PlateIndexKind>([
+  "wide",
+  "mid",
+  "deep",
+  "gaia_03",
+  "tycho_05",
+  "tycho_10",
+  "tycho_20",
+  "core",
+  "runtime"
+]);
+
+function normalizePlateIndexSource(raw: string | undefined): PlateIndexKind | undefined {
+  if (!raw) return undefined;
+  return VALID_PLATE_INDEXES.has(raw as PlateIndexKind) ? (raw as PlateIndexKind) : undefined;
+}
+
+function toPlateIndexSource(kind: PlateIndexKind | undefined): PlateIndexSource | null {
+  if (!kind || kind === "core" || kind === "runtime") return null;
+  return kind;
+}
 
 function resolveCatalogUrls(): {
   readonly wideIndexUrl: string;
@@ -207,6 +240,7 @@ export function usePlateSolver(options: UsePlateSolverOptions) {
   const optionsRef = useRef(options);
   optionsRef.current = options;
   const cachedPhotoRef = useRef<DecodedPhotoBuffer | null>(null);
+  const restoredObjectUrlRef = useRef<string | null>(null);
   const activeRequestIdRef = useRef(0);
   const activeDecodeTokenRef = useRef(0);
   const autoRetriedHighResRef = useRef(false);
@@ -696,6 +730,7 @@ export function usePlateSolver(options: UsePlateSolverOptions) {
         cloudPayloadBytes: null,
         photoName: typeof source === "string" ? (label ?? "Skyra Sky Snapshot") : source.name,
         sourceListInfo: null,
+        isRestored: false,
         decodeMaxDimPx: DEFAULT_DECODE_DIMENSION_PX,
         excludeRects: [],
         useDeepIndex: false,
@@ -720,6 +755,10 @@ export function usePlateSolver(options: UsePlateSolverOptions) {
         const prevDecoded = cachedPhotoRef.current;
         if (prevDecoded?.isObjectUrl) {
           URL.revokeObjectURL(prevDecoded.previewUrl);
+        }
+        if (restoredObjectUrlRef.current) {
+          URL.revokeObjectURL(restoredObjectUrlRef.current);
+          restoredObjectUrlRef.current = null;
         }
         cachedPhotoRef.current = decoded;
         const planetsTimeMs =
@@ -801,6 +840,7 @@ export function usePlateSolver(options: UsePlateSolverOptions) {
         cloudPayloadBytes: null,
         photoName: file.name,
         sourceListInfo: { payloadBytes: file.size, format: file.name.toLowerCase().endsWith(".json") ? "json" : "csv", inferredDimensions: false },
+        isRestored: false,
         solution: null,
         annotations: null,
         extraction: null,
@@ -1022,6 +1062,173 @@ export function usePlateSolver(options: UsePlateSolverOptions) {
     workerRef.current?.postMessage({ type: "INVALIDATE_PACKS" } satisfies PlateSolverWorkerRequest);
   }, []);
 
+  const openHistoryEntry = useCallback(async (entry: SolveHistoryEntry): Promise<void> => {
+    const decodeToken = activeDecodeTokenRef.current + 1;
+    activeDecodeTokenRef.current = decodeToken;
+    activeRequestIdRef.current += 1;
+    autoRetriedHighResRef.current = false;
+    cloudAbortRef.current?.abort();
+
+    const prevCached = cachedPhotoRef.current;
+    if (prevCached?.isObjectUrl) URL.revokeObjectURL(prevCached.previewUrl);
+    cachedPhotoRef.current = null;
+    if (restoredObjectUrlRef.current) {
+      URL.revokeObjectURL(restoredObjectUrlRef.current);
+      restoredObjectUrlRef.current = null;
+    }
+
+    const srcUrl =
+      entry.analysisImageUrl ??
+      entry.thumbnailUrl ??
+      renderFallbackPlateCanvasUrl(entry.width || 1280, entry.height || 960);
+    const img = await loadImageElement(srcUrl).catch(() => null);
+    if (decodeToken !== activeDecodeTokenRef.current) return;
+
+    const solution =
+      entry.savedSolution ??
+      reconstructPlateSolution({
+        centerRaHours: entry.centerRaHours,
+        centerDecDeg: entry.centerDecDeg,
+        fovWidthDeg: entry.fovWidthDeg,
+        fovHeightDeg: entry.fovHeightDeg,
+        rollDeg: entry.rollDeg,
+        parity: entry.parity ?? 1,
+        width: entry.width,
+        height: entry.height,
+        matchedInliers: entry.matchedInliers ?? 16,
+        logOddsScore: entry.logOddsScore ?? 60,
+        residualRmsPx: entry.residualRmsPx,
+        ...(entry.indexSource ? { indexSource: entry.indexSource } : {}),
+        ...(entry.unmatchedTransients ? { unmatchedTransients: entry.unmatchedTransients } : {})
+      });
+    const annotations = projectOverlayAnnotations(
+      solution.projection,
+      optionsRef.current.getConstellations(),
+      optionsRef.current.getDsos(),
+      42
+    );
+
+    setState((curr) => ({
+      ...INITIAL_STATE,
+      solveMode: curr.solveMode,
+      indexReady: curr.indexReady,
+      indexQuadCount: curr.indexQuadCount,
+      indexStarCount: curr.indexStarCount,
+      indexSource: toPlateIndexSource(solution.indexSource ?? entry.indexSource) ?? curr.indexSource,
+      status: "solved",
+      solvedOn: "local",
+      photoName: entry.photoName,
+      previewUrl: img ? srcUrl : null,
+      imageElement: img,
+      width: solution.projection.width,
+      height: solution.projection.height,
+      parityMode: solution.parity === -1 ? "mirrored" : "normal",
+      extraction: entry.savedExtraction ?? null,
+      solution,
+      annotations,
+      isRestored: true
+    }));
+  }, []);
+
+  const openGalleryPlate = useCallback(async (plate: GalleryPlateView): Promise<void> => {
+    const decodeToken = activeDecodeTokenRef.current + 1;
+    activeDecodeTokenRef.current = decodeToken;
+    activeRequestIdRef.current += 1;
+    autoRetriedHighResRef.current = false;
+    cloudAbortRef.current?.abort();
+
+    const prevCached = cachedPhotoRef.current;
+    if (prevCached?.isObjectUrl) URL.revokeObjectURL(prevCached.previewUrl);
+    cachedPhotoRef.current = null;
+    if (restoredObjectUrlRef.current) {
+      URL.revokeObjectURL(restoredObjectUrlRef.current);
+      restoredObjectUrlRef.current = null;
+    }
+
+    setState((prev) => ({
+      ...prev,
+      status: "decoding",
+      photoName: plate.title,
+      errorMessage: null
+    }));
+
+    const mediaUrl = resolveGalleryMediaUrl(plate.displayUrl);
+    let objectUrl: string | null = null;
+    try {
+      const headers: Record<string, string> = {};
+      if (plate.visibility === "private") {
+        const token = await getFirebaseIdToken();
+        if (token) headers["Authorization"] = `Bearer ${token}`;
+      }
+      const res = await fetch(mediaUrl, { headers, signal: AbortSignal.timeout(20_000) });
+      if (!res.ok) throw new Error(`Could not load gallery plate image (${String(res.status)}).`);
+      const blob = await res.blob();
+      objectUrl = URL.createObjectURL(blob);
+    } catch {
+      objectUrl = null;
+    }
+
+    if (decodeToken !== activeDecodeTokenRef.current) {
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      return;
+    }
+
+    const finalUrl = objectUrl ?? mediaUrl;
+    const img = await loadImageElement(finalUrl).catch(() => null);
+    if (decodeToken !== activeDecodeTokenRef.current) {
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      return;
+    }
+    if (objectUrl) {
+      restoredObjectUrlRef.current = objectUrl;
+    }
+
+    const imgW = img?.naturalWidth || 1280;
+    const aspect = plate.fovWDeg > 0 && plate.fovHDeg > 0 ? plate.fovWDeg / plate.fovHDeg : 4 / 3;
+    const imgH = img?.naturalHeight || Math.max(240, Math.round(imgW / aspect));
+    const idxKind = normalizePlateIndexSource(plate.indexSource);
+    const solution = reconstructPlateSolution({
+      centerRaHours: plate.raDeg / 15,
+      centerDecDeg: plate.decDeg,
+      fovWidthDeg: plate.fovWDeg,
+      fovHeightDeg: plate.fovHDeg,
+      rollDeg: plate.rollDeg,
+      parity: plate.parity,
+      width: imgW,
+      height: imgH,
+      matchedInliers: plate.matchedInliers,
+      logOddsScore: plate.logOddsScore,
+      residualRmsPx: plate.residualRmsPx,
+      ...(idxKind ? { indexSource: idxKind } : {})
+    });
+    const annotations = projectOverlayAnnotations(
+      solution.projection,
+      optionsRef.current.getConstellations(),
+      optionsRef.current.getDsos(),
+      42
+    );
+
+    setState((curr) => ({
+      ...INITIAL_STATE,
+      solveMode: curr.solveMode,
+      indexReady: curr.indexReady,
+      indexQuadCount: curr.indexQuadCount,
+      indexStarCount: curr.indexStarCount,
+      indexSource: toPlateIndexSource(idxKind) ?? curr.indexSource,
+      status: "solved",
+      solvedOn: "cloud",
+      photoName: plate.title,
+      previewUrl: img ? finalUrl : null,
+      imageElement: img,
+      width: imgW,
+      height: imgH,
+      parityMode: plate.parity === -1 ? "mirrored" : "normal",
+      solution,
+      annotations,
+      isRestored: true
+    }));
+  }, []);
+
   const clearPhoto = useCallback(() => {
     activeDecodeTokenRef.current += 1;
     activeRequestIdRef.current += 1;
@@ -1032,6 +1239,10 @@ export function usePlateSolver(options: UsePlateSolverOptions) {
       URL.revokeObjectURL(prev.previewUrl);
     }
     cachedPhotoRef.current = null;
+    if (restoredObjectUrlRef.current) {
+      URL.revokeObjectURL(restoredObjectUrlRef.current);
+      restoredObjectUrlRef.current = null;
+    }
     setState((curr) => ({
       ...INITIAL_STATE,
       solveMode: curr.solveMode,
@@ -1050,6 +1261,10 @@ export function usePlateSolver(options: UsePlateSolverOptions) {
         URL.revokeObjectURL(prev.previewUrl);
       }
       cachedPhotoRef.current = null;
+      if (restoredObjectUrlRef.current) {
+        URL.revokeObjectURL(restoredObjectUrlRef.current);
+        restoredObjectUrlRef.current = null;
+      }
       workerRef.current?.terminate();
       workerRef.current = null;
     };
@@ -1072,6 +1287,8 @@ export function usePlateSolver(options: UsePlateSolverOptions) {
     changeSolveMode,
     retryWithPlanetsTimestamp,
     invalidateExternalPacks,
+    openHistoryEntry,
+    openGalleryPlate,
     clearPhoto
   };
 }
