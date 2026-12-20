@@ -11,7 +11,8 @@ export function computeStarLimitingMagnitude(
   magOffset = 0
 ): number {
   const zoomGain = Math.max(0, Math.min(6.2, Math.log2(68 / Math.max(fovDeg, 0.05)) * 1.45));
-  const baseLimit = 6.8 + (4.0 - 6.8) * bortleFactor;
+  const clampedBortle = Math.max(0, Math.min(1, bortleFactor));
+  const baseLimit = 7.1 + (3.65 - 7.1) * Math.pow(clampedBortle, 1.15);
   return baseLimit + magOffset + zoomGain - daylightFade * 6.5;
 }
 

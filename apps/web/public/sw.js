@@ -1,6 +1,6 @@
-const CACHE_NAME = "skyra-offline-v7";
-const REMOTE_MEDIA_CACHE = "skyra-remote-media-v1";
-const MAX_REMOTE_MEDIA_ENTRIES = 180;
+const CACHE_NAME = "skyra-offline-v9";
+const REMOTE_MEDIA_CACHE = "skyra-remote-media-v2";
+const MAX_REMOTE_MEDIA_ENTRIES = 60;
 const CORE_SHELL_ASSETS = [
   "./",
   "./manifest.webmanifest",
@@ -19,6 +19,18 @@ const CORE_SHELL_ASSETS = [
   "./data/textures/moon.webp",
   "./data/textures/saturn_ring.png"
 ];
+
+function safeCachePut(cacheName, request, response, afterPut) {
+  caches
+    .open(cacheName)
+    .then((cache) => cache.put(request, response))
+    .then(() => {
+      if (afterPut) afterPut();
+    })
+    .catch(() => {
+      // Ignore QuotaExceededError / evicted cache failures so fetches stay resilient.
+    });
+}
 
 function isCacheableRemoteMedia(url) {
   return (
@@ -81,10 +93,11 @@ self.addEventListener("fetch", (event) => {
         const cached = await cache.match(request);
         if (cached) return cached;
         const response = await fetch(request);
-        if (response.ok || response.type === "opaque") {
-          void cache.put(request, response.clone()).then(() =>
-            scheduleCachePrune(REMOTE_MEDIA_CACHE, MAX_REMOTE_MEDIA_ENTRIES)
-          );
+        // Only cache CORS-readable responses; opaque responses inflate Chromium quota estimates.
+        if (response.ok && response.type !== "opaque") {
+          safeCachePut(REMOTE_MEDIA_CACHE, request, response.clone(), () => {
+            scheduleCachePrune(REMOTE_MEDIA_CACHE, MAX_REMOTE_MEDIA_ENTRIES);
+          });
         }
         return response;
       })
@@ -99,13 +112,20 @@ self.addEventListener("fetch", (event) => {
       fetch(request)
         .then((res) => {
           if (res.ok) {
-            const copy = res.clone();
-            void caches.open(CACHE_NAME).then((c) => c.put(request, copy));
+            safeCachePut(CACHE_NAME, request, res.clone());
           }
           return res;
         })
         .catch(() => caches.match(request))
     );
+    return;
+  }
+
+  // Skip Cache API for multi-megabyte plate-solver binary indices and chunk parts to avoid duplicating quota.
+  if (
+    url.pathname.includes("/data/astrometry/") &&
+    (url.pathname.endsWith(".bin") || url.pathname.includes(".bin.part") || url.pathname.endsWith(".chunks.json"))
+  ) {
     return;
   }
 
@@ -119,8 +139,7 @@ self.addEventListener("fetch", (event) => {
       caches.match(request).then((cached) => {
         const networkPromise = fetch(request).then((res) => {
           if (res.ok) {
-            const copy = res.clone();
-            void caches.open(CACHE_NAME).then((c) => c.put(request, copy));
+            safeCachePut(CACHE_NAME, request, res.clone());
           }
           return res;
         });
@@ -135,8 +154,7 @@ self.addEventListener("fetch", (event) => {
       fetch(request)
         .then((res) => {
           if (res.ok) {
-            const copy = res.clone();
-            void caches.open(CACHE_NAME).then((c) => c.put(request, copy));
+            safeCachePut(CACHE_NAME, request, res.clone());
           }
           return res;
         })

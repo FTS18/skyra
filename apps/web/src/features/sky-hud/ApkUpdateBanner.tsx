@@ -1,23 +1,13 @@
 import { HudButton, HudPanel } from "@skyra/ui";
 import { ArrowUpCircle, X } from "lucide-react";
 import { useEffect, useState } from "react";
+import { checkForSkyraUpdate, compareSemver } from "../../lib/appUpdates.ts";
 import { triggerHaptic } from "../../lib/haptics.ts";
 
 interface CapacitorRuntimeWindow extends Window {
   readonly Capacitor?: {
     readonly isNativePlatform?: () => boolean;
   };
-}
-
-interface GithubReleaseAsset {
-  readonly name?: string;
-  readonly browser_download_url?: string;
-}
-
-interface GithubLatestRelease {
-  readonly tag_name?: string;
-  readonly html_url?: string;
-  readonly assets?: readonly GithubReleaseAsset[];
 }
 
 interface CachedUpdateCheck {
@@ -27,33 +17,10 @@ interface CachedUpdateCheck {
   readonly downloadUrl?: string;
 }
 
-interface RawReleaseManifest {
-  readonly tag?: string;
-  readonly downloadUrl?: string;
-}
-
 const UPDATE_CACHE_KEY = "skyra.apk_update_cache.v1";
 const UPDATE_DISMISS_KEY = "skyra.apk_update_dismissed.v1";
 const CHECK_COOLDOWN_MS = 6 * 60 * 60 * 1000;
 const ERROR_COOLDOWN_MS = 2 * 60 * 60 * 1000;
-const RAW_RELEASE_URL =
-  "https://raw.githubusercontent.com/FTS18/skyra/ephemeris-data/latest_release.json";
-const GITHUB_LATEST_URL = "https://api.github.com/repos/FTS18/skyra/releases/latest";
-
-function compareSemver(remoteTag: string, localVersion: string): number {
-  const parse = (raw: string): [number, number, number] => {
-    const clean = raw.trim().replace(/^v/i, "").split("-")[0] ?? "";
-    const [a = "0", b = "0", c = "0"] = clean.split(".");
-    return [Number.parseInt(a, 10) || 0, Number.parseInt(b, 10) || 0, Number.parseInt(c, 10) || 0];
-  };
-  const r = parse(remoteTag);
-  const l = parse(localVersion);
-  for (let i = 0; i < 3; i += 1) {
-    const diff = (r[i] ?? 0) - (l[i] ?? 0);
-    if (diff !== 0) return diff;
-  }
-  return 0;
-}
 
 /**
  * Checks GitHub Releases for newer persistently-signed APK updates when running natively on Android.
@@ -69,8 +36,8 @@ export function ApkUpdateBanner() {
     if (!cap?.isNativePlatform?.()) return;
 
     const currentVersion = __SKYRA_APP_VERSION__;
-    const tryApply = (tag: string, downloadUrl: string) => {
-      if (compareSemver(tag, currentVersion) <= 0) return;
+    const tryApply = (tag: string, downloadUrl: string, hasUpdate: boolean) => {
+      if (!hasUpdate) return;
       try {
         if (window.localStorage.getItem(UPDATE_DISMISS_KEY) === tag) return;
       } catch {
@@ -95,7 +62,7 @@ export function ApkUpdateBanner() {
           typeof cached.tag === "string" &&
           typeof cached.downloadUrl === "string"
         ) {
-          tryApply(cached.tag, cached.downloadUrl);
+          tryApply(cached.tag, cached.downloadUrl, compareSemver(cached.tag, currentVersion) > 0);
           return;
         }
       }
@@ -114,47 +81,9 @@ export function ApkUpdateBanner() {
       }
     };
 
-    const resolveLatestRelease = async (
-      signal: AbortSignal
-    ): Promise<{ readonly tag: string; readonly downloadUrl: string } | null> => {
-      // Prefer static CDN-cached JSON on ephemeris-data to avoid GitHub API 60/hr IP rate limits.
-      try {
-        const cdnRes = await fetch(RAW_RELEASE_URL, { cache: "no-store", signal });
-        if (cdnRes.ok) {
-          const manifest = (await cdnRes.json()) as RawReleaseManifest;
-          const tag = manifest.tag?.trim();
-          const downloadUrl = manifest.downloadUrl?.trim();
-          if (tag && downloadUrl) {
-            return { tag, downloadUrl };
-          }
-        }
-      } catch {
-        if (signal.aborted) return null;
-      }
-
-      const apiRes = await fetch(GITHUB_LATEST_URL, {
-        headers: { Accept: "application/vnd.github+json" },
-        signal
-      });
-      if (!apiRes.ok) return null;
-      const release = (await apiRes.json()) as GithubLatestRelease;
-      const tag = release.tag_name?.trim();
-      if (!tag) return null;
-      const apkAsset = release.assets?.find(
-        (a) => typeof a.name === "string" && a.name.toLowerCase().endsWith(".apk")
-      );
-      return {
-        tag,
-        downloadUrl:
-          apkAsset?.browser_download_url ??
-          release.html_url ??
-          "https://github.com/FTS18/skyra/releases/latest"
-      };
-    };
-
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      void resolveLatestRelease(controller.signal)
+      void checkForSkyraUpdate(currentVersion, controller.signal)
         .then((resolved) => {
           if (!resolved) {
             persistErrorCooldown();
@@ -172,7 +101,7 @@ export function ApkUpdateBanner() {
           } catch {
             // Ignore quota errors cleanly.
           }
-          tryApply(resolved.tag, resolved.downloadUrl);
+          tryApply(resolved.tag, resolved.downloadUrl, resolved.hasUpdate);
         })
         .catch(() => {
           if (!controller.signal.aborted) {

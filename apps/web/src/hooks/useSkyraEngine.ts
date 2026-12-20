@@ -25,6 +25,8 @@ import {
   spectralColorHex,
   unitCartesianToHorizontal,
   unitCartesianToRaDec,
+  type CameraProjectionModel,
+  type CartesianVec3,
   type CustomTargetEntry,
   type DecodedStarCatalog,
   type FramingConfig,
@@ -32,6 +34,8 @@ import {
   type NightAltitudeSample,
   type NightDarknessSummary,
   type ObserverLocation,
+  type OverlayConstellationInput,
+  type OverlayDsoInput,
   type PolarScopeAlignment,
   type QuaternionTuple,
   type SkyCultureMode,
@@ -52,6 +56,7 @@ import {
   type HorizonProfile,
   type NamedStarEntry,
   type OffscreenTargetGuide,
+  type PhotoOverlayRenderOptions,
   type SelectedSkyObject,
   type SkyViewMode
 } from "@skyra/sky-engine";
@@ -783,6 +788,62 @@ export function useSkyraEngine(
     engineRef.current?.setGroundMode(mode);
   }, []);
 
+  const setSolvedPhotoOverlay = useCallback(
+    (
+      image: CanvasImageSource | null,
+      model: CameraProjectionModel | null,
+      options: Partial<PhotoOverlayRenderOptions> | number = 0.6
+    ) => {
+      engineRef.current?.setSolvedPhotoOverlay(image, model, options);
+    },
+    []
+  );
+
+  const setSolvedPhotoOverlayOptions = useCallback((options: Partial<PhotoOverlayRenderOptions>) => {
+    engineRef.current?.setSolvedPhotoOverlayOptions(options);
+  }, []);
+
+  const setSolvedPhotoOverlayOpacity = useCallback((opacity: number) => {
+    engineRef.current?.setSolvedPhotoOverlayOpacity(opacity);
+  }, []);
+
+  const setSolvedPhotoFootprint = useCallback((model: CameraProjectionModel | null) => {
+    engineRef.current?.setSolvedPhotoFootprint(model);
+  }, []);
+
+  const unprojectClientPointToEq = useCallback(
+    (clientX: number, clientY: number): CartesianVec3 | null => {
+      return engineRef.current?.unprojectClientPointToEq(clientX, clientY) ?? null;
+    },
+    []
+  );
+
+  const captureSkySnapshotDataUrl = useCallback((): string | null => {
+    return engineRef.current?.captureSkySnapshotDataUrl() ?? null;
+  }, []);
+
+  const getPlateSolverConstellations = useCallback((): readonly OverlayConstellationInput[] => {
+    return (engineRef.current?.getConstellations() ?? []).map((item) => ({
+      id: item.id,
+      name: item.name,
+      center: item.center,
+      segments: item.segments
+    }));
+  }, []);
+
+  const getPlateSolverDsos = useCallback((): readonly OverlayDsoInput[] => {
+    return (engineRef.current?.getDsos() ?? []).map((item) => ({
+      id: item.id,
+      name: item.name,
+      dsoType: item.dsoType,
+      ...(item.dim ? { dim: item.dim } : {}),
+      magnitude: item.magnitude,
+      raHours: item.raHours,
+      decDeg: item.decDeg,
+      unitPosition: item.unitPosition
+    }));
+  }, []);
+
   const getUpcomingEvents = useCallback((): readonly UpcomingAstroEvent[] => {
     return getUpcomingAstroEvents(
       new Date(simTimeRef.current),
@@ -1252,6 +1313,14 @@ export function useSkyraEngine(
     getMoonConditions,
     getUpcomingStationPasses,
     getUpcomingEvents,
+    setSolvedPhotoOverlay,
+    setSolvedPhotoOverlayOptions,
+    setSolvedPhotoOverlayOpacity,
+    setSolvedPhotoFootprint,
+    unprojectClientPointToEq,
+    captureSkySnapshotDataUrl,
+    getPlateSolverConstellations,
+    getPlateSolverDsos,
     hasSatellitesLoaded: satelliteSearchables.length > 0
   };
 }

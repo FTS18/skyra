@@ -20,6 +20,7 @@ varying float vSpikeStrength;
 varying float vTwinkle;
 varying float vChromaticShift;
 varying float vNarrowSharpen;
+varying float vSmogHalo;
 
 vec3 bvToRgb(float bv) {
   float t = clamp(bv, -0.4, 2.0);
@@ -58,20 +59,30 @@ void main() {
   float horizonFade = mix(uSubHorizonVis, 1.0, smoothstep(-0.02, 0.09, altitude));
   float positiveAlt = max(altitude, 0.02);
   float airmass = 1.0 / max(positiveAlt + 0.10, 0.10);
-  float extinctionMag = altitude > 0.0 ? clamp((airmass - 1.0) * 0.11, 0.0, 1.25) : 0.0;
+  float extinctionSlope = mix(0.11, 0.56, pow(uBortleDimming, 1.2));
+  // Steep urban extinction below ~30 deg so Bortle 8-9 stars vanish under 15 deg except bright anchors.
+  float urbanLowAltMag = smoothstep(0.25, 1.0, uBortleDimming) * pow(max(0.0, 1.0 - max(altitude, 0.0) / 0.50), 2.4) * 2.8;
+  float extinctionMag = uAtmosphereEnabled > 0.5
+    ? clamp((airmass - 1.0) * extinctionSlope + urbanLowAltMag, 0.0, 5.4)
+    : 0.0;
   float extinctionWarmth = altitude > 0.0 ? clamp((airmass - 1.8) * 0.08, 0.0, 0.38) : 0.0;
 
   float zoomGain = clamp(log2(68.0 / max(uFovDeg, 0.05)) * 1.48, 0.0, 6.4);
-  float limitingMag = mix(7.1, 4.15, uBortleDimming) + uMagOffset + zoomGain - uDaylightFade * 6.5 - extinctionMag;
+  float limitingMag = mix(7.1, 3.65, pow(uBortleDimming, 1.15)) + uMagOffset + zoomGain - uDaylightFade * 6.5 - extinctionMag;
   float magDiff = limitingMag - aMagnitude;
   float visibility = smoothstep(-0.35, 1.35, magDiff) * horizonFade;
 
   float zoomSizeBoost = 1.0 + clamp(zoomGain * 0.12, 0.0, 0.72);
   float magScale = clamp(pow(1.37, 3.15 - aMagnitude), 0.88, 16.5);
   vSpikeStrength = smoothstep(1.85, -0.9, aMagnitude);
+  // Subtle aerosol/smog halo around bright anchors (Sirius, Rigel, Betelgeuse, Capella) under urban skies.
+  float brightAnchor = smoothstep(1.65, -0.6, aMagnitude);
+  float smogAltBoost = 0.55 + 0.45 * (1.0 - smoothstep(0.08, 0.62, positiveAlt));
+  vSmogHalo = brightAnchor * smoothstep(0.35, 1.0, uBortleDimming) * uAtmosphereEnabled * smogAltBoost;
+  float haloPad = 1.0 + vSmogHalo * 0.65;
   gl_PointSize = max(
     3.4 * uPixelRatio,
-    magScale * uBaseSize * zoomSizeBoost * uPixelRatio * (1.0 + vSpikeStrength * 1.05)
+    magScale * uBaseSize * zoomSizeBoost * uPixelRatio * (1.0 + vSpikeStrength * 1.05) * haloPad
   );
 
   float lowAltFactor = 1.0 - smoothstep(0.0, 0.42, positiveAlt);
@@ -100,6 +111,7 @@ varying float vSpikeStrength;
 varying float vTwinkle;
 varying float vChromaticShift;
 varying float vNarrowSharpen;
+varying float vSmogHalo;
 
 void main() {
   if (vBrightness <= 0.01) discard;
@@ -108,29 +120,36 @@ void main() {
   float dist = length(uv);
   if (dist > 1.0) discard;
 
-  float coreTightness = mix(15.5, 9.2, vSpikeStrength) + vNarrowSharpen * 6.5;
-  float core = exp(-dist * dist * coreTightness);
-  float airyInner = exp(-dist * dist * (mix(4.8, 2.6, vSpikeStrength) + vNarrowSharpen * 2.2)) * mix(0.52, 0.36, vNarrowSharpen);
-  float outerBloom = exp(-dist * 3.1) * 0.34 * (0.30 + 0.70 * vSpikeStrength) * (1.0 - vNarrowSharpen * 0.32);
+  // Keep sharp star core scale constant while letting smogVeil spread smoothly into the padded sprite.
+  float haloPad = 1.0 + vSmogHalo * 0.65;
+  vec2 coreUv = uv * haloPad;
+  float coreDist = dist * haloPad;
 
-  float rayFade = smoothstep(1.0, 0.22, dist);
-  float spikeH = exp(-abs(uv.y) * 24.0) * exp(-abs(uv.x) * 2.6);
-  float spikeV = exp(-abs(uv.x) * 24.0) * exp(-abs(uv.y) * 2.6);
-  vec2 rot45 = vec2(uv.x * 0.7071 - uv.y * 0.7071, uv.x * 0.7071 + uv.y * 0.7071);
+  float coreTightness = mix(15.5, 9.2, vSpikeStrength) + vNarrowSharpen * 6.5;
+  float core = exp(-coreDist * coreDist * coreTightness);
+  float airyInner = exp(-coreDist * coreDist * (mix(4.8, 2.6, vSpikeStrength) + vNarrowSharpen * 2.2)) * mix(0.52, 0.36, vNarrowSharpen);
+  float outerBloom = exp(-coreDist * 3.1) * 0.34 * (0.30 + 0.70 * vSpikeStrength) * (1.0 - vNarrowSharpen * 0.32);
+
+  float rayFade = smoothstep(1.0, 0.22, coreDist);
+  float spikeH = exp(-abs(coreUv.y) * 24.0) * exp(-abs(coreUv.x) * 2.6);
+  float spikeV = exp(-abs(coreUv.x) * 24.0) * exp(-abs(coreUv.y) * 2.6);
+  vec2 rot45 = vec2(coreUv.x * 0.7071 - coreUv.y * 0.7071, coreUv.x * 0.7071 + coreUv.y * 0.7071);
   float spikeDiag = (
     exp(-abs(rot45.y) * 30.0) * exp(-abs(rot45.x) * 4.2) +
     exp(-abs(rot45.x) * 30.0) * exp(-abs(rot45.y) * 4.2)
   ) * 0.42;
   float spikes = (spikeH + spikeV + spikeDiag) * 0.62 * vSpikeStrength * rayFade;
+  float smogVeil = exp(-dist * dist * 2.6) * (1.0 - smoothstep(0.58, 1.0, dist)) * 0.24 * vSmogHalo;
 
-  float alpha = clamp((core + airyInner + outerBloom + spikes) * vBrightness * vTwinkle, 0.0, 1.0);
+  float alpha = clamp((core + airyInner + outerBloom + spikes + smogVeil) * vBrightness * vTwinkle, 0.0, 1.0);
   vec3 tintShift = vec3(
     1.0 + vChromaticShift * 0.10,
     1.0,
     1.0 - vChromaticShift * 0.10
   );
   vec3 saturatedHalo = vColor * tintShift;
-  vec3 finalColor = mix(saturatedHalo, vec3(1.0, 0.99, 0.97), clamp(core * 0.82, 0.0, 1.0));
+  vec3 haloCol = mix(saturatedHalo, vec3(0.88, 0.90, 0.96), clamp(smogVeil * 1.6, 0.0, 0.35));
+  vec3 finalColor = mix(haloCol, vec3(1.0, 0.99, 0.97), clamp(core * 0.82, 0.0, 1.0));
   finalColor *= 1.08 + core * 0.55;
 
   if (uNightMode > 0.5) {

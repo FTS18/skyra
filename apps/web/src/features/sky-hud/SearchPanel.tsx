@@ -1,5 +1,5 @@
 import { HudButton, HudInput, HudPanel } from "@skyra/ui";
-import { Search, X } from "lucide-react";
+import { ScanSearch, Search, X } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useAnimatedPresence } from "../../hooks/useAnimatedPresence.ts";
@@ -8,9 +8,12 @@ import type { SearchableTarget } from "../../hooks/useSkyraEngine.ts";
 import { scoreSearchMatch } from "./searchAliases.ts";
 import { SearchResultIcon } from "./SearchResultIcon.tsx";
 
+export type { SearchableTarget };
+
 export interface SearchPanelProps {
   readonly getTargets: () => readonly SearchableTarget[];
   readonly onSelectTarget: (target: SearchableTarget) => void;
+  readonly onOpenPhotoMatcher?: () => void;
   readonly mobileOpen?: boolean;
   readonly onMobileOpenChange?: (open: boolean) => void;
 }
@@ -66,6 +69,7 @@ function getTargetRightTag(item: SearchableTarget): string {
 export function SearchPanel({
   getTargets,
   onSelectTarget,
+  onOpenPhotoMatcher,
   mobileOpen,
   onMobileOpenChange
 }: SearchPanelProps) {
@@ -386,9 +390,9 @@ export function SearchPanel({
                     }
                   }}
                   placeholder="Stars, planets, Messier, NGC..."
-                  className="min-h-11 rounded-(--skyra-radius-control) pl-9 pr-9 text-base"
+                  className="min-h-11 rounded-(--skyra-radius-control) pl-9 pr-11 text-base"
                 />
-                {query.length > 0 && (
+                {query.length > 0 ? (
                   <button
                     type="button"
                     onClick={() => {
@@ -397,11 +401,26 @@ export function SearchPanel({
                       mobileInputRef.current?.focus();
                     }}
                     aria-label="Clear search"
-          data-tip="Clear search"
+                    data-tip="Clear search"
                     className="absolute top-1/2 right-2 z-10 -translate-y-1/2 rounded-full p-1.5 text-(--skyra-text-muted) hover:bg-(--skyra-surface-hover)"
                   >
                     <X size={15} strokeWidth={1.5} aria-hidden="true" />
                   </button>
+                ) : (
+                  onOpenPhotoMatcher && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOpen(false);
+                        onOpenPhotoMatcher();
+                      }}
+                      aria-label="Identify stars in a sky photo"
+                      data-tip="Plate-solve a sky photo"
+                      className="absolute top-1/2 right-2 z-10 -translate-y-1/2 rounded-full p-1.5 text-(--skyra-accent) hover:bg-(--skyra-surface-hover)"
+                    >
+                      <ScanSearch size={16} strokeWidth={1.5} aria-hidden="true" />
+                    </button>
+                  )
                 )}
               </div>
               <HudButton
@@ -481,7 +500,9 @@ export function SearchPanel({
           }
         }}
         placeholder="Search sky..."
-        className={`pl-8 ${query.length > 0 ? "pr-8" : "pr-3 sm:pr-8"}`}
+        className={`pl-8 ${
+          query.length > 0 ? "pr-8" : onOpenPhotoMatcher ? "pr-9 sm:pr-14" : "pr-3 sm:pr-8"
+        }`}
       />
       {query.length > 0 ? (
         <button
@@ -500,12 +521,31 @@ export function SearchPanel({
           <X size={13} strokeWidth={1.5} aria-hidden="true" />
         </button>
       ) : (
-        <kbd
-          aria-hidden="true"
-          className="pointer-events-none absolute top-1/2 right-2.5 hidden -translate-y-1/2 rounded border border-(--skyra-border) px-1.5 py-0.5 text-[10px] text-(--skyra-text-muted) sm:inline-block"
-        >
-          /
-        </kbd>
+        <>
+          <kbd
+            aria-hidden="true"
+            className={`pointer-events-none absolute top-1/2 hidden -translate-y-1/2 rounded border border-(--skyra-border) px-1.5 py-0.5 text-[10px] text-(--skyra-text-muted) sm:inline-block ${
+              onOpenPhotoMatcher ? "right-8" : "right-2.5"
+            }`}
+          >
+            /
+          </kbd>
+          {onOpenPhotoMatcher && (
+            <button
+              type="button"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                setOpen(false);
+                onOpenPhotoMatcher();
+              }}
+              aria-label="Identify stars in a sky photo"
+              data-tip="Plate-solve a sky photo"
+              className="absolute top-1/2 right-1.5 z-10 -translate-y-1/2 rounded-full p-1 text-(--skyra-accent) transition-colors hover:bg-(--skyra-surface-hover) focus-visible:outline-2 focus-visible:outline-(--skyra-focus-ring)"
+            >
+              <ScanSearch size={14} strokeWidth={1.6} aria-hidden="true" />
+            </button>
+          )}
+        </>
       )}
 
       {open && (

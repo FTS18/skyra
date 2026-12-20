@@ -3,19 +3,31 @@ import {
   computeSkyQuaternion,
   computeVedicPanchang,
   isIndiaLocation,
+  raDecToUnitCartesian,
   rotateVecByQuaternion,
   unitCartesianToHorizontal,
   type FramingConfig,
+  type NormalizedMaskRect,
   type ObserverLocation,
+  type PlateParityMode,
   type PolarScopeAlignment,
   type SkyCultureMode
 } from "@skyra/astro-core";
-import type { GridMode, GroundMode, HipsSurveyBand, HorizonProfile, SkyViewMode } from "@skyra/sky-engine";
+import {
+  DEFAULT_PHOTO_OVERLAY_OPTIONS,
+  type GridMode,
+  type GroundMode,
+  type HipsSurveyBand,
+  type HorizonProfile,
+  type PhotoOverlayRenderOptions,
+  type SkyViewMode
+} from "@skyra/sky-engine";
 import { HudButton, HudPanel } from "@skyra/ui";
 import {
   Check,
   Compass,
   Eye,
+  Layers,
   LayoutGrid,
   PanelRight,
   RotateCcw,
@@ -24,10 +36,19 @@ import {
   ZoomIn
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { buildSyncedOpticsFraming } from "../features/matcher/matcherUtils.ts";
+import { SkyPhotoMatcherModal } from "../features/matcher/SkyPhotoMatcherModal.tsx";
+import {
+  deleteSolveHistoryEntry,
+  loadSolveHistory,
+  saveSolveToHistory,
+  type SolveHistoryEntry
+} from "../features/matcher/solveHistory.ts";
 import { AstroPlannerPanel, type UnifiedPlannerTab } from "../features/planner/AstroPlannerPanel.tsx";
 import type { TonightHighlightItem } from "../features/planner/TonightHighlightsSection.tsx";
 import type { PassAlertsMode } from "../features/planner/PlannerWorkspaceContent.tsx";
 import { selectTonightHighlights, type ObservingEquipment } from "../features/planner/tonightHighlights.ts";
+import { AngularRulerOverlay } from "../features/sky-hud/AngularRulerOverlay.tsx";
 import { ApkUpdateBanner } from "../features/sky-hud/ApkUpdateBanner.tsx";
 import { DesktopSidebar } from "../features/sky-hud/DesktopSidebar.tsx";
 import { GlobalTooltipLayer } from "../features/sky-hud/GlobalTooltipLayer.tsx";
@@ -36,12 +57,17 @@ import { LocationPopover } from "../features/sky-hud/LocationPopover.tsx";
 import { ObjectInfoCard } from "../features/sky-hud/ObjectInfoCard.tsx";
 import { ObservatoryDock } from "../features/sky-hud/ObservatoryDock.tsx";
 import { OffscreenTargetArrow } from "../features/sky-hud/OffscreenTargetArrow.tsx";
-import { SearchPanel } from "../features/sky-hud/SearchPanel.tsx";
+import { SearchPanel, type SearchableTarget } from "../features/sky-hud/SearchPanel.tsx";
 import { TimeControlPill } from "../features/sky-hud/TimeControlPill.tsx";
 import { useAnimatedPresence } from "../hooks/useAnimatedPresence.ts";
 import { useAstroWeather } from "../hooks/useAstroWeather.ts";
 import { useDeviceSensors } from "../hooks/useDeviceSensors.ts";
 import { useIsDesktop } from "../hooks/useIsMobile.ts";
+import {
+  usePlateSolver,
+  type HorizonMaskMode,
+  type PlateFovHintMode
+} from "../hooks/usePlateSolver.ts";
 import { useSkyraEngine } from "../hooks/useSkyraEngine.ts";
 import { useSpaceWeather } from "../hooks/useSpaceWeather.ts";
 import { useWakeLockAndImmersive } from "../hooks/useWakeLockAndImmersive.ts";
@@ -152,7 +178,14 @@ export function App() {
     getAllTargets,
     getMoonConditions,
     getUpcomingStationPasses,
-    getUpcomingEvents
+    getUpcomingEvents,
+    setSolvedPhotoOverlay,
+    setSolvedPhotoOverlayOptions,
+    setSolvedPhotoFootprint,
+    unprojectClientPointToEq,
+    captureSkySnapshotDataUrl,
+    getPlateSolverConstellations,
+    getPlateSolverDsos
   } = useSkyraEngine(canvasRef, labelCanvasRef, {
     initialObserver: initialPrefs.observer,
     ...(initialPrefs.fovDeg !== undefined ? { initialFovDeg: initialPrefs.fovDeg } : {}),
@@ -289,6 +322,74 @@ export function App() {
   const [showPerfOverlay, setShowPerfOverlay] = useState(false);
   const [announcement, setAnnouncement] = useState("");
   const appliedDeepTargetRef = useRef(false);
+  const [matcherOpen, setMatcherOpen] = useState(false);
+  const [photoOverlayActive, setPhotoOverlayActive] = useState(false);
+  const [photoFootprintActive, setPhotoFootprintActive] = useState(false);
+  const [photoOverlayOptions, setPhotoOverlayOptions] = useState<PhotoOverlayRenderOptions>(
+    DEFAULT_PHOTO_OVERLAY_OPTIONS
+  );
+  const [matcherFramingApplied, setMatcherFramingApplied] = useState(false);
+  const [solveHistory, setSolveHistory] = useState<readonly SolveHistoryEntry[]>([]);
+  const [rulerActive, setRulerActive] = useState(false);
+
+  const plateSolver = usePlateSolver({
+    getConstellations: getPlateSolverConstellations,
+    getDsos: getPlateSolverDsos
+  });
+
+  const matcherConstellations = useMemo(
+    () => (matcherOpen ? getPlateSolverConstellations() : []),
+    [getPlateSolverConstellations, matcherOpen]
+  );
+
+  useEffect(() => {
+    if (matcherOpen) {
+      plateSolver.warmIndex();
+      void loadSolveHistory().then(setSolveHistory);
+    }
+  }, [matcherOpen, plateSolver.warmIndex]);
+
+  const activeAutoMaskGrid = plateSolver.extraction?.autoMaskGrid ?? null;
+  useEffect(() => {
+    setPhotoOverlayOptions((prev) =>
+      prev.bottomMaskPct === plateSolver.horizonMaskBottomPct &&
+      prev.autoMaskGrid === activeAutoMaskGrid
+        ? prev
+        : {
+            ...prev,
+            bottomMaskPct: plateSolver.horizonMaskBottomPct,
+            autoMaskGrid: activeAutoMaskGrid
+          }
+    );
+  }, [activeAutoMaskGrid, plateSolver.horizonMaskBottomPct]);
+
+  useEffect(() => {
+    setMatcherFramingApplied(false);
+    if (!plateSolver.solution || !plateSolver.imageElement) {
+      setSolvedPhotoOverlay(null, null);
+      setPhotoOverlayActive(false);
+      if (!plateSolver.solution) {
+        setSolvedPhotoFootprint(null);
+        setPhotoFootprintActive(false);
+      }
+      return;
+    }
+    if (photoOverlayActive) {
+      setSolvedPhotoOverlay(
+        plateSolver.imageElement,
+        plateSolver.solution.projection,
+        photoOverlayOptions
+      );
+    }
+    if (photoFootprintActive) {
+      setSolvedPhotoFootprint(plateSolver.solution.projection);
+    }
+    void saveSolveToHistory(
+      plateSolver.photoName ?? "skyra-photo",
+      plateSolver.solution,
+      plateSolver.imageElement
+    ).then(setSolveHistory);
+  }, [plateSolver.imageElement, plateSolver.photoName, plateSolver.solution, setSolvedPhotoFootprint, setSolvedPhotoOverlay]);
 
   const ephemerisMinuteBucket = Math.floor(telemetry.simulationTimeMs / 60_000);
   const indiaMode = useMemo(
@@ -437,6 +538,224 @@ export function App() {
     },
     [arEnabled, gyroEnabled, jumpToNextPass, pauseGyro, showToast]
   );
+
+  const handleCaptureLiveSky = useCallback(() => {
+    const dataUrl = captureSkySnapshotDataUrl();
+    if (!dataUrl) {
+      showToast("Sky snapshot is unavailable while canvas is still initializing");
+      return;
+    }
+    void plateSolver.solvePhotoSource(
+      dataUrl,
+      "Live Skyra Viewport",
+      "auto",
+      telemetry.simulationTimeMs
+    );
+  }, [captureSkySnapshotDataUrl, plateSolver, showToast, telemetry.simulationTimeMs]);
+
+  const handleUploadMatchFile = useCallback(
+    (file: File) => {
+      void plateSolver.solvePhotoSource(file, file.name);
+    },
+    [plateSolver]
+  );
+
+  const handleChangeMatcherFovHint = useCallback(
+    (mode: PlateFovHintMode) => {
+      plateSolver.retryWithFovHint(mode);
+    },
+    [plateSolver]
+  );
+
+  const handleChangeHorizonMask = useCallback(
+    (maskMode: HorizonMaskMode) => {
+      plateSolver.retryWithHorizonMask(maskMode);
+      if (photoOverlayActive && typeof maskMode === "number") {
+        setSolvedPhotoOverlayOptions({ bottomMaskPct: maskMode });
+      }
+    },
+    [photoOverlayActive, plateSolver, setSolvedPhotoOverlayOptions]
+  );
+
+  const handleChangeExcludeRects = useCallback(
+    (rects: readonly NormalizedMaskRect[]) => {
+      plateSolver.retryWithExcludeRects(rects);
+    },
+    [plateSolver]
+  );
+
+  const handleChangeParityMode = useCallback(
+    (mode: PlateParityMode) => {
+      plateSolver.retryWithParityMode(mode);
+    },
+    [plateSolver]
+  );
+
+  const handleChangeChannelMode = useCallback(
+    (mode: "auto" | "luminance" | "green") => {
+      plateSolver.retryWithChannelMode(mode);
+    },
+    [plateSolver]
+  );
+
+  const handleToggleDeepIndex = useCallback(() => {
+    plateSolver.retryWithDeepIndex(!plateSolver.useDeepIndex);
+  }, [plateSolver]);
+
+  const handleDeepSearch = useCallback(() => {
+    plateSolver.retryWithDeepSearch();
+  }, [plateSolver]);
+
+  const handleCheckPlanetsAtCurrentTime = useCallback(() => {
+    const nextMs = plateSolver.planetsTimestampMs !== null ? null : telemetry.simulationTimeMs;
+    plateSolver.retryWithPlanetsTimestamp(nextMs);
+  }, [plateSolver, telemetry.simulationTimeMs]);
+
+  const handleJumpSolvedSky = useCallback(() => {
+    const sol = plateSolver.solution;
+    if (!sol) return;
+    setViewModeState("sky");
+    const mode = prepareCameraMove();
+    flyToUnitEquatorial(sol.projection.centerEq, Math.min(115, Math.max(2, sol.fovHeightDeg)));
+    setMatcherOpen(false);
+    showToast(
+      mode === "paused_gyro"
+        ? "Gyro paused — centered view on solved photo"
+        : mode === "ar"
+          ? "Turn off AR to fly directly to solved region"
+          : "Centered view on solved sky photo"
+    );
+  }, [flyToUnitEquatorial, plateSolver.solution, prepareCameraMove, showToast]);
+
+  const handleTogglePhotoOverlay = useCallback(() => {
+    const sol = plateSolver.solution;
+    const img = plateSolver.imageElement;
+    if (!sol || !img) return;
+    const next = !photoOverlayActive;
+    setPhotoOverlayActive(next);
+    if (next) {
+      setViewModeState("sky");
+      prepareCameraMove();
+      setSolvedPhotoOverlay(img, sol.projection, photoOverlayOptions);
+      flyToUnitEquatorial(sol.projection.centerEq, Math.min(115, Math.max(2, sol.fovHeightDeg)));
+      showToast("3D celestial sphere photo overlay active");
+    } else {
+      setSolvedPhotoOverlay(null, null);
+      showToast("Cleared 3D photo overlay");
+    }
+  }, [
+    flyToUnitEquatorial,
+    photoOverlayActive,
+    photoOverlayOptions,
+    plateSolver.imageElement,
+    plateSolver.solution,
+    prepareCameraMove,
+    setSolvedPhotoOverlay,
+    showToast
+  ]);
+
+  const handleChangePhotoOverlayOptions = useCallback(
+    (patch: Partial<PhotoOverlayRenderOptions>) => {
+      setPhotoOverlayOptions((prev) => ({ ...prev, ...patch }));
+      if (photoOverlayActive) {
+        setSolvedPhotoOverlayOptions(patch);
+      }
+    },
+    [photoOverlayActive, setSolvedPhotoOverlayOptions]
+  );
+
+  const handleApplyMatcherTime = useCallback(
+    (utcTimeMs: number, label: string) => {
+      setTimePaused(true);
+      setTimeConfig({ simulationTimeMs: utcTimeMs, paused: true });
+      showToast(`Clock set to ${label}`);
+    },
+    [setTimeConfig, showToast]
+  );
+
+  const handleApplyMatcherSite = useCallback(
+    (loc: ObserverLocation, label: string) => {
+      setObserverState(loc);
+      setLocationLabel(label);
+      setObserver(loc);
+      showToast(`Observer moved to ${label}`);
+    },
+    [setObserver, showToast]
+  );
+
+  const handleApplyMatcherTimeAndSite = useCallback(
+    (utcTimeMs: number, loc: ObserverLocation, label: string) => {
+      setObserverState(loc);
+      setLocationLabel(label);
+      setObserver(loc);
+      setTimePaused(true);
+      setTimeConfig({ simulationTimeMs: utcTimeMs, paused: true });
+      const sol = plateSolver.solution;
+      if (sol) {
+        setViewModeState("sky");
+        flyToUnitEquatorial(sol.projection.centerEq, Math.min(115, Math.max(2, sol.fovHeightDeg)));
+      }
+      showToast(`Synced Skyra time & GPS site (${label})`);
+    },
+    [flyToUnitEquatorial, plateSolver.solution, setObserver, setTimeConfig, showToast]
+  );
+
+  const handleApplySolvedFraming = useCallback(() => {
+    const sol = plateSolver.solution;
+    if (!sol) return;
+    setFraming((prev) => buildSyncedOpticsFraming(sol, prev));
+    setMatcherFramingApplied(true);
+    showToast("Synced photo FOV & roll to Optics reticle");
+  }, [plateSolver.solution, showToast]);
+
+  const handleSelectSolvedTarget = useCallback(
+    (target: SearchableTarget) => {
+      setViewModeState("sky");
+      handleFlyToTarget(target);
+      setMatcherOpen(false);
+    },
+    [handleFlyToTarget]
+  );
+
+  const handleTogglePhotoFootprint = useCallback(() => {
+    const sol = plateSolver.solution;
+    if (!sol) return;
+    const next = !photoFootprintActive;
+    setPhotoFootprintActive(next);
+    if (next) {
+      setViewModeState("sky");
+      setSolvedPhotoFootprint(sol.projection);
+      showToast("Solved sky footprint outline shown");
+    } else {
+      setSolvedPhotoFootprint(null);
+      showToast("Cleared sky footprint outline");
+    }
+  }, [photoFootprintActive, plateSolver.solution, setSolvedPhotoFootprint, showToast]);
+
+  const handleJumpHistoryEntry = useCallback(
+    (entry: SolveHistoryEntry) => {
+      setViewModeState("sky");
+      prepareCameraMove();
+      const unitEq = raDecToUnitCartesian(entry.centerRaHours, entry.centerDecDeg);
+      flyToUnitEquatorial(unitEq, Math.min(115, Math.max(2, entry.fovHeightDeg)));
+      setMatcherOpen(false);
+      showToast(`Jumped to ${entry.photoName}`);
+    },
+    [flyToUnitEquatorial, prepareCameraMove, showToast]
+  );
+
+  const handleDeleteHistoryEntry = useCallback((id: string) => {
+    void deleteSolveHistoryEntry(id).then(setSolveHistory);
+  }, []);
+
+  const handleClearSolvedPhoto = useCallback(() => {
+    plateSolver.clearPhoto();
+    setPhotoOverlayActive(false);
+    setPhotoFootprintActive(false);
+    setSolvedPhotoOverlay(null, null);
+    setSolvedPhotoFootprint(null);
+    setMatcherFramingApplied(false);
+  }, [plateSolver, setSolvedPhotoFootprint, setSolvedPhotoOverlay]);
 
   const handleUpdateTime = useCallback(
     (cfg: { readonly simulationTimeMs?: number; readonly timeScale?: number; readonly paused?: boolean }) => {
@@ -1093,12 +1412,22 @@ export function App() {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return;
+      if (e.key === "Escape" && rulerActive) {
+        setRulerActive(false);
+        return;
+      }
       if (e.key === "Escape" && selectedObject) {
         clearSelection();
         return;
       }
       if (e.shiftKey && (e.key === "D" || e.key === "d")) {
         setShowPerfOverlay((prev) => !prev);
+      } else if (e.key === "m" || e.key === "M") {
+        setRulerActive((prev) => {
+          const next = !prev;
+          showToast(next ? "Angular ruler on (drag between stars)" : "Angular ruler off");
+          return next;
+        });
       } else if ((e.key === "n" || e.key === "N") && telemetry.isDaylight) {
         setNightMode((prev) => !prev);
       } else if (e.key === "g" || e.key === "G") {
@@ -1163,7 +1492,7 @@ export function App() {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("skyra-hardware-zoom", onHardwareZoom);
     };
-  }, [clearSelection, isDesktop, lastActiveGridMode, selectedObject, setFovDeg, showToast, sidebarActive, telemetry.fovDeg, telemetry.isDaylight, toggleAr, toggleGyro, toggleImmersiveHud]);
+  }, [clearSelection, isDesktop, lastActiveGridMode, rulerActive, selectedObject, setFovDeg, showToast, sidebarActive, telemetry.fovDeg, telemetry.isDaylight, toggleAr, toggleGyro, toggleImmersiveHud]);
 
   return (
     <main className="flex h-dvh w-screen overflow-hidden bg-(--skyra-bg-canvas)">
@@ -1257,6 +1586,9 @@ export function App() {
           <SearchPanel
             getTargets={getSearchTargets}
             onSelectTarget={handleFlyToTarget}
+            onOpenPhotoMatcher={() => {
+              setMatcherOpen(true);
+            }}
             mobileOpen={mobileSearchOpen}
             onMobileOpenChange={setMobileSearchOpen}
           />
@@ -1349,8 +1681,40 @@ export function App() {
         )}
       </p>
 
-      {(viewMode === "orrery" || gyroEnabled || sensorNotice) && (
+      {(viewMode === "orrery" || gyroEnabled || sensorNotice || ((photoOverlayActive || photoFootprintActive) && !matcherOpen)) && (
         <div className="pointer-events-none absolute inset-x-0 top-[calc(4.1rem+env(safe-area-inset-top))] z-10 flex flex-col items-center gap-1.5 px-3 sm:top-18 sm:px-5">
+          {(photoOverlayActive || photoFootprintActive) && !matcherOpen && (
+            <HudPanel variant="pill" className="pointer-events-auto flex items-center gap-2 px-3 py-1 text-[11px] text-(--skyra-text-secondary)">
+              <Layers size={12} strokeWidth={1.5} className="text-(--skyra-accent)" aria-hidden="true" />
+              <span className="tabular-nums">
+                {photoOverlayActive
+                  ? `Photo Overlay · ${String(Math.round(photoOverlayOptions.opacity * 100))}%`
+                  : "Sky Footprint Outline"}
+              </span>
+              <HudButton
+                variant="dock"
+                onClick={() => {
+                  setMatcherOpen(true);
+                }}
+                className="min-h-6 px-2 py-0.5 text-[10px]"
+              >
+                Inspect
+              </HudButton>
+              <HudButton
+                variant="ghost"
+                onClick={() => {
+                  setPhotoOverlayActive(false);
+                  setPhotoFootprintActive(false);
+                  setSolvedPhotoOverlay(null, null);
+                  setSolvedPhotoFootprint(null);
+                }}
+                aria-label="Clear 3D photo overlay and footprint"
+                className="min-h-6 px-1.5 py-0.5 text-[10px]"
+              >
+                <X size={12} strokeWidth={1.5} aria-hidden="true" />
+              </HudButton>
+            </HudPanel>
+          )}
           {viewMode === "orrery" && (
             <HudPanel variant="pill" className="pointer-events-auto flex items-center gap-2 px-3 py-1 text-[11px] text-(--skyra-text-secondary)">
               <span>3D Orrery · Drag to orbit · Pinch/scroll to zoom</span>
@@ -1637,7 +2001,85 @@ export function App() {
           onChangeDesktopLayout={handleChangeDesktopLayout}
         />
       )}
+      <SkyPhotoMatcherModal
+        open={matcherOpen}
+        indexReady={plateSolver.indexReady}
+        indexQuadCount={plateSolver.indexQuadCount}
+        indexSource={plateSolver.indexSource}
+        attemptedPacksCount={plateSolver.attemptedPacksCount}
+        bestNearMissSource={plateSolver.bestNearMissSource}
+        bestNearMissScore={plateSolver.bestNearMissScore}
+        status={plateSolver.status}
+        photoName={plateSolver.photoName}
+        isFits={plateSolver.isFits}
+        sourceListInfo={plateSolver.sourceListInfo ?? null}
+        previewUrl={plateSolver.previewUrl}
+        imageElement={plateSolver.imageElement}
+        width={plateSolver.width}
+        height={plateSolver.height}
+        decodeMaxDimPx={plateSolver.decodeMaxDimPx}
+        horizonMaskMode={plateSolver.horizonMaskMode}
+        horizonMaskBottomPct={plateSolver.horizonMaskBottomPct}
+        excludeRects={plateSolver.excludeRects}
+        parityMode={plateSolver.parityMode}
+        channelMode={plateSolver.channelMode}
+        useDeepIndex={plateSolver.useDeepIndex}
+        deepSearch={plateSolver.deepSearch}
+        planetsTimestampMs={plateSolver.planetsTimestampMs}
+        currentObserver={observerState}
+        currentSimTimeMs={telemetry.simulationTimeMs}
+        hintedFovMode={plateSolver.hintedFovMode}
+        exif={plateSolver.exif}
+        extraction={plateSolver.extraction}
+        solution={plateSolver.solution}
+        annotations={plateSolver.annotations}
+        constellations={matcherConstellations}
+        dsos={matcherOpen ? getPlateSolverDsos() : []}
+        errorMessage={plateSolver.errorMessage}
+        overlayActive={photoOverlayActive}
+        footprintActive={photoFootprintActive}
+        overlayOptions={photoOverlayOptions}
+        framingApplied={matcherFramingApplied}
+        solveHistory={solveHistory}
+        getRawSourceFile={plateSolver.getRawSourceFile}
+        onClose={() => {
+          setMatcherOpen(false);
+        }}
+        onUploadFile={handleUploadMatchFile}
+        onUploadSourceList={(file) => {
+          void plateSolver.solveSourceListFile(file);
+        }}
+        onCaptureLiveSky={handleCaptureLiveSky}
+        onChangeFovHint={handleChangeMatcherFovHint}
+        onChangeHorizonMask={handleChangeHorizonMask}
+        onChangeExcludeRects={handleChangeExcludeRects}
+        onChangeParityMode={handleChangeParityMode}
+        onChangeChannelMode={handleChangeChannelMode}
+        onToggleDeepIndex={handleToggleDeepIndex}
+        onDeepSearch={handleDeepSearch}
+        onCheckPlanetsAtCurrentTime={handleCheckPlanetsAtCurrentTime}
+        onJumpAndClose={handleJumpSolvedSky}
+        onToggleOverlay={handleTogglePhotoOverlay}
+        onToggleFootprint={handleTogglePhotoFootprint}
+        onChangeOverlayOptions={handleChangePhotoOverlayOptions}
+        onApplyFraming={handleApplySolvedFraming}
+        onSelectTarget={handleSelectSolvedTarget}
+        onApplyTime={handleApplyMatcherTime}
+        onApplySite={handleApplyMatcherSite}
+        onApplyTimeAndSite={handleApplyMatcherTimeAndSite}
+        onJumpHistoryEntry={handleJumpHistoryEntry}
+        onDeleteHistoryEntry={handleDeleteHistoryEntry}
+        onClearPhoto={handleClearSolvedPhoto}
+        onPacksChanged={plateSolver.invalidateExternalPacks}
+      />
       <GlobalTooltipLayer />
+      <AngularRulerOverlay
+        active={rulerActive}
+        onExit={() => {
+          setRulerActive(false);
+        }}
+        unprojectClientPointToEq={unprojectClientPointToEq}
+      />
     </main>
   );
 }

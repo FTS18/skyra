@@ -211,9 +211,12 @@ export class TransientEffectsLayer {
     skyQuat?: Quaternion,
     dtSeconds = 0.016
   ): void {
-    const nightVis = Math.max(0, 1 - daylightFade * 1.15) * (1 - bortleFactor * 0.45);
+    const nightVis = Math.max(0, 1 - daylightFade * 1.15) * (1 - bortleFactor * 0.65);
+    const cometFadeT = Math.max(0, Math.min(1, (bortleFactor - 0.32) / 0.53));
+    const cometBortleMask = 1 - cometFadeT * cometFadeT * (3 - 2 * cometFadeT);
+    const cometVis = Math.max(0, 1 - daylightFade * 1.15) * cometBortleMask;
     setScalarUniform(this.cometMaterial, "uNightMode", nightMode ? 1 : 0);
-    setScalarUniform(this.cometMaterial, "uOpacityScale", nightVis);
+    setScalarUniform(this.cometMaterial, "uOpacityScale", cometVis);
     setScalarUniform(this.meteorMaterial, "uNightMode", nightMode ? 1 : 0);
     setScalarUniform(this.meteorMaterial, "uOpacityScale", nightVis);
 

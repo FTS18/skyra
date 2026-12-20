@@ -58,7 +58,8 @@ export function queryVisibleBucketKeys(
   decBuckets = 18
 ): string[] {
   const { raHours, decDeg } = unitCartesianToRaDec(centerUnitEq);
-  const clampedRadius = Math.min(89, Math.max(1, radiusDeg));
+  const minRadiusDeg = decBuckets >= 90 ? 0.15 : 1;
+  const clampedRadius = Math.min(89, Math.max(minRadiusDeg, radiusDeg));
   const minDec = Math.max(-90, decDeg - clampedRadius);
   const maxDec = Math.min(89.999999, decDeg + clampedRadius);
 
@@ -78,7 +79,9 @@ export function queryVisibleBucketKeys(
     return keys;
   }
 
-  const raSpanHours = Math.min(12, (clampedRadius / Math.max(0.15, cosMinDec)) / 15 + 0.7);
+  // Pad by ~1 bucket width in RA (10.5 deg at 36x18, ~1 deg at 360x180) so narrow grids don't scan 25 deg wide.
+  const bucketPadDeg = Math.min(10.5, 360 / Math.max(1, raBuckets) * 1.05);
+  const raSpanHours = Math.min(12, (clampedRadius / Math.max(0.15, cosMinDec) + bucketPadDeg) / 15);
   const bucketSpan = Math.ceil((raSpanHours / 24) * raBuckets);
   const centerRaIdx = Math.floor((raHours / 24) * raBuckets);
 

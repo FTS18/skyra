@@ -1,0 +1,732 @@
+import {
+  buildReferenceBodiesForTimestamp,
+  parseSourceListText,
+  type ExifPhotoMetadata,
+  type ExtraReferenceBody,
+  type ExtractionChannelMode,
+  type NormalizedMaskRect,
+  type OverlayConstellationInput,
+  type OverlayDsoInput,
+  type PhotoOverlayAnnotations,
+  type PlateFovHintSource,
+  type PlateParityMode,
+  type PlateSolveFailureReason,
+  type PlateSolveSolution,
+  type StarExtractionResult
+} from "@skyra/astro-core";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { getInstalledTychoPackIds, getPlatePackBaseUrl } from "../lib/platePackStore.ts";
+import type {
+  PlateIndexSource,
+  PlateSolverProgressStage,
+  PlateSolverWorkerRequest,
+  PlateSolverWorkerResponse
+} from "../workers/plateSolverProtocol.ts";
+import {
+  decodeSourcePhoto,
+  DEFAULT_DECODE_DIMENSION_PX,
+  HIGH_RES_DECODE_DIMENSION_PX,
+  type DecodedPhotoBuffer
+} from "./platePhotoDecode.ts";
+
+export type PlateFovHintMode = "auto" | "blind" | number;
+export type HorizonMaskMode = "auto" | number;
+
+export type PlateSolveStatus =
+  | "idle"
+  | "decoding"
+  | PlateSolverProgressStage
+  | "solved"
+  | "unmatched"
+  | "error";
+
+export interface PlateSolverState {
+  readonly status: PlateSolveStatus;
+  readonly indexReady: boolean;
+  readonly indexQuadCount: number | null;
+  readonly indexStarCount: number | null;
+  readonly indexSource: PlateIndexSource | null;
+  readonly photoName: string | null;
+  readonly isFits: boolean;
+  readonly sourceListInfo?: { readonly payloadBytes: number; readonly format: "csv" | "json"; readonly inferredDimensions: boolean } | null;
+  readonly previewUrl: string | null;
+  readonly imageElement: HTMLImageElement | null;
+  readonly width: number;
+  readonly height: number;
+  readonly decodeMaxDimPx: number;
+  readonly horizonMaskMode: HorizonMaskMode;
+  readonly horizonMaskBottomPct: number;
+  readonly excludeRects: readonly NormalizedMaskRect[];
+  readonly parityMode: PlateParityMode;
+  readonly channelMode: ExtractionChannelMode;
+  readonly useDeepIndex: boolean;
+  readonly deepSearch: boolean;
+  readonly attemptedPacksCount: number;
+  readonly bestNearMissSource: PlateIndexSource | null;
+  readonly bestNearMissScore: number | null;
+  readonly hintedFovMode: PlateFovHintMode;
+  readonly resolvedFovHintDeg: number | null;
+  readonly fovHintSource: PlateFovHintSource;
+  readonly planetsTimestampMs: number | null;
+  readonly exif: ExifPhotoMetadata | null;
+  readonly extraction: StarExtractionResult | null;
+  readonly solution: PlateSolveSolution | null;
+  readonly annotations: PhotoOverlayAnnotations | null;
+  readonly failureReason: PlateSolveFailureReason | null;
+  readonly errorMessage: string | null;
+}
+
+export interface UsePlateSolverOptions {
+  readonly getConstellations: () => readonly OverlayConstellationInput[];
+  readonly getDsos: () => readonly OverlayDsoInput[];
+}
+
+const HIGH_RES_RETRY_MIN_DIM_PX = 1800;
+
+const INITIAL_STATE: PlateSolverState = {
+  status: "idle",
+  indexReady: false,
+  indexQuadCount: null,
+  indexStarCount: null,
+  indexSource: null,
+  photoName: null,
+  isFits: false,
+  sourceListInfo: null,
+  previewUrl: null,
+  imageElement: null,
+  width: 0,
+  height: 0,
+  decodeMaxDimPx: DEFAULT_DECODE_DIMENSION_PX,
+  horizonMaskMode: "auto",
+  horizonMaskBottomPct: 0,
+  excludeRects: [],
+  parityMode: "both",
+  channelMode: "auto",
+  useDeepIndex: false,
+  deepSearch: false,
+  attemptedPacksCount: 0,
+  bestNearMissSource: null,
+  bestNearMissScore: null,
+  hintedFovMode: "auto",
+  resolvedFovHintDeg: null,
+  fovHintSource: "none",
+  planetsTimestampMs: null,
+  exif: null,
+  extraction: null,
+  solution: null,
+  annotations: null,
+  failureReason: null,
+  errorMessage: null
+};
+
+function resolveCatalogUrls(): {
+  readonly wideIndexUrl: string;
+  readonly midIndexUrl: string;
+  readonly deepIndexUrl: string;
+  readonly starsBinUrl: string;
+  readonly starNamesUrl: string;
+  readonly wasmUrl: string;
+} {
+  const baseUri = typeof document !== "undefined" ? document.baseURI : window.location.href;
+  return {
+    wideIndexUrl: new URL("./data/astrometry/plate_index_wide.bin", baseUri).href,
+    midIndexUrl: new URL("./data/astrometry/plate_index_mid.bin.chunks.json", baseUri).href,
+    deepIndexUrl: new URL("./data/astrometry/plate_index_deep.bin", baseUri).href,
+    starsBinUrl: new URL("./data/stars_base.bin", baseUri).href,
+    starNamesUrl: new URL("./data/stars_names.json", baseUri).href,
+    wasmUrl: new URL("./wasm/skyra_wasm_astrometry_bg.wasm", baseUri).href
+  };
+}
+
+function resolveFovHint(
+  mode: PlateFovHintMode,
+  exif: ExifPhotoMetadata | null
+): { readonly deg: number | null; readonly source: PlateFovHintSource } {
+  if (mode === "blind") return { deg: null, source: "none" };
+  if (mode === "auto") {
+    const est = exif?.estimatedVerticalFovDeg ?? null;
+    return est !== null ? { deg: est, source: "exif" } : { deg: null, source: "none" };
+  }
+  return Number.isFinite(mode) && mode > 0.2
+    ? { deg: mode, source: "manual" }
+    : { deg: null, source: "none" };
+}
+
+function buildPlanetsForPhoto(
+  timestampMs: number | null,
+  exif: ExifPhotoMetadata | null
+): readonly ExtraReferenceBody[] {
+  if (timestampMs === null || !Number.isFinite(timestampMs)) return [];
+  const obs =
+    exif?.latitudeDeg !== null &&
+    exif?.latitudeDeg !== undefined &&
+    exif.longitudeDeg !== null
+      ? { latitudeDeg: exif.latitudeDeg, longitudeDeg: exif.longitudeDeg }
+      : null;
+  return buildReferenceBodiesForTimestamp(timestampMs, obs);
+}
+
+interface SolveDispatchParams {
+  readonly mode: PlateFovHintMode;
+  readonly maskMode: HorizonMaskMode;
+  readonly excludeRects: readonly NormalizedMaskRect[];
+  readonly parityMode: PlateParityMode;
+  readonly channelMode: ExtractionChannelMode;
+  readonly useDeepIndex: boolean;
+  readonly deepSearch: boolean;
+  readonly planetsTimestampMs: number | null;
+  readonly maxDimPx: number;
+}
+
+export function usePlateSolver(options: UsePlateSolverOptions) {
+  const [state, setState] = useState<PlateSolverState>(INITIAL_STATE);
+  const workerRef = useRef<Worker | null>(null);
+  const optionsRef = useRef(options);
+  optionsRef.current = options;
+  const cachedPhotoRef = useRef<DecodedPhotoBuffer | null>(null);
+  const activeRequestIdRef = useRef(0);
+  const activeDecodeTokenRef = useRef(0);
+  const autoRetriedHighResRef = useRef(false);
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const dispatchSolveRef = useRef<((decoded: DecodedPhotoBuffer, params: SolveDispatchParams) => void) | null>(null);
+
+  const ensureWorker = useCallback((): Worker => {
+    if (workerRef.current) return workerRef.current;
+    const worker = new Worker(
+      new URL("../workers/plateSolver.worker.ts", import.meta.url),
+      { type: "module" }
+    );
+    worker.addEventListener("message", (event: MessageEvent<PlateSolverWorkerResponse>) => {
+      const msg = event.data;
+      if (msg.type === "INDEX_READY") {
+        setState((prev) => ({
+          ...prev,
+          indexReady: true,
+          indexQuadCount: msg.indexedQuads,
+          indexStarCount: msg.starCount,
+          indexSource: msg.indexSource
+        }));
+        return;
+      }
+      if (msg.type === "PROGRESS") {
+        if (msg.requestId !== activeRequestIdRef.current) return;
+        setState((prev) => ({ ...prev, status: msg.stage }));
+        return;
+      }
+      if (msg.type === "WORKER_ERROR") {
+        if (msg.requestId !== null && msg.requestId !== activeRequestIdRef.current) return;
+        if (msg.requestId === null) return;
+        setState((prev) => ({
+          ...prev,
+          status: "error",
+          errorMessage: msg.message
+        }));
+        return;
+      }
+      if (msg.requestId !== activeRequestIdRef.current) return;
+
+      if (msg.outcome.ok) {
+        const solution = msg.outcome.solution;
+        setState((prev) => ({
+          ...prev,
+          status: "solved",
+          indexSource: msg.indexSource,
+          indexQuadCount: msg.indexQuadCount > 0 ? msg.indexQuadCount : prev.indexQuadCount,
+          indexStarCount: msg.indexStarCount > 0 ? msg.indexStarCount : prev.indexStarCount,
+          extraction: msg.extraction,
+          horizonMaskBottomPct: msg.extraction.horizonMaskBottomPct ?? prev.horizonMaskBottomPct,
+          attemptedPacksCount: msg.attemptedPacksCount ?? 1,
+          bestNearMissSource: null,
+          bestNearMissScore: null,
+          solution,
+          annotations: msg.annotations,
+          failureReason: null,
+          errorMessage: null
+        }));
+        return;
+      }
+
+      // Adaptive 2048px second pass for large photos that missed at 1280px (recovers faint mag 5-7 stars).
+      const cached = cachedPhotoRef.current;
+      const curr = stateRef.current;
+      if (
+        cached &&
+        !autoRetriedHighResRef.current &&
+        cached.naturalMaxDim >= HIGH_RES_RETRY_MIN_DIM_PX &&
+        curr.decodeMaxDimPx < HIGH_RES_DECODE_DIMENSION_PX
+      ) {
+        autoRetriedHighResRef.current = true;
+        const decodeToken = activeDecodeTokenRef.current;
+        void decodeSourcePhoto(cached.rawSource, cached.photoName, HIGH_RES_DECODE_DIMENSION_PX)
+          .then((hiDecoded) => {
+            if (decodeToken !== activeDecodeTokenRef.current) {
+              if (hiDecoded.isObjectUrl) URL.revokeObjectURL(hiDecoded.previewUrl);
+              return;
+            }
+            if (cachedPhotoRef.current?.isObjectUrl) {
+              URL.revokeObjectURL(cachedPhotoRef.current.previewUrl);
+            }
+            cachedPhotoRef.current = hiDecoded;
+            dispatchSolveRef.current?.(hiDecoded, {
+              mode: curr.hintedFovMode,
+              maskMode: curr.horizonMaskMode,
+              excludeRects: curr.excludeRects,
+              parityMode: curr.parityMode,
+              channelMode: curr.channelMode,
+              useDeepIndex: curr.useDeepIndex,
+              deepSearch: curr.deepSearch,
+              planetsTimestampMs: curr.planetsTimestampMs,
+              maxDimPx: HIGH_RES_DECODE_DIMENSION_PX
+            });
+          })
+          .catch(() => {
+            setState((prev) => ({
+              ...prev,
+              status: "unmatched",
+              indexSource: msg.indexSource,
+              indexQuadCount: msg.indexQuadCount > 0 ? msg.indexQuadCount : prev.indexQuadCount,
+              indexStarCount: msg.indexStarCount > 0 ? msg.indexStarCount : prev.indexStarCount,
+              extraction: msg.extraction,
+              horizonMaskBottomPct: msg.extraction.horizonMaskBottomPct ?? prev.horizonMaskBottomPct,
+              solution: null,
+              annotations: null,
+              failureReason: msg.outcome.ok ? null : msg.outcome.reason,
+              errorMessage: msg.outcome.ok ? null : msg.outcome.message
+            }));
+          });
+        return;
+      }
+
+      const { reason, message } = msg.outcome;
+      setState((prev) => ({
+        ...prev,
+        status: "unmatched",
+        indexSource: msg.indexSource,
+        indexQuadCount: msg.indexQuadCount > 0 ? msg.indexQuadCount : prev.indexQuadCount,
+        indexStarCount: msg.indexStarCount > 0 ? msg.indexStarCount : prev.indexStarCount,
+        extraction: msg.extraction,
+        horizonMaskBottomPct: msg.extraction.horizonMaskBottomPct ?? prev.horizonMaskBottomPct,
+        attemptedPacksCount: msg.attemptedPacksCount ?? 0,
+        bestNearMissSource: msg.bestNearMissSource ?? null,
+        bestNearMissScore: msg.bestNearMissScore ?? null,
+        solution: null,
+        annotations: null,
+        failureReason: reason,
+        errorMessage: message
+      }));
+    });
+    workerRef.current = worker;
+    return worker;
+  }, []);
+
+  const dispatchSolve = useCallback(
+    (decoded: DecodedPhotoBuffer, params: SolveDispatchParams) => {
+      const worker = ensureWorker();
+      const requestId = activeRequestIdRef.current + 1;
+      activeRequestIdRef.current = requestId;
+      const autoMaskHorizon = params.maskMode === "auto";
+      const explicitMask = autoMaskHorizon ? 0 : Math.max(0, Math.min(55, Math.round(params.maskMode)));
+      const { deg: resolvedHint, source: fovHintSource } = resolveFovHint(params.mode, decoded.exif);
+      const extraReferenceBodies = buildPlanetsForPhoto(params.planetsTimestampMs, decoded.exif);
+
+      setState((prev) => ({
+        ...prev,
+        status: "extracting",
+        photoName: decoded.photoName,
+        isFits: decoded.isFits,
+        previewUrl: decoded.previewUrl,
+        imageElement: decoded.imageElement,
+        width: decoded.width,
+        height: decoded.height,
+        decodeMaxDimPx: params.maxDimPx,
+        horizonMaskMode: params.maskMode,
+        horizonMaskBottomPct: autoMaskHorizon ? 0 : explicitMask,
+        excludeRects: params.excludeRects,
+        parityMode: params.parityMode,
+        channelMode: params.channelMode,
+        useDeepIndex: params.useDeepIndex,
+        deepSearch: params.deepSearch,
+        attemptedPacksCount: 0,
+        bestNearMissSource: null,
+        bestNearMissScore: null,
+        hintedFovMode: params.mode,
+        resolvedFovHintDeg: resolvedHint,
+        fovHintSource,
+        planetsTimestampMs: params.planetsTimestampMs,
+        exif: decoded.exif,
+        solution: null,
+        annotations: null,
+        failureReason: null,
+        errorMessage: null
+      }));
+
+      const urls = resolveCatalogUrls();
+      const rgbaBuffer = decoded.rgbaCopy.slice().buffer;
+      const linearLumBuffer = decoded.linearLumCopy ? decoded.linearLumCopy.slice().buffer : undefined;
+      const transfer: Transferable[] = linearLumBuffer ? [rgbaBuffer, linearLumBuffer] : [rgbaBuffer];
+      const req: PlateSolverWorkerRequest = {
+        type: "SOLVE_PHOTO",
+        requestId,
+        wideIndexUrl: urls.wideIndexUrl,
+        midIndexUrl: urls.midIndexUrl,
+        deepIndexUrl: urls.deepIndexUrl,
+        starsBinUrl: urls.starsBinUrl,
+        starNamesUrl: urls.starNamesUrl,
+        wasmUrl: urls.wasmUrl,
+        rgbaBuffer,
+        ...(linearLumBuffer ? { linearLumBuffer } : {}),
+        width: decoded.width,
+        height: decoded.height,
+        horizonMaskBottomPct: explicitMask,
+        autoMaskHorizon,
+        excludeRects: params.excludeRects,
+        channelMode: params.channelMode,
+        useDeepIndex: params.useDeepIndex,
+        deepSearch: params.deepSearch,
+        packBaseUrl: getPlatePackBaseUrl(),
+        installedTychoPacks: getInstalledTychoPackIds(),
+        hintedVerticalFovDeg: resolvedHint,
+        fovHintSource,
+        parityMode: params.parityMode,
+        extraReferenceBodies,
+        constellations: optionsRef.current.getConstellations(),
+        dsos: optionsRef.current.getDsos()
+      };
+      worker.postMessage(req, transfer);
+    },
+    [ensureWorker]
+  );
+
+  dispatchSolveRef.current = dispatchSolve;
+
+  const warmIndex = useCallback(() => {
+    const worker = ensureWorker();
+    const urls = resolveCatalogUrls();
+    const req: PlateSolverWorkerRequest = {
+      type: "WARM_INDEX",
+      wideIndexUrl: urls.wideIndexUrl,
+      starsBinUrl: urls.starsBinUrl,
+      starNamesUrl: urls.starNamesUrl,
+      wasmUrl: urls.wasmUrl
+    };
+    worker.postMessage(req);
+  }, [ensureWorker]);
+
+  const solvePhotoSource = useCallback(
+    async (
+      source: File | string,
+      label?: string,
+      fovMode: PlateFovHintMode = "auto",
+      explicitTimestampMs?: number | null
+    ): Promise<void> => {
+      const decodeToken = activeDecodeTokenRef.current + 1;
+      activeDecodeTokenRef.current = decodeToken;
+      activeRequestIdRef.current += 1;
+      autoRetriedHighResRef.current = false;
+
+      setState((prev) => ({
+        ...prev,
+        status: "decoding",
+        photoName: typeof source === "string" ? (label ?? "Skyra Sky Snapshot") : source.name,
+        sourceListInfo: null,
+        decodeMaxDimPx: DEFAULT_DECODE_DIMENSION_PX,
+        excludeRects: [],
+        useDeepIndex: false,
+        deepSearch: false,
+        attemptedPacksCount: 0,
+        bestNearMissSource: null,
+        bestNearMissScore: null,
+        hintedFovMode: fovMode,
+        solution: null,
+        annotations: null,
+        extraction: null,
+        failureReason: null,
+        errorMessage: null
+      }));
+
+      try {
+        const decoded = await decodeSourcePhoto(source, label, DEFAULT_DECODE_DIMENSION_PX);
+        if (decodeToken !== activeDecodeTokenRef.current) {
+          if (decoded.isObjectUrl) URL.revokeObjectURL(decoded.previewUrl);
+          return;
+        }
+        const prevDecoded = cachedPhotoRef.current;
+        if (prevDecoded?.isObjectUrl) {
+          URL.revokeObjectURL(prevDecoded.previewUrl);
+        }
+        cachedPhotoRef.current = decoded;
+        const planetsTimeMs =
+          explicitTimestampMs !== undefined
+            ? explicitTimestampMs
+            : decoded.exif?.dateTimeMs ?? null;
+        dispatchSolve(decoded, {
+          mode: fovMode,
+          maskMode: stateRef.current.horizonMaskMode,
+          excludeRects: [],
+          parityMode: stateRef.current.parityMode,
+          channelMode: stateRef.current.channelMode,
+          useDeepIndex: false,
+          deepSearch: false,
+          planetsTimestampMs: planetsTimeMs,
+          maxDimPx: DEFAULT_DECODE_DIMENSION_PX
+        });
+      } catch (err: unknown) {
+        if (decodeToken !== activeDecodeTokenRef.current) return;
+        const message = err instanceof Error ? err.message : "Failed to load sky photo.";
+        setState((prev) => ({
+          ...prev,
+          status: "error",
+          errorMessage: message
+        }));
+      }
+    },
+    [dispatchSolve]
+  );
+
+  const retryCurrent = useCallback(
+    (patch: Partial<SolveDispatchParams>) => {
+      const cached = cachedPhotoRef.current;
+      const curr = stateRef.current;
+      const next: SolveDispatchParams = {
+        mode: patch.mode ?? curr.hintedFovMode,
+        maskMode: patch.maskMode ?? curr.horizonMaskMode,
+        excludeRects: patch.excludeRects ?? curr.excludeRects,
+        parityMode: patch.parityMode ?? curr.parityMode,
+        channelMode: patch.channelMode ?? curr.channelMode,
+        useDeepIndex: patch.useDeepIndex ?? curr.useDeepIndex,
+        deepSearch: patch.deepSearch ?? curr.deepSearch,
+        planetsTimestampMs: patch.planetsTimestampMs !== undefined ? patch.planetsTimestampMs : curr.planetsTimestampMs,
+        maxDimPx: patch.maxDimPx ?? curr.decodeMaxDimPx
+      };
+      if (!cached) {
+        setState((prev) => ({
+          ...prev,
+          hintedFovMode: next.mode,
+          horizonMaskMode: next.maskMode,
+          horizonMaskBottomPct: next.maskMode === "auto" ? 0 : Math.max(0, Math.min(55, Math.round(next.maskMode))),
+          excludeRects: next.excludeRects,
+          parityMode: next.parityMode,
+          channelMode: next.channelMode,
+          useDeepIndex: next.useDeepIndex,
+          deepSearch: next.deepSearch,
+          planetsTimestampMs: next.planetsTimestampMs
+        }));
+        return;
+      }
+      dispatchSolve(cached, next);
+    },
+    [dispatchSolve]
+  );
+
+  const solveSourceListFile = useCallback(
+    async (file: File, fovMode: PlateFovHintMode = "auto"): Promise<void> => {
+      const decodeToken = activeDecodeTokenRef.current + 1;
+      activeDecodeTokenRef.current = decodeToken;
+      activeRequestIdRef.current += 1;
+      autoRetriedHighResRef.current = false;
+      setState((prev) => ({
+        ...prev,
+        status: "decoding",
+        photoName: file.name,
+        sourceListInfo: { payloadBytes: file.size, format: file.name.toLowerCase().endsWith(".json") ? "json" : "csv", inferredDimensions: false },
+        solution: null,
+        annotations: null,
+        extraction: null,
+        failureReason: null,
+        errorMessage: null
+      }));
+      try {
+        const text = await file.text();
+        if (decodeToken !== activeDecodeTokenRef.current) return;
+        const parsed = parseSourceListText(text);
+        const { width, height, stars } = parsed.extraction;
+        // Render synthetic dark starfield preview so annotations align cleanly over uploaded (x, y, flux) points.
+        const maxDraw = 1280;
+        const scale = Math.min(1, maxDraw / Math.max(width, height));
+        const cw = Math.max(64, Math.round(width * scale));
+        const ch = Math.max(64, Math.round(height * scale));
+        const canvas = document.createElement("canvas");
+        canvas.width = cw;
+        canvas.height = ch;
+        const ctx = canvas.getContext("2d");
+        let previewUrl = "";
+        if (ctx) {
+          ctx.fillStyle = "#080d18";
+          ctx.fillRect(0, 0, cw, ch);
+          const maxFlux = Math.max(1, stars[0]?.flux ?? 1);
+          for (const s of stars) {
+            const r = Math.max(1, Math.min(4.2, 1.1 + Math.sqrt(s.flux / maxFlux) * 3.1));
+            ctx.fillStyle = `rgba(226, 232, 240, ${Math.min(1, 0.35 + (s.flux / maxFlux) * 0.65).toFixed(2)})`;
+            ctx.beginPath();
+            ctx.arc(s.x * scale, s.y * scale, r, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          previewUrl = canvas.toDataURL("image/png");
+        }
+        const worker = ensureWorker();
+        const requestId = activeRequestIdRef.current + 1;
+        activeRequestIdRef.current = requestId;
+        const img = new Image();
+        img.src = previewUrl;
+        await img.decode().catch(() => undefined);
+        if (decodeToken !== activeDecodeTokenRef.current) return;
+        const { deg: resolvedHint, source: fovHintSource } = resolveFovHint(fovMode, null);
+        setState((prev) => ({
+          ...prev,
+          status: "solving",
+          photoName: file.name,
+          isFits: false,
+          sourceListInfo: { payloadBytes: file.size, format: parsed.format, inferredDimensions: parsed.inferredDimensions },
+          previewUrl: previewUrl || null,
+          imageElement: previewUrl ? img : null,
+          width,
+          height,
+          decodeMaxDimPx: Math.max(width, height),
+          horizonMaskMode: 0,
+          horizonMaskBottomPct: 0,
+          excludeRects: [],
+          hintedFovMode: fovMode,
+          resolvedFovHintDeg: resolvedHint,
+          fovHintSource,
+          exif: null,
+          extraction: parsed.extraction,
+          solution: null,
+          annotations: null,
+          failureReason: null,
+          errorMessage: null
+        }));
+        const urls = resolveCatalogUrls();
+        const emptyBuf = new ArrayBuffer(0);
+        const req: PlateSolverWorkerRequest = {
+          type: "SOLVE_PHOTO",
+          requestId,
+          wideIndexUrl: urls.wideIndexUrl,
+          midIndexUrl: urls.midIndexUrl,
+          deepIndexUrl: urls.deepIndexUrl,
+          starsBinUrl: urls.starsBinUrl,
+          starNamesUrl: urls.starNamesUrl,
+          wasmUrl: urls.wasmUrl,
+          rgbaBuffer: emptyBuf,
+          preExtracted: parsed.extraction,
+          width,
+          height,
+          horizonMaskBottomPct: 0,
+          autoMaskHorizon: false,
+          excludeRects: [],
+          channelMode: "auto",
+          useDeepIndex: false,
+          packBaseUrl: getPlatePackBaseUrl(),
+          installedTychoPacks: getInstalledTychoPackIds(),
+          hintedVerticalFovDeg: resolvedHint,
+          fovHintSource,
+          parityMode: stateRef.current.parityMode,
+          extraReferenceBodies: [],
+          constellations: optionsRef.current.getConstellations(),
+          dsos: optionsRef.current.getDsos()
+        };
+        worker.postMessage(req, [emptyBuf]);
+      } catch (err: unknown) {
+        if (decodeToken !== activeDecodeTokenRef.current) return;
+        setState((prev) => ({
+          ...prev,
+          status: "error",
+          errorMessage: err instanceof Error ? err.message : "Failed to parse source list."
+        }));
+      }
+    },
+    [ensureWorker]
+  );
+
+  const retryWithFovHint = useCallback((mode: PlateFovHintMode) => {
+    const resetDeep = typeof mode === "number" && mode >= 12;
+    retryCurrent({ mode, ...(resetDeep ? { useDeepIndex: false } : {}) });
+  }, [retryCurrent]);
+
+  const retryWithHorizonMask = useCallback((maskMode: HorizonMaskMode) => {
+    const normalized: HorizonMaskMode =
+      maskMode === "auto" ? "auto" : Math.max(0, Math.min(55, Math.round(maskMode)));
+    retryCurrent({ maskMode: normalized });
+  }, [retryCurrent]);
+
+  const retryWithExcludeRects = useCallback((excludeRects: readonly NormalizedMaskRect[]) => {
+    retryCurrent({ excludeRects });
+  }, [retryCurrent]);
+
+  const getRawSourceFile = useCallback((): File | null => {
+    const raw = cachedPhotoRef.current?.rawSource;
+    return raw instanceof File ? raw : null;
+  }, []);
+
+  const retryWithParityMode = useCallback((parityMode: PlateParityMode) => {
+    retryCurrent({ parityMode });
+  }, [retryCurrent]);
+
+  const retryWithChannelMode = useCallback((channelMode: ExtractionChannelMode) => {
+    retryCurrent({ channelMode });
+  }, [retryCurrent]);
+
+  const retryWithDeepIndex = useCallback((useDeepIndex: boolean) => {
+    retryCurrent({ useDeepIndex });
+  }, [retryCurrent]);
+
+  const retryWithDeepSearch = useCallback(() => {
+    retryCurrent({ deepSearch: true });
+  }, [retryCurrent]);
+
+  const retryWithPlanetsTimestamp = useCallback((timestampMs: number | null) => {
+    retryCurrent({ planetsTimestampMs: timestampMs });
+  }, [retryCurrent]);
+
+  const invalidateExternalPacks = useCallback(() => {
+    workerRef.current?.postMessage({ type: "INVALIDATE_PACKS" } satisfies PlateSolverWorkerRequest);
+  }, []);
+
+  const clearPhoto = useCallback(() => {
+    activeDecodeTokenRef.current += 1;
+    activeRequestIdRef.current += 1;
+    autoRetriedHighResRef.current = false;
+    const prev = cachedPhotoRef.current;
+    if (prev?.isObjectUrl) {
+      URL.revokeObjectURL(prev.previewUrl);
+    }
+    cachedPhotoRef.current = null;
+    setState((curr) => ({
+      ...INITIAL_STATE,
+      indexReady: curr.indexReady,
+      indexQuadCount: curr.indexQuadCount,
+      indexStarCount: curr.indexStarCount,
+      indexSource: curr.indexSource
+    }));
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      const prev = cachedPhotoRef.current;
+      if (prev?.isObjectUrl) {
+        URL.revokeObjectURL(prev.previewUrl);
+      }
+      cachedPhotoRef.current = null;
+      workerRef.current?.terminate();
+      workerRef.current = null;
+    };
+  }, []);
+
+  return {
+    ...state,
+    warmIndex,
+    solvePhotoSource,
+    solveSourceListFile,
+    retryWithFovHint,
+    retryWithHorizonMask,
+    retryWithExcludeRects,
+    getRawSourceFile,
+    retryWithParityMode,
+    retryWithChannelMode,
+    retryWithDeepIndex,
+    retryWithDeepSearch,
+    retryWithPlanetsTimestamp,
+    invalidateExternalPacks,
+    clearPhoto
+  };
+}

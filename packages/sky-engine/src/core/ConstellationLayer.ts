@@ -49,12 +49,15 @@ const ART_FRAGMENT_SHADER = `
 uniform vec3 uColor;
 uniform float uOpacity;
 uniform float uSubHorizonVis;
+uniform float uBortleFactor;
 
 varying float vAlpha;
 varying float vWorldAlt;
 
 void main() {
-  float horizonMask = mix(uSubHorizonVis, 1.0, smoothstep(-0.01, 0.055, vWorldAlt));
+  float topEdge = mix(0.08, 0.28, smoothstep(0.25, 1.0, uBortleFactor));
+  float bottomEdge = mix(-0.01, 0.05, smoothstep(0.45, 1.0, uBortleFactor));
+  float horizonMask = mix(uSubHorizonVis, 1.0, smoothstep(bottomEdge, topEdge, vWorldAlt));
   float alpha = uOpacity * vAlpha * horizonMask;
   if (alpha <= 0.004) discard;
   gl_FragColor = vec4(uColor, alpha);
@@ -137,12 +140,16 @@ uniform vec3 uColor;
 uniform float uOpacity;
 uniform float uSubHorizonVis;
 uniform float uGapStrength;
+uniform float uBortleFactor;
 
 varying float vWorldAltitude;
 varying float vSegT;
 
 void main() {
-  float horizonMask = mix(uSubHorizonVis, 1.0, smoothstep(-0.01, 0.055, vWorldAltitude));
+  // Fade constellation stick lines softly into horizon haze below ~15 deg under urban skies.
+  float topEdge = mix(0.11, 0.30, smoothstep(0.25, 1.0, uBortleFactor));
+  float bottomEdge = mix(-0.01, 0.05, smoothstep(0.45, 1.0, uBortleFactor));
+  float horizonMask = mix(uSubHorizonVis, 1.0, smoothstep(bottomEdge, topEdge, vWorldAltitude));
   float endGap = mix(1.0, smoothstep(0.0, 0.05, vSegT) * smoothstep(1.0, 0.95, vSegT), uGapStrength);
   float alpha = uOpacity * horizonMask * endGap;
   if (alpha <= 0.01) discard;
@@ -210,7 +217,8 @@ export class ConstellationLayer {
       uniforms: {
         uColor: { value: new Color(0x60a5fa) },
         uOpacity: { value: 0.14 },
-        uSubHorizonVis: { value: 0.32 }
+        uSubHorizonVis: { value: 0.32 },
+        uBortleFactor: { value: 0.125 }
       }
     });
     this.material = new ShaderMaterial({
@@ -222,7 +230,8 @@ export class ConstellationLayer {
         uColor: { value: new Color(0x38bdf8) },
         uOpacity: { value: 0.24 },
         uSubHorizonVis: { value: 0.32 },
-        uGapStrength: { value: 1 }
+        uGapStrength: { value: 1 },
+        uBortleFactor: { value: 0.125 }
       }
     });
 
@@ -235,7 +244,8 @@ export class ConstellationLayer {
         uColor: { value: new Color(0xe0f2fe) },
         uOpacity: { value: 0.92 },
         uSubHorizonVis: { value: 0.45 },
-        uGapStrength: { value: 1 }
+        uGapStrength: { value: 1 },
+        uBortleFactor: { value: 0.125 }
       }
     });
 
@@ -248,7 +258,8 @@ export class ConstellationLayer {
         uColor: { value: new Color(0xfbbf24) },
         uOpacity: { value: 0.56 },
         uSubHorizonVis: { value: 0.32 },
-        uGapStrength: { value: 1 }
+        uGapStrength: { value: 1 },
+        uBortleFactor: { value: 0.125 }
       }
     });
 
@@ -261,7 +272,8 @@ export class ConstellationLayer {
         uColor: { value: new Color(0x2dd4bf) },
         uOpacity: { value: 0.54 },
         uSubHorizonVis: { value: 0.32 },
-        uGapStrength: { value: 1 }
+        uGapStrength: { value: 1 },
+        uBortleFactor: { value: 0.125 }
       }
     });
 
@@ -274,7 +286,8 @@ export class ConstellationLayer {
         uColor: { value: new Color(0xc4b5fd) },
         uOpacity: { value: 0.52 },
         uSubHorizonVis: { value: 0.32 },
-        uGapStrength: { value: 1 }
+        uGapStrength: { value: 1 },
+        uBortleFactor: { value: 0.125 }
       }
     });
 
@@ -348,7 +361,8 @@ export class ConstellationLayer {
     visible: boolean,
     daylightFade: number,
     nightMode: boolean,
-    subHorizonVis = 0.32
+    subHorizonVis = 0.32,
+    bortleFactor = 0.125
   ): void {
     const hasSelection = this.selectedName !== null;
     const showWestern = visible && (this.skyCulture === "western" || this.skyCulture === "both");
@@ -364,7 +378,7 @@ export class ConstellationLayer {
     if (this.selectedLines) this.selectedLines.visible = hasSelection && showWestern;
     if (this.selectedBoundary) this.selectedBoundary.visible = hasSelection && showWestern;
 
-    const baseOpacity = hasSelection ? 0.24 : 0.42;
+    const baseOpacity = (hasSelection ? 0.24 : 0.42) * (1 - bortleFactor * 0.22);
     const colorUniform = this.material.uniforms["uColor"];
     if (colorUniform?.value instanceof Color) {
       colorUniform.value.setHex(nightMode ? 0xef4444 : 0x38bdf8);
@@ -378,6 +392,9 @@ export class ConstellationLayer {
     if (this.material.uniforms["uSubHorizonVis"]) {
       this.material.uniforms["uSubHorizonVis"].value = subHorizonVis;
     }
+    if (this.material.uniforms["uBortleFactor"]) {
+      this.material.uniforms["uBortleFactor"].value = bortleFactor;
+    }
 
     const nakColor = this.nakshatraMaterial.uniforms["uColor"];
     if (nakColor?.value instanceof Color) {
@@ -386,18 +403,22 @@ export class ConstellationLayer {
     if (this.nakshatraMaterial.uniforms["uOpacity"]) {
       this.nakshatraMaterial.uniforms["uOpacity"].value = Math.max(
         0.08,
-        0.54 * (1 - daylightFade * 0.82)
+        0.54 * (1 - bortleFactor * 0.20) * (1 - daylightFade * 0.82)
       );
     }
     if (this.nakshatraMaterial.uniforms["uSubHorizonVis"]) {
       this.nakshatraMaterial.uniforms["uSubHorizonVis"].value = subHorizonVis;
     }
+    if (this.nakshatraMaterial.uniforms["uBortleFactor"]) {
+      this.nakshatraMaterial.uniforms["uBortleFactor"].value = bortleFactor;
+    }
 
     const syncAltCulture = (mat: ShaderMaterial, dayHex: number): void => {
       const col = mat.uniforms["uColor"];
       if (col?.value instanceof Color) col.value.setHex(nightMode ? 0xf87171 : dayHex);
-      if (mat.uniforms["uOpacity"]) mat.uniforms["uOpacity"].value = Math.max(0.08, 0.54 * (1 - daylightFade * 0.82));
+      if (mat.uniforms["uOpacity"]) mat.uniforms["uOpacity"].value = Math.max(0.08, 0.54 * (1 - bortleFactor * 0.20) * (1 - daylightFade * 0.82));
       if (mat.uniforms["uSubHorizonVis"]) mat.uniforms["uSubHorizonVis"].value = subHorizonVis;
+      if (mat.uniforms["uBortleFactor"]) mat.uniforms["uBortleFactor"].value = bortleFactor;
     };
     syncAltCulture(this.chineseMaterial, 0x2dd4bf);
     syncAltCulture(this.classicalMaterial, 0xc4b5fd);
@@ -414,6 +435,12 @@ export class ConstellationLayer {
     }
     if (this.selectedLineMaterial.uniforms["uSubHorizonVis"]) {
       this.selectedLineMaterial.uniforms["uSubHorizonVis"].value = Math.max(0.42, subHorizonVis);
+    }
+    if (this.selectedLineMaterial.uniforms["uBortleFactor"]) {
+      this.selectedLineMaterial.uniforms["uBortleFactor"].value = bortleFactor * 0.5;
+    }
+    if (this.artMaterial.uniforms["uBortleFactor"]) {
+      this.artMaterial.uniforms["uBortleFactor"].value = bortleFactor;
     }
     this.boundaryMaterial.color.setHex(nightMode ? 0xef4444 : 0x94a3b8);
     this.boundaryMaterial.opacity = Math.max(0.14, 0.52 * (1 - daylightFade * 0.72));

@@ -476,8 +476,13 @@ export class LabelRenderer {
       }
     }
 
+    const planetLimitMag =
+      6.2 - Math.pow(bortleFactor, 1.15) * 3.8 + Math.max(0, 68 - camera.fov) * 0.09 - daylightFade * 5.0;
     for (const planet of planets) {
       if (placedCount >= MAX_PLACED_LABELS) break;
+      const isSelected = planet.name === this.selectedLabel;
+      const alwaysShowBody = planet.id === "sun" || planet.id === "moon";
+      if (!alwaysShowBody && !isSelected && planet.magnitude > planetLimitMag) continue;
       const color = nightMode ? "#f87171" : planet.colorHex;
       if (
         this.tryDrawLabel(
@@ -488,7 +493,7 @@ export class LabelRenderer {
           planet.name,
           color,
           placedCount,
-          planet.name === this.selectedLabel
+          isSelected
         )
       ) {
         placedCount += 1;
@@ -552,8 +557,12 @@ export class LabelRenderer {
     }
 
     if (daylightFade < 0.7) {
+      const cometLimitMag =
+        13.5 - Math.pow(bortleFactor, 1.1) * 11.0 + Math.max(0, 68 - camera.fov) * 0.1 - daylightFade * 6.5;
       for (const comet of comets) {
         if (placedCount >= MAX_PLACED_LABELS) break;
+        const isSelected = comet.name === this.selectedLabel;
+        if (!isSelected && comet.magnitude > cometLimitMag) continue;
         if (this.drawCometMarker(ctx, camera, skyQuat, comet, nightMode)) {
           const cometColor = nightMode ? "#fca5a5" : "#67e8f9";
           if (
@@ -565,7 +574,7 @@ export class LabelRenderer {
               comet.name,
               cometColor,
               placedCount,
-              comet.name === this.selectedLabel
+              isSelected
             )
           ) {
             placedCount += 1;
@@ -657,12 +666,26 @@ export class LabelRenderer {
     }
 
     const starLimitMag =
-      2.4 + starMagOffset * 0.65 + Math.max(0, 68 - camera.fov) * 0.085 - bortleFactor * 1.4 - daylightFade * 4.8;
+      2.4 +
+      starMagOffset * 0.65 +
+      Math.max(0, 68 - camera.fov) * 0.085 -
+      Math.pow(bortleFactor, 1.15) * 1.4 -
+      daylightFade * 4.8;
     const starColor = nightMode ? "rgba(252, 165, 165, 0.85)" : "rgba(226, 232, 240, 0.82)";
 
     for (const star of this.namedStars) {
       if (placedCount >= MAX_PLACED_LABELS) break;
-      if (star.magnitude > starLimitMag && star.name !== this.selectedLabel) continue;
+      const isSelected = star.name === this.selectedLabel;
+      if (star.magnitude > starLimitMag && !isSelected) continue;
+      if (bortleFactor >= 0.82 && !isSelected && camera.fov > 20 && star.magnitude >= 0) {
+        const starAlt =
+          skyQuat.w === 0 && skyQuat.x === 0 && skyQuat.y === 0 && skyQuat.z === 0
+            ? star.unitPosition.y
+            : this.scratchVec
+                .set(star.unitPosition.x, star.unitPosition.y, star.unitPosition.z)
+                .applyQuaternion(skyQuat).y;
+        if (starAlt < 0.21) continue;
+      }
       if (
         this.tryDrawLabel(
           ctx,
@@ -672,7 +695,7 @@ export class LabelRenderer {
           star.name,
           starColor,
           placedCount,
-          star.name === this.selectedLabel
+          isSelected
         )
       ) {
         placedCount += 1;
@@ -680,11 +703,13 @@ export class LabelRenderer {
     }
 
     const dsoLimitMag =
-      3.8 + Math.max(0, 68 - camera.fov) * 0.095 - bortleFactor * 1.8 - daylightFade * 6.0;
+      3.8 + Math.max(0, 68 - camera.fov) * 0.095 - bortleFactor * 2.8 - daylightFade * 6.0;
     const dsoColor = nightMode ? "rgba(248, 113, 113, 0.78)" : "rgba(186, 230, 253, 0.78)";
     for (const dso of this.dsos) {
       if (placedCount >= MAX_PLACED_LABELS) break;
-      if (dso.magnitude > dsoLimitMag && dso.name !== this.selectedLabel) continue;
+      const isSelected = dso.name === this.selectedLabel;
+      if (bortleFactor >= 0.82 && camera.fov > 18 && !isSelected) continue;
+      if (dso.magnitude > dsoLimitMag && !isSelected) continue;
       if (this.tryDrawLabel(ctx, camera, skyQuat, dso.unitPosition, dso.name, dsoColor, placedCount)) {
         placedCount += 1;
       }

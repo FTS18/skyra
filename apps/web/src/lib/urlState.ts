@@ -88,7 +88,7 @@ function readStoredPreferences(): PersistedPreferences | null {
       bortle:
         typeof parsed.bortle === "number" && parsed.bortle >= 1 && parsed.bortle <= 9
           ? parsed.bortle
-          : 2,
+          : 8,
       night: parsed.night === true,
       ...(parsed.desktopLayout && VALID_DESKTOP_LAYOUTS.has(parsed.desktopLayout)
         ? { desktopLayout: parsed.desktopLayout }

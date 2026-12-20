@@ -252,7 +252,7 @@ export function PlannerWorkspaceContent({
             </span>
           </div>
           <div className="flex shrink-0 items-center gap-1">
-            {onRefreshTles && tleIsStale && (
+            {onRefreshTles && (
               <button
                 type="button"
                 disabled={tleRefreshing}
@@ -262,8 +262,14 @@ export function PlannerWorkspaceContent({
                     setTleRefreshing(false);
                   });
                 }}
-                data-tip="Refresh live satellite orbital data (TLE)"
-                className="inline-flex min-h-6 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-amber-300 transition-colors hover:bg-(--skyra-surface-hover)/60 disabled:opacity-50"
+                data-tip={
+                  tleIsStale
+                    ? "Satellite orbital data is stale — click to refresh live TLEs"
+                    : "Refresh live satellite orbital data (TLE)"
+                }
+                className={`inline-flex min-h-6 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] transition-colors hover:bg-(--skyra-surface-hover)/60 disabled:opacity-50 ${
+                  tleIsStale ? "text-amber-300" : "text-(--skyra-text-muted) hover:text-(--skyra-text-primary)"
+                }`}
               >
                 <RefreshCw
                   size={10}
@@ -271,11 +277,13 @@ export function PlannerWorkspaceContent({
                   aria-hidden="true"
                   className={tleRefreshing ? "animate-spin" : ""}
                 />
-                <span>
-                  {tleStatus.source === "fallback"
-                    ? "Offline TLE"
-                    : `${String(Math.floor((tleAgeHours ?? 48) / 24))}d old`}
-                </span>
+                {tleIsStale && (
+                  <span>
+                    {tleStatus.source === "fallback"
+                      ? "Offline TLE"
+                      : `${String(Math.floor((tleAgeHours ?? 48) / 24))}d old`}
+                  </span>
+                )}
               </button>
             )}
             <HudButton

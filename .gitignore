@@ -8,6 +8,7 @@ build/
 .next/
 .turbo/
 out/
+packages/wasm-astrometry/target/
 
 # Environment & secrets
 .env
@@ -25,6 +26,7 @@ signing.properties
 
 # Large raw astronomy source dumps (keep compiled chunks tracked or on CDN)
 tools/data-pipeline/raw/
+tools/data-pipeline/.cache/
 
 # OS & Editor
 .DS_Store

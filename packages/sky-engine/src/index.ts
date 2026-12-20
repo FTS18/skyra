@@ -8,6 +8,11 @@ export type { DsoCatalogItem } from "./core/DsoLayer.ts";
 export type { HipsSurveyBand } from "./core/HipsSurveyLayer.ts";
 export type { GridMode } from "./core/HorizonOverlay.ts";
 export {
+  DEFAULT_PHOTO_OVERLAY_OPTIONS,
+  type PhotoOverlayBlendMode,
+  type PhotoOverlayRenderOptions
+} from "./core/PhotoOverlayLayer.ts";
+export {
   SkyraEngine,
   type EngineTelemetry,
   type SkyraEngineOptions,

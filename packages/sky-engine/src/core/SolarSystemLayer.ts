@@ -271,7 +271,8 @@ export class SolarSystemLayer {
     skyQuat?: Quaternion,
     simTimeMs = Date.now(),
     subHorizonVis = 0.35,
-    selectedBodyId: string | null = null
+    selectedBodyId: string | null = null,
+    bortleFactor = 0.125
   ): void {
     const syncShaderUniforms = (material: ShaderMaterial): void => {
       const sunUniform = material.uniforms["uSunDir"];
@@ -450,17 +451,25 @@ export class SolarSystemLayer {
 
       const hasDisc = this.planetMeshes.has(target.id);
       const discRendered = (isAboveHorizon || subHorizonVis > 0.85) && hasDisc && discBlend >= 0.92;
-      sprite.visible = bodyVisible && !discRendered;
+      const planetLimitMag =
+        6.2 - Math.pow(bortleFactor, 1.15) * 3.8 + Math.max(0, 68 - fovDeg) * 0.09;
+      const isSelectedBody = selectedBodyId === target.id;
+      const urbanPlanetVis =
+        target.id === "sun" || target.id === "moon" || isSelectedBody
+          ? 1
+          : Math.max(0, Math.min(1, (planetLimitMag + 0.6 - target.magnitude) / 1.4));
+      sprite.visible = bodyVisible && !discRendered && urbanPlanetVis > 0.02;
       sprite.renderOrder = isGhostSelected ? 9 : 2;
       sprite.position.set(px, py, pz);
       sprite.material.color.set(nightMode ? "#ef4444" : target.id === "sun" ? "#fff7ed" : target.colorHex);
-      sprite.material.opacity = isAboveHorizon
-        ? hasDisc
-          ? 1 - discBlend * 0.85
-          : target.id === "sun"
-            ? 0.92
-            : 1
-        : dimFactor * 0.55;
+      sprite.material.opacity =
+        (isAboveHorizon
+          ? hasDisc
+            ? 1 - discBlend * 0.85
+            : target.id === "sun"
+              ? 0.92
+              : 1
+          : dimFactor * 0.55) * urbanPlanetVis;
       const scale = target.id === "sun" ? 15.0 : 3.0 * zoomSpriteScale;
       sprite.scale.set(scale, scale, 1);
     }

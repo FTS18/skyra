@@ -1,6 +1,8 @@
 import type { SkyCultureMode } from "@skyra/astro-core";
 import type { GridMode, GroundMode, HipsSurveyBand, HorizonProfile, SkyViewMode } from "@skyra/sky-engine";
-import { Compass, Orbit, Sparkles } from "lucide-react";
+import { Compass, Orbit, RefreshCw, Sparkles } from "lucide-react";
+import { useState } from "react";
+import { checkForSkyraUpdate, type ReleaseCheckResult } from "../../lib/appUpdates.ts";
 import { StarLimitSliders } from "../sky-hud/StarLimitSliders.tsx";
 
 export interface SkyOptionsSectionProps {
@@ -90,6 +92,36 @@ export function SkyOptionsSection({
 }: SkyOptionsSectionProps) {
   const isOrrery = viewMode === "orrery";
   const artworkSupported = skyCulture === "western" || skyCulture === "both";
+  const currentVersion = __SKYRA_APP_VERSION__;
+  const [updateState, setUpdateState] = useState<
+    | { readonly kind: "idle" }
+    | { readonly kind: "checking" }
+    | { readonly kind: "latest"; readonly tag: string }
+    | { readonly kind: "available"; readonly info: ReleaseCheckResult }
+    | { readonly kind: "error" }
+  >({ kind: "idle" });
+
+  const handleCheckUpdates = () => {
+    setUpdateState({ kind: "checking" });
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      controller.abort();
+    }, 7000);
+    void checkForSkyraUpdate(currentVersion, controller.signal)
+      .then((res) => {
+        if (!res) {
+          setUpdateState({ kind: "error" });
+          return;
+        }
+        setUpdateState(res.hasUpdate ? { kind: "available", info: res } : { kind: "latest", tag: res.tag });
+      })
+      .catch(() => {
+        setUpdateState({ kind: "error" });
+      })
+      .finally(() => {
+        window.clearTimeout(timer);
+      });
+  };
 
   return (
     <section
@@ -299,6 +331,46 @@ export function SkyOptionsSection({
           onChangeMagOffset={onChangeStarMagOffset}
           onChangeBrightnessScale={onChangeStarBrightnessScale}
         />
+      </div>
+
+      <div className="flex items-center justify-between gap-2 border-t border-(--skyra-border)/60 pt-2.5 text-[10px]">
+        <span className="tabular-nums text-(--skyra-text-muted)">
+          {updateState.kind === "checking"
+            ? "Checking releases..."
+            : updateState.kind === "latest"
+              ? `Up to date (${currentVersion})`
+              : updateState.kind === "error"
+                ? "Offline — retry later"
+                : updateState.kind === "available"
+                  ? `${updateState.info.tag} available`
+                  : `Skyra v${currentVersion}`}
+        </span>
+        {updateState.kind === "available" ? (
+          <a
+            href={updateState.info.downloadUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex min-h-6 items-center gap-1 rounded bg-(--skyra-accent)/20 px-2 py-0.5 font-medium text-(--skyra-accent) hover:bg-(--skyra-accent)/30"
+          >
+            Download
+          </a>
+        ) : (
+          <button
+            type="button"
+            disabled={updateState.kind === "checking"}
+            onClick={handleCheckUpdates}
+            data-tip="Check GitHub Releases for a newer version of Skyra"
+            className="inline-flex min-h-6 items-center gap-1 rounded bg-(--skyra-surface-hover)/45 px-2 py-0.5 font-medium text-(--skyra-text-secondary) transition-colors hover:bg-(--skyra-surface-hover) hover:text-(--skyra-text-primary) disabled:opacity-50"
+          >
+            <RefreshCw
+              size={10}
+              strokeWidth={1.5}
+              aria-hidden="true"
+              className={updateState.kind === "checking" ? "animate-spin" : ""}
+            />
+            <span>Check updates</span>
+          </button>
+        )}
       </div>
     </section>
   );

@@ -8,6 +8,18 @@ void main() {
 }
 `;
 
+// Shared azimuthal urban light-dome profile so sky glow and ground mist stay seam-free.
+const URBAN_LIGHT_DOME_GLSL = `
+float urbanLightDomeFactor(vec3 dir) {
+  float az = atan(dir.x, -dir.z);
+  float lobeA = 0.5 + 0.5 * sin(az * 2.0 + 0.9);
+  float lobeB = 0.5 + 0.5 * sin(az * 3.0 - 1.15);
+  float lobeC = 0.5 + 0.5 * cos(az + 2.35);
+  float composite = lobeA * 0.48 + lobeB * 0.30 + lobeC * 0.22;
+  return 0.58 + composite * 0.84;
+}
+`;
+
 export const ATMOSPHERE_FRAGMENT_SHADER = `
 uniform vec3 uSunDir;
 uniform float uBortleFactor;
@@ -18,7 +30,7 @@ uniform float uZoomGroundOpacity;
 uniform float uGroundAlpha;
 
 varying vec3 vWorldDir;
-
+${URBAN_LIGHT_DOME_GLSL}
 void main() {
   vec3 dir = normalize(vWorldDir);
   vec3 sunDir = normalize(uSunDir);
@@ -37,10 +49,35 @@ void main() {
   float sunDot = max(dot(dir, sunDir), 0.0);
   float antiSun = max(dot(dir, -sunDir), 0.0);
 
-  vec3 nightZenith = vec3(0.009, 0.018, 0.044);
-  vec3 darkHorizon = vec3(0.032, 0.062, 0.122);
-  vec3 urbanGlow = vec3(0.18, 0.11, 0.08);
-  vec3 nightHorizon = mix(darkHorizon, urbanGlow, smoothstep(0.18, 0.95, uBortleFactor));
+  float urbanMix = smoothstep(0.18, 0.96, uBortleFactor);
+  float dome = urbanLightDomeFactor(dir);
+  float domeNorm = clamp((dome - 0.65) / 0.70, 0.0, 1.0);
+
+  // Dark sky -> LED-era slate (#0c1018 zenith, #2a2c32..#3d3a36 horizon domes).
+  vec3 darkZenith = vec3(0.008, 0.016, 0.038);
+  vec3 urbanZenith = vec3(0.047, 0.063, 0.094);
+  vec3 nightZenith = mix(darkZenith, urbanZenith, pow(uBortleFactor, 1.35));
+
+  vec3 darkHorizon = vec3(0.024, 0.046, 0.092);
+  vec3 suburbHorizon = vec3(0.105, 0.120, 0.152);
+  vec3 ledCoolSlate = vec3(0.165, 0.173, 0.196);
+  vec3 ledDustyBeige = vec3(0.239, 0.227, 0.212);
+  vec3 urbanHorizon = mix(ledCoolSlate, ledDustyBeige, domeNorm * 0.68) * mix(0.80, 1.18, domeNorm);
+  vec3 nightHorizon = mix(darkHorizon, suburbHorizon, smoothstep(0.10, 0.55, uBortleFactor));
+  nightHorizon = mix(nightHorizon, urbanHorizon, smoothstep(0.45, 1.0, uBortleFactor));
+
+  // Mie-like exponential falloff: dense haze in 0-12 deg, faint wash past 40 deg.
+  float mieTight = pow(1.0 - posAlt, 4.6) * subHorizonFade;
+  float mieWide = pow(1.0 - posAlt, 2.0) * subHorizonFade;
+  float urbanBand = clamp((mieTight * 0.88 + mieWide * 0.20) * mix(0.76, 1.16, domeNorm), 0.0, 1.0) * subHorizonFade;
+  float nightBand = mix(horizonBand, urbanBand, urbanMix);
+  vec3 nightSkyCol = mix(nightZenith, nightHorizon, nightBand);
+
+  // Subtle warm sodium rim strictly below ~5 deg, cooling into neutral slate-blue by 15-25 deg.
+  float warmLowRim = pow(1.0 - posAlt, 16.0) * subHorizonFade * urbanMix * uAtmosphereEnabled;
+  nightSkyCol += vec3(0.31, 0.21, 0.13) * warmLowRim * mix(0.16, 0.34, domeNorm);
+  float coolBridge = exp(-pow((posAlt - 0.24) * 5.2, 2.0)) * urbanMix * uAtmosphereEnabled;
+  nightSkyCol += vec3(0.018, 0.026, 0.042) * coolBridge * mix(0.55, 1.0, domeNorm);
 
   vec3 twilightZenith = vec3(0.020, 0.045, 0.135);
   vec3 twilightSolar = vec3(0.76, 0.32, 0.13);
@@ -57,15 +94,18 @@ void main() {
   vec3 horizonCol = mix(nightHorizon, twilightHorizon, twilightFactor);
   horizonCol = mix(horizonCol, dayHorizon, dayFactor);
 
-  vec3 skyCol = mix(zenithCol, horizonCol, horizonBand);
-  skyCol += horizonCol * mistBand * 0.22;
+  vec3 dayTwilightSky = mix(zenithCol, horizonCol, horizonBand);
+  float nonNight = clamp(max(twilightFactor, dayFactor), 0.0, 1.0);
+  vec3 skyCol = mix(nightSkyCol, dayTwilightSky, nonNight);
+  skyCol += horizonCol * mistBand * mix(0.08, 0.22, nonNight);
 
+  float darkClear = 1.0 - smoothstep(0.05, 0.65, uBortleFactor);
   // OH atmospheric airglow band around ~9 deg altitude under dark skies
-  float airglowBand = exp(-pow((alt - 0.16) * 7.5, 2.0)) * (1.0 - dayFactor) * (1.0 - uBortleFactor * 0.85) * uAtmosphereEnabled;
+  float airglowBand = exp(-pow((alt - 0.16) * 7.5, 2.0)) * (1.0 - dayFactor) * darkClear * uAtmosphereEnabled;
   skyCol += vec3(0.015, 0.036, 0.025) * airglowBand;
 
   // Zodiacal dust light cone extending above solar azimuth when Sun is well below horizon
-  float darkSkyFactor = smoothstep(-0.75, -0.22, sunAlt) * (1.0 - smoothstep(-0.22, -0.09, sunAlt)) * (1.0 - uBortleFactor * 0.85) * uAtmosphereEnabled;
+  float darkSkyFactor = smoothstep(-0.75, -0.22, sunAlt) * (1.0 - smoothstep(-0.22, -0.09, sunAlt)) * darkClear * uAtmosphereEnabled;
   float zodiacalCone = pow(sunDot, 4.2) * exp(-max(alt - 0.15, 0.0) * 2.2) * smoothstep(-0.02, 0.08, alt);
   skyCol += vec3(0.075, 0.082, 0.105) * zodiacalCone * darkSkyFactor;
 
@@ -102,7 +142,7 @@ uniform float uZoomGroundOpacity;
 uniform float uGroundAlpha;
 
 varying vec3 vWorldDir;
-
+${URBAN_LIGHT_DOME_GLSL}
 float hash1(float x) {
   return fract(sin(x * 127.1) * 43758.5453123);
 }
@@ -180,17 +220,23 @@ void main() {
   float ridgeH = horizonHeight(az);
   float horizonSilhouette = 1.0 - smoothstep(ridgeH - 0.0024, ridgeH + 0.0024, alt);
 
-  vec3 darkMist = vec3(0.088, 0.145, 0.245);
-  vec3 urbanMist = vec3(0.28, 0.19, 0.14);
-  vec3 nightMist = mix(darkMist, urbanMist, smoothstep(0.18, 0.95, uBortleFactor));
+  float dome = urbanLightDomeFactor(dir);
+  float domeNorm = clamp((dome - 0.65) / 0.70, 0.0, 1.0);
+  vec3 darkMist = vec3(0.038, 0.068, 0.125);
+  vec3 suburbMist = vec3(0.110, 0.124, 0.154);
+  vec3 urbanLedMist = mix(vec3(0.165, 0.173, 0.196), vec3(0.239, 0.227, 0.212), domeNorm * 0.68) * mix(0.80, 1.16, domeNorm);
+  vec3 nightMist = mix(darkMist, suburbMist, smoothstep(0.10, 0.55, uBortleFactor));
+  nightMist = mix(nightMist, urbanLedMist, smoothstep(0.45, 1.0, uBortleFactor));
+  // Keep warm sodium tint tightly clamped to the ridge line so no broad brown strip appears.
+  nightMist += vec3(0.12, 0.08, 0.05) * smoothstep(0.35, 1.0, uBortleFactor) * exp(-max(alt - ridgeH, 0.0) * 38.0) * mix(0.5, 1.0, domeNorm);
   vec3 horizonGlow = mix(nightMist, vec3(0.62, 0.30, 0.16), twilightFactor);
   horizonGlow = mix(horizonGlow, vec3(0.40, 0.58, 0.78), dayFactor);
 
-  float topFade = 1.0 - smoothstep(0.15, 0.215, alt);
+  float topFade = 1.0 - smoothstep(0.12, 0.215, alt);
   float skyScatter =
-    exp(-max(alt - ridgeH, 0.0) * 24.0) *
+    exp(-max(alt - ridgeH, 0.0) * 32.0) *
     (1.0 - horizonSilhouette) *
-    (0.25 + 0.22 * uAtmosphereEnabled) *
+    (0.16 + 0.18 * uAtmosphereEnabled) *
     topFade;
 
   float depth = clamp(ridgeH - alt, 0.0, 1.0);

@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "filename": "plate_index_mid.bin",
+  "byteSize": 26412560,
+  "sha256": "e44f885e29bd698c4d12678db03643d7f15d7a56be44a4b725b0be4f5ab7940a",
+  "parts": [
+    {
+      "filename": "plate_index_mid.bin.part0",
+      "byteSize": 16777216,
+      "sha256": "87e8a09f827ede1fe0f3b7864d2ebde03b0e4455c6ce72afd460a8dd4a291cc2"
+    },
+    {
+      "filename": "plate_index_mid.bin.part1",
+      "byteSize": 9635344,
+      "sha256": "5498ac53d8e5f0aedba04daace8aabed2a77d900eb454ee76ee22c0ab7af6d9d"
+    }
+  ]
+}

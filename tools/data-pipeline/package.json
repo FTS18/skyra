@@ -5,7 +5,13 @@
   "type": "module",
   "scripts": {
     "compile": "node --experimental-strip-types src/compile.ts",
+    "build:plate-index": "node --experimental-strip-types src/buildPlateIndex.ts",
+    "build:tycho-pack": "node --experimental-strip-types src/buildTychoPack.ts",
+    "build:gaia-pack": "node --experimental-strip-types src/buildGaiaPack.ts",
+    "prepare:cf-pages": "node --experimental-strip-types src/splitCloudflareChunks.ts",
+    "bench:plate-solver": "node --experimental-strip-types src/goldenBenchmark.ts",
     "sync:ephemeris": "node --experimental-strip-types src/syncLiveEphemeris.ts",
+    "test": "node --experimental-strip-types --test src/**/*.test.ts",
     "typecheck": "tsc -p tsconfig.json",
     "lint": "eslint src"
   },

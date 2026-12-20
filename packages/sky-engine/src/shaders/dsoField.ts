@@ -27,8 +27,9 @@ void main() {
 
   float horizonFade = mix(uSubHorizonVis, 1.0, smoothstep(-0.015, 0.09, altitude));
   float zoomLimit = 5.6 + max(0.0, 75.0 - uFovDeg) * 0.095;
-  float limitingMag = zoomLimit - uBortleDimming * 2.4 - uDaylightFade * 8.0;
-  float vis = smoothstep(-0.6, 1.2, limitingMag - aMagnitude) * horizonFade;
+  float limitingMag = zoomLimit - uBortleDimming * 3.4 - uDaylightFade * 8.0;
+  float bortleHazeMask = 1.0 - smoothstep(0.45, 0.86, uBortleDimming);
+  float vis = smoothstep(-0.6, 1.2, limitingMag - aMagnitude) * horizonFade * bortleHazeMask;
 
   float pxPerDeg = uViewportHeight / max(uFovDeg, 0.05);
   float physicalPx = (max(aMajArcmin, 8.0) / 60.0) * pxPerDeg * uPixelRatio * 1.25;

@@ -102,6 +102,55 @@ interface GeoJsonCollection {
 }
 
 const MAX_DSO_MAGNITUDE = 10.5;
+const MAX_OPENNGC_DSO_MAGNITUDE = 11.8;
+
+function parseSexagesimalHours(raw: string): number {
+  const parts = raw.trim().split(":");
+  if (parts.length < 3) return Number.NaN;
+  const h = Number.parseFloat(parts[0] ?? "");
+  const m = Number.parseFloat(parts[1] ?? "");
+  const s = Number.parseFloat(parts[2] ?? "");
+  if (!Number.isFinite(h) || !Number.isFinite(m) || !Number.isFinite(s)) return Number.NaN;
+  return h + m / 60 + s / 3600;
+}
+
+function parseSexagesimalDeg(raw: string): number {
+  const trimmed = raw.trim();
+  const sign = trimmed.startsWith("-") ? -1 : 1;
+  const parts = trimmed.replace(/^[+-]/, "").split(":");
+  if (parts.length < 3) return Number.NaN;
+  const d = Number.parseFloat(parts[0] ?? "");
+  const m = Number.parseFloat(parts[1] ?? "");
+  const s = Number.parseFloat(parts[2] ?? "");
+  if (!Number.isFinite(d) || !Number.isFinite(m) || !Number.isFinite(s)) return Number.NaN;
+  return sign * (d + m / 60 + s / 3600);
+}
+
+function mapOpenNgcType(raw: string): string | null {
+  switch (raw.trim()) {
+    case "G":
+    case "GGroup":
+    case "GPair":
+    case "GTrpl":
+      return "g";
+    case "GCl":
+      return "gc";
+    case "OCl":
+    case "Cl+N":
+      return "oc";
+    case "PN":
+      return "pn";
+    case "HII":
+    case "EmN":
+    case "RfN":
+    case "Neb":
+      return "bn";
+    case "SNR":
+      return "snr";
+    default:
+      return null;
+  }
+}
 
 const MESSIER_COMMON_NAMES: Readonly<Record<string, string>> = {
   "M 1": "Crab Nebula",
@@ -290,6 +339,87 @@ export function compileDsos(
 
   ingest(catalogJson);
   ingest(brightJson);
+
+  // Backfill all 110 Messier objects and bright OpenNGC galaxies/nebulae/clusters (V <= 11.8)
+  // so Virgo Cluster galaxies (e.g. M87, M86, M84, NGC 4478) identify accurately and aren't flagged as transients.
+  if (openNgcCsv) {
+    const existingKeys = new Set<string>();
+    for (const entry of byId.values()) {
+      existingKeys.add(normalizeCatalogKey(entry.id));
+      const head = entry.name.split("(")[0]?.trim() ?? "";
+      if (head) existingKeys.add(normalizeCatalogKey(head));
+    }
+    const lines = openNgcCsv.split(/\r?\n/);
+    const header = lines[0]?.split(";") ?? [];
+    const col = {
+      name: header.indexOf("Name"),
+      type: header.indexOf("Type"),
+      ra: header.indexOf("RA"),
+      dec: header.indexOf("Dec"),
+      maj: header.indexOf("MajAx"),
+      min: header.indexOf("MinAx"),
+      pa: header.indexOf("PosAng"),
+      vMag: header.indexOf("V-Mag"),
+      bMag: header.indexOf("B-Mag"),
+      messier: header.indexOf("M"),
+      common: header.indexOf("Common names")
+    };
+    if (col.name >= 0 && col.ra >= 0 && col.dec >= 0) {
+      for (let i = 1; i < lines.length; i += 1) {
+        const line = lines[i]?.trim();
+        if (!line) continue;
+        const cols = line.split(";");
+        const dsoType = mapOpenNgcType(cols[col.type] ?? "");
+        if (!dsoType) continue;
+        const messierNum = col.messier >= 0 ? (cols[col.messier]?.trim() ?? "") : "";
+        const isMessier = /^\d+$/.test(messierNum) && Number(messierNum) >= 1 && Number(messierNum) <= 110;
+        const vMag = Number.parseFloat(cols[col.vMag] ?? "");
+        const bMag = Number.parseFloat(cols[col.bMag] ?? "");
+        const mag = Number.isFinite(vMag) ? vMag : Number.isFinite(bMag) ? bMag - 0.5 : Number.NaN;
+        if (!isMessier && (!Number.isFinite(mag) || mag > MAX_OPENNGC_DSO_MAGNITUDE)) continue;
+        const rawDesig = cols[col.name]?.trim() ?? "";
+        const prettyDesig = rawDesig.replace(/^(NGC|IC)0*(\d+)/i, "$1 $2");
+        const mDesig = isMessier ? `M ${String(Number(messierNum))}` : "";
+        const normPretty = normalizeCatalogKey(prettyDesig);
+        const normM = mDesig ? normalizeCatalogKey(mDesig) : "";
+        if (existingKeys.has(normPretty) || (normM && existingKeys.has(normM))) continue;
+        const raHours = parseSexagesimalHours(cols[col.ra] ?? "");
+        const decDeg = parseSexagesimalDeg(cols[col.dec] ?? "");
+        if (!Number.isFinite(raHours) || !Number.isFinite(decDeg)) continue;
+        const maj = Number.parseFloat(cols[col.maj] ?? "");
+        const min = Number.parseFloat(cols[col.min] ?? "");
+        const pa = Number.parseFloat(cols[col.pa] ?? "");
+        const common = (cols[col.common] ?? "").split(",")[0]?.trim() || (mDesig ? MESSIER_COMMON_NAMES[mDesig] ?? "" : "");
+        const primaryLabel = mDesig || prettyDesig;
+        const displayName = common ? `${primaryLabel} (${common})` : primaryLabel;
+        const dim =
+          Number.isFinite(maj) && maj > 0
+            ? Number.isFinite(min) && min > 0
+              ? `${maj.toFixed(1)}x${Math.min(maj, min).toFixed(1)}`
+              : maj.toFixed(1)
+            : "";
+        existingKeys.add(normPretty);
+        if (normM) existingKeys.add(normM);
+        byId.set(primaryLabel, {
+          id: primaryLabel,
+          name: displayName,
+          dsoType,
+          dim,
+          ...(Number.isFinite(maj) && maj > 0
+            ? {
+                majArcmin: maj,
+                minArcmin: Number.isFinite(min) && min > 0 ? Math.min(maj, min) : maj,
+                ...(Number.isFinite(pa) ? { paDeg: pa } : {})
+              }
+            : {}),
+          magnitude: Number.isFinite(mag) ? mag : 10.0,
+          raHours,
+          decDeg,
+          unitPosition: raDecToUnitCartesian(raHours, decDeg)
+        });
+      }
+    }
+  }
 
   return [...byId.values()].sort((a, b) => a.magnitude - b.magnitude);
 }

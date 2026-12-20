@@ -25,6 +25,7 @@ import {
   type SkyCultureMode,
   type SolarSystemTarget,
   type FramingConfig,
+  type CameraProjectionModel,
   type TleRecord
 } from "@skyra/astro-core";
 import { PointerInputController } from "../camera/PointerInputController.ts";
@@ -43,6 +44,10 @@ import { HipsSurveyLayer, type HipsSurveyBand } from "./HipsSurveyLayer.ts";
 import { HorizonOverlay, type GridMode } from "./HorizonOverlay.ts";
 import { MilkyWayLayer } from "./MilkyWayLayer.ts";
 import { OrreryLayer, type OrreryLabelItem } from "./OrreryLayer.ts";
+import {
+  PhotoOverlayLayer,
+  type PhotoOverlayRenderOptions
+} from "./PhotoOverlayLayer.ts";
 import { SatelliteController } from "./SatelliteController.ts";
 import { SolarSystemLayer } from "./SolarSystemLayer.ts";
 import { computeStarLimitingMagnitude, StarLayer } from "./StarLayer.ts";
@@ -98,6 +103,7 @@ export class SkyraEngine {
   private readonly atmosphereDome = new AtmosphereDome();
   private readonly milkyWayLayer = new MilkyWayLayer();
   private readonly hipsSurveyLayer = new HipsSurveyLayer();
+  private readonly photoOverlayLayer = new PhotoOverlayLayer();
   private readonly constellationLayer = new ConstellationLayer();
   private readonly dsoLayer = new DsoLayer();
   private readonly horizonOverlay = new HorizonOverlay();
@@ -248,6 +254,7 @@ export class SkyraEngine {
 
     this.skyGroup.add(this.milkyWayLayer.mesh);
     this.skyGroup.add(this.hipsSurveyLayer.group);
+    this.skyGroup.add(this.photoOverlayLayer.group);
     this.skyGroup.add(this.lodManager.group);
     this.skyGroup.add(this.constellationLayer.group);
     this.skyGroup.add(this.solarSystemLayer.group);
@@ -666,6 +673,75 @@ export class SkyraEngine {
     return this.cachedComets;
   }
 
+  public getConstellations(): readonly ConstellationCatalogItem[] {
+    return this.cachedConstellations;
+  }
+
+  public getDsos(): readonly DsoCatalogItem[] {
+    return this.cachedDsos;
+  }
+
+  public setSolvedPhotoOverlay(
+    image: CanvasImageSource | null,
+    model: CameraProjectionModel | null,
+    options: Partial<PhotoOverlayRenderOptions> | number = 0.6
+  ): void {
+    this.photoOverlayLayer.setZenithEquatorial(this.scratchZenithEq);
+    this.photoOverlayLayer.setOverlay(image, model, options);
+  }
+
+  public setSolvedPhotoOverlayOptions(options: Partial<PhotoOverlayRenderOptions>): void {
+    this.photoOverlayLayer.setOptions(options);
+  }
+
+  public setSolvedPhotoOverlayOpacity(opacity: number): void {
+    this.photoOverlayLayer.setOpacity(opacity);
+  }
+
+  public setSolvedPhotoFootprint(model: CameraProjectionModel | null): void {
+    this.photoOverlayLayer.setFootprint(model);
+  }
+
+  public unprojectClientPointToEq(clientX: number, clientY: number): CartesianVec3 | null {
+    if (this.disposed) return null;
+    const rect = this.canvasElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    const ndcX = ((clientX - rect.left) / rect.width) * 2 - 1;
+    const ndcY = -(((clientY - rect.top) / rect.height) * 2 - 1);
+    const rayWorld = new Vector3(ndcX, ndcY, 0.5).unproject(this.skyCamera.threeCamera).normalize();
+    this.scratchInvSkyQuat.copy(this.skyGroup.quaternion).invert();
+    rayWorld.applyQuaternion(this.scratchInvSkyQuat).normalize();
+    return { x: rayWorld.x, y: rayWorld.y, z: rayWorld.z };
+  }
+
+  public captureSkySnapshotDataUrl(): string | null {
+    if (this.disposed) return null;
+    const prevConstellations = this.constellationLayer.group.visible;
+    const prevGrid = this.horizonOverlay.group.visible;
+    const prevPath = this.targetPathLayer.group.visible;
+    const prevSats = this.satelliteController.group.visible;
+    const prevPhotoOverlay = this.photoOverlayLayer.group.visible;
+
+    // Strip vector UI overlays so "Test Current Sky" captures a pure optical starfield frame.
+    this.constellationLayer.group.visible = false;
+    this.horizonOverlay.group.visible = false;
+    this.targetPathLayer.group.visible = false;
+    this.satelliteController.group.visible = false;
+    this.photoOverlayLayer.group.visible = false;
+
+    try {
+      this.renderer.render(this.scene, this.skyCamera.threeCamera);
+      return this.canvasElement.toDataURL("image/png");
+    } finally {
+      this.constellationLayer.group.visible = prevConstellations;
+      this.horizonOverlay.group.visible = prevGrid;
+      this.targetPathLayer.group.visible = prevPath;
+      this.satelliteController.group.visible = prevSats;
+      this.photoOverlayLayer.group.visible = prevPhotoOverlay;
+      this.renderer.render(this.scene, this.skyCamera.threeCamera);
+    }
+  }
+
   public dispose(): void {
     this.disposed = true;
     if (this.rafId !== null) cancelAnimationFrame(this.rafId);
@@ -682,6 +758,7 @@ export class SkyraEngine {
     this.constellationLayer.dispose();
     this.horizonOverlay.dispose();
     this.hipsSurveyLayer.dispose();
+    this.photoOverlayLayer.dispose();
     this.solarSystemLayer.dispose();
     this.targetPathLayer.dispose();
     this.orreryLayer.dispose();
@@ -952,12 +1029,13 @@ export class SkyraEngine {
     this.labelRenderer.setMoonProjectionState(this.solarSystemLayer.getMoonSurfaceProjectionState());
     this.labelRenderer.setGalileanMoons(this.solarSystemLayer.getVisibleGalileanMoonEntries());
 
+    const effectiveBortle = this.atmosphereVisible && !this.arMode ? this.bortleFactor : 0.05;
     this.labelRenderer.render(
       this.skyCamera.threeCamera,
       this.skyGroup.quaternion,
       this.cachedTargets,
       daylightFade,
-      this.bortleFactor,
+      effectiveBortle,
       this.constellationsVisible,
       this.gridMode !== "off",
       false,
@@ -998,6 +1076,7 @@ export class SkyraEngine {
 
     this.scratchInvSkyQuat.copy(this.skyGroup.quaternion).invert();
     this.scratchZenithEq.set(0, 1, 0).applyQuaternion(this.scratchInvSkyQuat).normalize();
+    this.photoOverlayLayer.setZenithEquatorial(this.scratchZenithEq);
     const refractionActive = this.atmosphereVisible && !this.arMode;
     this.solarSystemLayer.updateTargets(
       this.cachedTargets,
@@ -1009,7 +1088,8 @@ export class SkyraEngine {
       this.skyGroup.quaternion,
       this.simTimeMs,
       this.computeSubHorizonVis(),
-      this.selectedPlanetId
+      this.selectedPlanetId,
+      this.atmosphereVisible && !this.arMode ? this.bortleFactor : 0.05
     );
     const trackedSat = this.satelliteController.getTrackedHorizontal(this.simTimeMs, this.observer);
     if (trackedSat) {
@@ -1032,9 +1112,11 @@ export class SkyraEngine {
     const daylightFade = this.computeEffectiveDaylightFade();
     const effectiveBortle = this.atmosphereVisible && !this.arMode ? this.bortleFactor : 0.05;
     const milkyWayZoomFade = smoothstep(8.0, 26.0, this.skyCamera.threeCamera.fov);
+    // Wash out the Milky Way entirely at Bortle 8-9.
+    const milkyWayBortle = Math.max(0, 1 - smoothstep(0.06, 0.80, effectiveBortle));
     const milkyWayVisibility = this.arMode
       ? 0.2 * milkyWayZoomFade
-      : (1 - daylightFade) * (1 - effectiveBortle * 0.78) * milkyWayZoomFade;
+      : (1 - daylightFade) * milkyWayBortle * milkyWayZoomFade;
     const subHorizonVis = this.computeSubHorizonVis();
     const effectiveGroundMode = this.arMode ? "off" : this.groundMode;
     const isDaylightNow = this.scratchSunWorld.y > -0.18;
@@ -1054,7 +1136,8 @@ export class SkyraEngine {
       this.constellationsVisible,
       daylightFade,
       false,
-      subHorizonVis
+      subHorizonVis,
+      effectiveBortle
     );
     this.horizonOverlay.setState(
       this.gridMode,

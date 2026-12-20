@@ -37,7 +37,8 @@ void main() {
     lifted = vec3(lum * 1.25, lum * 0.09, lum * 0.05);
   }
 
-  float envFade = horizonFade * (1.0 - uDaylightFade * 0.96) * (1.0 - uBortleDimming * 0.42);
+  float bortleMask = 1.0 - smoothstep(0.28, 0.86, uBortleDimming);
+  float envFade = horizonFade * (1.0 - uDaylightFade * 0.96) * bortleMask;
   float peakLum = max(lifted.r, max(lifted.g, lifted.b));
   float alpha = clamp(smoothstep(0.015, 0.20, peakLum) * uOpacity * envFade, 0.0, 0.95);
   gl_FragColor = vec4(lifted * envFade * uOpacity, alpha);

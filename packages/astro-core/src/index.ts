@@ -197,3 +197,180 @@ export {
   type SatellitePassWindow,
   type TleRecord
 } from "./satellites/tleParser.ts";
+export {
+  estimateVerticalFovFrom35mm,
+  parseJpegExifMetadata,
+  parsePhotoExifMetadata
+} from "./astrometry/exifParser.ts";
+export {
+  computeBayesianLogOdds,
+  computeMagnitudeRankCorrelation,
+  type BayesianVerificationInput,
+  type BayesianVerificationResult
+} from "./astrometry/bayesianVerify.ts";
+export {
+  computeMatchedGaussianMap,
+  deblendSaddleBlob,
+  refineWindowedCentroid,
+  type DeblendedComponent
+} from "./astrometry/extractPrimitives.ts";
+export {
+  isFitsBuffer,
+  parseFitsBuffer,
+  type ParsedFitsImage
+} from "./astrometry/fitsReader.ts";
+export { patchFitsBufferWithWcs } from "./astrometry/fitsWcsPatch.ts";
+export {
+  applyFisheyeForward,
+  convertTangentSipToPixelSip,
+  evalSipPoly,
+  fitSipDistortion,
+  invertFisheyeRay
+} from "./astrometry/projectionModels.ts";
+export {
+  computeDistortionDiagnostics,
+  computeRealFocalLengthMm,
+  formatObjsCsv,
+  formatRdlsCsv,
+  type DistortionDiagnostics,
+  type RealFocalLengthResult,
+  type ResidualVector
+} from "./astrometry/calibrationDiagnostics.ts";
+export {
+  parseSourceListText,
+  type ParsedSourceList,
+  type ParseSourceListOptions
+} from "./astrometry/sourceListParser.ts";
+export {
+  compareTwoSolveCatalogs,
+  type BlinkFrameRecord,
+  type BlinkMatchEntry,
+  type BlinkMatchKind,
+  type CatalogBlinkResult
+} from "./astrometry/catalogBlink.ts";
+export {
+  computeFieldRadiusDeg,
+  computeOrientationUpLabel,
+  computePixelScaleArcsec,
+  formatCorrespondenceCsv,
+  formatFitsWcsHeader,
+  formatSolutionJson,
+  renderAnnotatedSvg
+} from "./astrometry/wcsExport.ts";
+export {
+  buildSphericalPhotoMeshGrid,
+  projectOverlayAnnotations,
+  type OverlayConstellationInput,
+  type OverlayDsoInput,
+  type PhotoOverlayAnnotations,
+  type ProjectedConstellationLabel,
+  type ProjectedDsoAnnotation,
+  type ProjectedGridPolyline,
+  type ProjectedLineSegment
+} from "./astrometry/overlayProjector.ts";
+export { solveSkyPhotoFromDetections, type PlateSolveOptions } from "./astrometry/plateSolver.ts";
+export {
+  filterTransientsAgainstCatalogs,
+  type TransientCrossCheckResult
+} from "./astrometry/transientFilter.ts";
+export {
+  computeCelestialRollDeg,
+  fitCameraModelFromMatches,
+  focalPxFromFovDeg,
+  fovDegFromFocalPx,
+  imagePixelToCameraUnitRay,
+  projectEqToImagePixel,
+  solveWahbaRotationBasis,
+  type PixelSkyMatch,
+  type VectorPair
+} from "./astrometry/quaternionSolver.ts";
+export {
+  buildInitialAutoSkyMask,
+  detectAllEdgeFrameBorders,
+  isPointInAutoMaskGrid,
+  mapPointToAutoMaskTile,
+  refineAutoSkyMaskWithBlobs,
+  refineAutoSkyMaskWithDensity,
+  type AutoSkyMaskContext
+} from "./astrometry/autoSkyMask.ts";
+export { extractStarsFromRgba, type StarExtractionOptions } from "./astrometry/starExtractor.ts";
+export {
+  buildKdTree4D,
+  queryKdTree4DRadius,
+  type KdTree4D
+} from "./astrometry/kdTree4d.ts";
+export {
+  ensureWasmKdTreeLoaded,
+  ensureWasmVerifierLoaded,
+  getWasmAstrometryStatus,
+  isWasmAstrometryActive,
+  queryAndVerifyQuadCandidatesAccelerated,
+  queryKdTree4DAccelerated,
+  registerWasmAstrometryKernel,
+  type WasmAstrometryKernel,
+  type WasmAstrometryStatus
+} from "./astrometry/wasmBridge.ts";
+export {
+  decodeBinaryQuadIndex,
+  encodeBinaryQuadIndex,
+  QUAD_INDEX_MAGIC,
+  QUAD_INDEX_VERSION
+} from "./astrometry/binaryQuadIndex.ts";
+export {
+  buildCanonicalQuad2D,
+  buildMultiPassQuadIndex,
+  buildStarQuadIndex,
+  DEFAULT_QUAD_TIERS,
+  type IndexedStarEntry,
+  type QuadFeature2D,
+  type QuadScaleTierConfig,
+  type QuadTierMeta,
+  type StarQuadIndex
+} from "./astrometry/starQuadIndex.ts";
+export {
+  buildReferenceBodiesForTimestamp,
+  cameraPixelToEqUnit,
+  estimateDateFromMoonPixel,
+  estimateObservingWindow,
+  estimateZenithFromHorizonLine,
+  solveMeridianTransitTime,
+  solveNightTimeForLocation,
+  solveSiteFromHorizonAndTime,
+  type EstimatedNightTimeResult,
+  type EstimatedSiteResult,
+  type HorizonLineSpec,
+  type MoonDateEstimateResult,
+  type ObservingWindowResult
+} from "./astrometry/timeLocationSolver.ts";
+export type {
+  AutoMaskReason,
+  AutoMaskTileGrid,
+  CameraProjectionModel,
+  DetectedStarBlob,
+  ExifPhotoMetadata,
+  ExtraReferenceBody,
+  ExtractionChannelMode,
+  GlareMaskCircle,
+  MatchedStarPair,
+  NormalizedMaskRect,
+  PhotoQualityMetrics,
+  PhotoQualityRating,
+  PlateFovHintSource,
+  PlateIndexKind,
+  PlateParityMode,
+  PlateSolveConfidenceTier,
+  PlateSolveFailureReason,
+  PlateSolveMissDiagnostics,
+  PlateSolveOutcome,
+  PlateSolveSolution,
+  ProjectedCatalogStar,
+  ProjectedReferenceBody,
+  ProjectionKind,
+  RejectedBlobReason,
+  RejectedStarBlob,
+  SeedQuadVertex,
+  SipCoefficients,
+  SipPolyTerms,
+  StarExtractionResult,
+  UnmatchedTransient
+} from "./astrometry/types.ts";
