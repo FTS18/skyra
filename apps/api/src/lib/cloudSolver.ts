@@ -141,15 +141,16 @@ export class CloudPlateSolver {
     const initialOrder = this.choosePackOrder(input);
     const isDeepSearch = input.deepSearch === true;
     const isAutoCascade = input.fovHintSource === "none" && !input.useDeepIndex && !isDeepSearch && initialOrder.length > 2;
-    const loaded = new Map<CloudPackId, StarQuadIndex>();
+    const smallIds = new Set<CloudPackId>(["wide", "mid", "deep", "tycho_20"]);
     const unavailable = new Set<CloudPackId>();
     const attempted: CloudPackId[] = [];
     let order: readonly CloudPackId[] = initialOrder;
     let solvedId: CloudPackId | null = null;
-    let solvedIndex: StarQuadIndex | null = null;
+    let solvedStats: { readonly quadCount: number; readonly starCount: number } | null = null;
     let bestMissId: CloudPackId | null = null;
-    let bestMissIndex: StarQuadIndex | null = null;
+    let bestMissStats: { readonly quadCount: number; readonly starCount: number } | null = null;
     let bestMissOutcome: Extract<PlateSolveOutcome, { readonly ok: false }> | null = null;
+    let firstAttemptStats: { readonly quadCount: number; readonly starCount: number } | null = null;
     let finalOutcome: PlateSolveOutcome = {
       ok: false,
       reason: "no_pattern_match",
@@ -157,9 +158,11 @@ export class CloudPlateSolver {
     };
 
     if (isAutoCascade) {
+      // Probe resident small packs first (280 quads) so wide/midfield frames solve in < 1s without downloading 200-600 MB heavy packs.
+      const smallProbeIds = initialOrder.filter((id) => smallIds.has(id));
       const probeScores: { readonly id: CloudPackId; readonly rank: number; readonly idx: number }[] = [];
-      for (let i = 0; i < initialOrder.length; i += 1) {
-        const id = initialOrder[i];
+      for (let i = 0; i < smallProbeIds.length; i += 1) {
+        const id = smallProbeIds[i];
         if (!id) continue;
         let idx: StarQuadIndex;
         try {
@@ -169,7 +172,7 @@ export class CloudPlateSolver {
           console.warn(`[skyra-api] Skipping cloud pack ${id} during probe:`, err);
           continue;
         }
-        loaded.set(id, idx);
+        if (!firstAttemptStats) firstAttemptStats = { quadCount: idx.quadCount, starCount: idx.stars.length };
         const probe = solveSkyPhotoFromDetections(input.stars, idx, {
           width: input.width,
           height: input.height,
@@ -179,14 +182,14 @@ export class CloudPlateSolver {
           indexSource: id,
           extraReferenceBodies: input.extraReferenceBodies ?? [],
           starNamesById: names,
-          timeoutMs: 420,
-          maxImageQuadsOverride: 160,
+          timeoutMs: 650,
+          maxImageQuadsOverride: 280,
           skipWasmLoad: idx.stars.length >= 400_000
         });
         if (probe.ok) {
           attempted.push(id);
           solvedId = id;
-          solvedIndex = idx;
+          solvedStats = { quadCount: idx.quadCount, starCount: idx.stars.length };
           finalOutcome = probe;
           break;
         }
@@ -194,9 +197,10 @@ export class CloudPlateSolver {
         const pInl = probe.diagnostics?.bestInliers ?? 0;
         probeScores.push({ id, rank: pScore * 10 + pInl * 2, idx: i });
       }
-      if (!solvedIndex && probeScores.length > 0) {
+      if (!solvedStats && probeScores.length > 0) {
         probeScores.sort((a, b) => (b.rank !== a.rank ? b.rank - a.rank : a.idx - b.idx));
-        order = probeScores.map((p) => p.id);
+        const heavyRemainder = initialOrder.filter((id) => !smallIds.has(id));
+        order = [...probeScores.map((p) => p.id), ...heavyRemainder];
       }
     }
 
@@ -210,18 +214,16 @@ export class CloudPlateSolver {
       return 7_500;
     };
 
-    for (const id of solvedIndex ? [] : order) {
+    for (const id of solvedStats ? [] : order) {
       if (unavailable.has(id)) continue;
-      let idx = loaded.get(id);
-      if (!idx) {
-        try {
-          idx = await this.packs.getIndex(id);
-        } catch (err: unknown) {
-          console.warn(`[skyra-api] Skipping cloud pack ${id}:`, err);
-          continue;
-        }
-        loaded.set(id, idx);
+      let idx: StarQuadIndex;
+      try {
+        idx = await this.packs.getIndex(id);
+      } catch (err: unknown) {
+        console.warn(`[skyra-api] Skipping cloud pack ${id}:`, err);
+        continue;
       }
+      if (!firstAttemptStats) firstAttemptStats = { quadCount: idx.quadCount, starCount: idx.stars.length };
       attempted.push(id);
       const attempt = solveSkyPhotoFromDetections(input.stars, idx, {
         width: input.width,
@@ -238,7 +240,7 @@ export class CloudPlateSolver {
       finalOutcome = attempt;
       if (attempt.ok) {
         solvedId = id;
-        solvedIndex = idx;
+        solvedStats = { quadCount: idx.quadCount, starCount: idx.stars.length };
         break;
       }
       const prevScore = bestMissOutcome?.diagnostics?.bestScore ?? -Infinity;
@@ -246,7 +248,7 @@ export class CloudPlateSolver {
       if (!bestMissOutcome || (curScore > 0 && curScore > prevScore)) {
         bestMissOutcome = attempt;
         bestMissId = id;
-        bestMissIndex = idx;
+        bestMissStats = { quadCount: idx.quadCount, starCount: idx.stars.length };
       }
       if (
         attempt.reason === "low_confidence" &&
@@ -278,15 +280,15 @@ export class CloudPlateSolver {
       finalOutcome = bestMissOutcome;
     }
     const reportId = solvedId ?? (bestPositive ? bestMissId : attempted[0]) ?? undefined;
-    const reportIndex = solvedIndex ?? (bestPositive ? bestMissIndex : null);
+    const reportStats = solvedStats ?? (bestPositive ? bestMissStats : firstAttemptStats);
 
     return {
       ok: finalOutcome.ok,
       solvedOn: "cloud",
       elapsedMs: Math.round(performance.now() - t0),
       ...(reportId ? { indexSource: reportId } : {}),
-      ...(reportIndex
-        ? { indexQuadCount: reportIndex.quadCount, indexStarCount: reportIndex.stars.length }
+      ...(reportStats
+        ? { indexQuadCount: reportStats.quadCount, indexStarCount: reportStats.starCount }
         : {}),
       attemptedPacksCount: attempted.length,
       bestNearMissSource: !finalOutcome.ok && bestPositive ? bestMissId : null,

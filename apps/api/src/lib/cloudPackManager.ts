@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, open, readFile, rename, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -59,41 +59,68 @@ const PACK_FILENAME_BY_ID: Readonly<Record<CloudPackId, string>> = {
   gaia_03: "plate_index_gaia_03.bin"
 };
 
-const LIB_DIR = path.dirname(fileURLToPath(import.meta.url));
-const DOWNLOAD_CONCURRENCY = 4;
-
-function resolveFirstExisting(candidates: readonly (string | undefined)[]): string {
-  for (const c of candidates) {
-    if (c && existsSync(c)) return path.resolve(c);
-  }
-  return path.resolve(candidates.find((c): c is string => Boolean(c)) ?? ".");
-}
-
 function toArrayBuffer(buf: Buffer): ArrayBuffer {
-  if (buf.buffer instanceof ArrayBuffer) {
-    return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+  if (
+    buf.buffer instanceof ArrayBuffer &&
+    buf.byteOffset === 0 &&
+    buf.byteLength === buf.buffer.byteLength
+  ) {
+    return buf.buffer;
   }
   const copy = new Uint8Array(buf.byteLength);
   copy.set(buf);
   return copy.buffer;
 }
 
+async function readExactZeroCopy(filePath: string): Promise<ArrayBuffer> {
+  const info = await stat(filePath);
+  const exact = Buffer.allocUnsafeSlow(info.size);
+  const fh = await open(filePath, "r");
+  try {
+    let offset = 0;
+    while (offset < info.size) {
+      const { bytesRead } = await fh.read(exact, offset, info.size - offset, offset);
+      if (bytesRead <= 0) break;
+      offset += bytesRead;
+    }
+  } finally {
+    await fh.close();
+  }
+  return toArrayBuffer(exact);
+}
+
 async function readLocalBinaryOrChunks(binPath: string): Promise<ArrayBuffer | null> {
   if (existsSync(binPath)) {
-    return toArrayBuffer(await readFile(binPath));
+    return readExactZeroCopy(binPath);
   }
   const manifestPath = `${binPath}.chunks.json`;
   if (!existsSync(manifestPath)) return null;
   const manifest = JSON.parse(await readFile(manifestPath, "utf8")) as ChunkManifestFile;
   const dir = path.dirname(binPath);
-  const partBufs = await Promise.all(
-    manifest.parts.map((part) => readFile(path.join(dir, part.filename)))
-  );
-  const merged = Buffer.concat(partBufs);
-  if (manifest.byteSize > 0 && merged.byteLength !== manifest.byteSize) {
+  const totalSize =
+    manifest.byteSize > 0
+      ? manifest.byteSize
+      : manifest.parts.reduce((acc, p) => acc + p.byteSize, 0);
+  const merged = Buffer.allocUnsafeSlow(totalSize);
+  let writeOff = 0;
+  for (const part of manifest.parts) {
+    const chunk = await readFile(path.join(dir, part.filename));
+    chunk.copy(merged, writeOff);
+    writeOff += chunk.byteLength;
+  }
+  if (manifest.byteSize > 0 && writeOff !== manifest.byteSize) {
     throw new Error(`Corrupted chunked index size for ${binPath}`);
   }
   return toArrayBuffer(merged);
+}
+
+const LIB_DIR = path.dirname(fileURLToPath(import.meta.url));
+
+function resolveFirstExisting(candidates: readonly (string | undefined)[]): string {
+  for (const c of candidates) {
+    if (c && existsSync(c)) return path.resolve(c);
+  }
+  return path.resolve(candidates.find((c): c is string => Boolean(c)) ?? ".");
 }
 
 export class CloudPackManager {
@@ -206,6 +233,14 @@ export class CloudPackManager {
     if (active) return active;
 
     const loader = (async (): Promise<StarQuadIndex> => {
+      // Evict old heavy pack BEFORE downloading/decoding the next one so 2 GiB containers never hold two at once.
+      if (!BUNDLED_SMALL_PACKS.has(id)) {
+        while (this.heavyLru.size >= this.lruMax) {
+          const oldest = this.heavyLru.keys().next().value;
+          if (!oldest) break;
+          this.heavyLru.delete(oldest);
+        }
+      }
       const filename = PACK_FILENAME_BY_ID[id];
       const isBundled = id === "wide" || id === "mid" || id === "deep";
       const ab = isBundled
@@ -218,11 +253,6 @@ export class CloudPackManager {
       if (BUNDLED_SMALL_PACKS.has(id)) {
         this.smallCache.set(id, index);
       } else {
-        while (this.heavyLru.size >= this.lruMax) {
-          const oldest = this.heavyLru.keys().next().value;
-          if (!oldest) break;
-          this.heavyLru.delete(oldest);
-        }
         this.heavyLru.set(id, index);
       }
       return index;
@@ -270,38 +300,37 @@ export class CloudPackManager {
         ? entry.parts.map((part) => new URL(part.filename, this.packBaseUrl ?? undefined).href)
         : [new URL(entry.filename, this.packBaseUrl).href];
 
-    const partBufs: Buffer[] = new Array<Buffer>(urls.length);
-    let cursor = 0;
-    const workers = Array.from({ length: Math.min(DOWNLOAD_CONCURRENCY, urls.length) }, async () => {
-      while (cursor < urls.length) {
-        const idx = cursor;
-        cursor += 1;
-        const url = urls[idx];
-        if (!url) continue;
+    await mkdir(this.packCacheDir, { recursive: true });
+    const tmpPath = `${targetPath}.tmp-${String(process.pid)}-${String(Date.now())}`;
+    const hasher = createHash("sha256");
+    let totalBytes = 0;
+    const fh = await open(tmpPath, "w");
+    try {
+      for (const url of urls) {
         const res = await fetch(url, { signal: AbortSignal.timeout(180_000) });
         if (!res.ok) {
           throw new Error(`Remote pack part download failed (${String(res.status)}): ${url}`);
         }
-        partBufs[idx] = Buffer.from(await res.arrayBuffer());
+        const chunk = Buffer.from(await res.arrayBuffer());
+        hasher.update(chunk);
+        totalBytes += chunk.byteLength;
+        await fh.write(chunk, 0, chunk.byteLength);
       }
-    });
-    await Promise.all(workers);
+    } finally {
+      await fh.close();
+    }
 
-    const merged = Buffer.concat(partBufs);
-    if (entry.byteSize > 0 && merged.byteLength !== entry.byteSize) {
-      throw new Error(`Pack ${id} byteSize mismatch (${String(merged.byteLength)} vs ${String(entry.byteSize)})`);
+    if (entry.byteSize > 0 && totalBytes !== entry.byteSize) {
+      throw new Error(`Pack ${id} byteSize mismatch (${String(totalBytes)} vs ${String(entry.byteSize)})`);
     }
     if (entry.sha256) {
-      const actualSha = createHash("sha256").update(merged).digest("hex");
+      const actualSha = hasher.digest("hex");
       if (actualSha.toLowerCase() !== entry.sha256.toLowerCase()) {
         throw new Error(`Pack ${id} SHA-256 verification failed.`);
       }
     }
 
-    await mkdir(this.packCacheDir, { recursive: true });
-    const tmpPath = `${targetPath}.tmp-${String(process.pid)}`;
-    await writeFile(tmpPath, merged);
     await rename(tmpPath, targetPath);
-    return toArrayBuffer(merged);
+    return readExactZeroCopy(targetPath);
   }
 }
