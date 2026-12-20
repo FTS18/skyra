@@ -1,12 +1,15 @@
 import type { PhotoOverlayAnnotations, PlateSolveSolution } from "@skyra/astro-core";
-import { Check, Loader2, ShieldCheck, Upload, X } from "lucide-react";
+import { Check, EyeOff, Globe, Loader2, Lock, ShieldCheck, Upload, X } from "lucide-react";
 import { useEffect, useState } from "react";
+import { subscribeAuthState, type SkyraAuthUser } from "../../lib/firebaseAuth.ts";
 import {
   publishPlateToGallery,
   type GalleryLicense,
-  type GalleryPlateView
+  type GalleryPlateView,
+  type GalleryVisibility
 } from "../../lib/galleryClient.ts";
 import { encodeGalleryWebpAssets, type EncodedGalleryAssets } from "./encodeGalleryWebp.ts";
+import { SignInPanel } from "./SignInPanel.tsx";
 
 export interface PublishToGalleryModalProps {
   readonly open: boolean;
@@ -33,13 +36,17 @@ export function PublishToGalleryModal({
   const [notes, setNotes] = useState("");
   const [captureMonth, setCaptureMonth] = useState("");
   const [coarseRegion, setCoarseRegion] = useState("");
+  const [visibility, setVisibility] = useState<GalleryVisibility>("public");
   const [license, setLicense] = useState<GalleryLicense>("cc-by-4.0");
   const [consentAccepted, setConsentAccepted] = useState(false);
+  const [authUser, setAuthUser] = useState<SkyraAuthUser | null>(null);
   const [assets, setAssets] = useState<EncodedGalleryAssets | null>(null);
   const [encoding, setEncoding] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [publishedPlate, setPublishedPlate] = useState<GalleryPlateView | null>(null);
+
+  useEffect(() => subscribeAuthState(setAuthUser), []);
 
   useEffect(() => {
     if (!open || !imageElement) return;
@@ -74,13 +81,16 @@ export function PublishToGalleryModal({
     new Set((annotations?.dsos ?? []).slice(0, 8).map((d) => d.name.split("(")[0]?.trim() ?? d.name))
   ).filter((t) => t.length > 0);
 
+  const needsAuth = visibility !== "public" && !authUser;
+
   const handleSubmit = async () => {
-    if (!assets || !consentAccepted || title.trim().length < 2) return;
+    if (!assets || !consentAccepted || title.trim().length < 2 || needsAuth) return;
     setSubmitting(true);
     setErrorMsg(null);
     try {
       const res = await publishPlateToGallery({
         publishTicket,
+        visibility,
         title: title.trim(),
         ...(notes.trim() ? { notes: notes.trim() } : {}),
         ...(captureMonth.trim() ? { captureMonth: captureMonth.trim() } : {}),
@@ -216,28 +226,69 @@ export function PublishToGalleryModal({
                 </label>
               </div>
 
-              <div className="flex items-center justify-between gap-2 text-[10.5px]">
-                <span className="text-(--skyra-text-muted)">Public License</span>
-                <div className="flex gap-1 rounded-md bg-(--skyra-bg-canvas)/60 p-0.5">
-                  {(["cc-by-4.0", "cc0"] as const).map((lic) => (
+              <div className="flex flex-col gap-1 text-[10.5px]">
+                <span className="text-(--skyra-text-muted)">Visibility</span>
+                <div className="grid grid-cols-3 gap-1 rounded-lg bg-(--skyra-bg-canvas)/60 p-1">
+                  {(
+                    [
+                      { id: "public", label: "Public", Icon: Globe },
+                      { id: "unlisted", label: "Unlisted", Icon: EyeOff },
+                      { id: "private", label: "Private", Icon: Lock }
+                    ] as const
+                  ).map(({ id, label, Icon }) => (
                     <button
-                      key={lic}
+                      key={id}
                       type="button"
-                      aria-pressed={license === lic}
+                      aria-pressed={visibility === id}
                       onClick={() => {
-                        setLicense(lic);
+                        setVisibility(id);
                       }}
-                      className={`rounded px-2 py-0.5 text-[10px] font-medium uppercase ${
-                        license === lic
+                      className={`inline-flex items-center justify-center gap-1 rounded-md py-1 text-[10.5px] font-medium transition-colors ${
+                        visibility === id
                           ? "bg-(--skyra-accent)/20 text-(--skyra-accent)"
-                          : "text-(--skyra-text-muted)"
+                          : "text-(--skyra-text-muted) hover:text-(--skyra-text-primary)"
                       }`}
                     >
-                      {lic}
+                      <Icon size={11} aria-hidden="true" />
+                      {label}
                     </button>
                   ))}
                 </div>
               </div>
+
+              {needsAuth && (
+                <div className="flex flex-col gap-1.5">
+                  <p className="text-[10.5px] text-amber-200">
+                    Sign in to save {visibility} plates to your personal Sky Vault:
+                  </p>
+                  <SignInPanel compact />
+                </div>
+              )}
+
+              {visibility === "public" && (
+                <div className="flex items-center justify-between gap-2 text-[10.5px]">
+                  <span className="text-(--skyra-text-muted)">Public License</span>
+                  <div className="flex gap-1 rounded-md bg-(--skyra-bg-canvas)/60 p-0.5">
+                    {(["cc-by-4.0", "cc0"] as const).map((lic) => (
+                      <button
+                        key={lic}
+                        type="button"
+                        aria-pressed={license === lic}
+                        onClick={() => {
+                          setLicense(lic);
+                        }}
+                        className={`rounded px-2 py-0.5 text-[10px] font-medium uppercase ${
+                          license === lic
+                            ? "bg-(--skyra-accent)/20 text-(--skyra-accent)"
+                            : "text-(--skyra-text-muted)"
+                        }`}
+                      >
+                        {lic}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               <label className="flex cursor-pointer items-start gap-2 rounded-lg bg-(--skyra-bg-canvas)/50 p-2.5 text-[10.5px] leading-relaxed text-(--skyra-text-secondary)">
                 <input
@@ -249,7 +300,9 @@ export function PublishToGalleryModal({
                   className="mt-0.5 shrink-0 accent-(--skyra-accent)"
                 />
                 <span>
-                  I confirm I own this photo (or have permission to share it). EXIF/GPS metadata will be stripped, and it will be publicly visible under <strong className="uppercase">{license}</strong>.
+                  {visibility === "public"
+                    ? `I confirm I own this photo (or have permission to share it). EXIF/GPS metadata will be stripped, and it will be publicly visible under ${license.toUpperCase()}.`
+                    : `I confirm I own this photo. EXIF/GPS metadata will be stripped and saved to my ${visibility} Sky Vault.`}
                 </span>
               </label>
 
@@ -257,14 +310,20 @@ export function PublishToGalleryModal({
 
               <button
                 type="button"
-                disabled={encoding || submitting || !assets || !consentAccepted || title.trim().length < 2}
+                disabled={encoding || submitting || !assets || !consentAccepted || needsAuth || title.trim().length < 2}
                 onClick={() => {
                   void handleSubmit();
                 }}
                 className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-(--skyra-accent)/20 px-3 py-2 text-xs font-semibold text-(--skyra-accent) transition-colors hover:bg-(--skyra-accent)/30 disabled:opacity-45"
               >
                 {submitting ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : <Upload size={13} aria-hidden="true" />}
-                {submitting ? "Publishing..." : "Publish Public Plate"}
+                {submitting
+                  ? "Saving..."
+                  : visibility === "public"
+                    ? "Publish Public Plate"
+                    : visibility === "unlisted"
+                      ? "Save Unlisted Plate"
+                      : "Save to Private Vault"}
               </button>
             </div>
           )}

@@ -1,3 +1,4 @@
+export type GalleryVisibility = "public" | "unlisted" | "private";
 export type GalleryLicense = "cc-by-4.0" | "cc0";
 export type GalleryReportReason = "nsfw" | "copyright" | "privacy_pii" | "spam" | "other";
 export type GallerySortMode = "newest" | "score";
@@ -7,7 +8,10 @@ export interface GalleryPlateRecord {
   readonly id: string;
   readonly ticketJti: string;
   readonly deleteTokenHash: string;
-  readonly visibility: "public";
+  readonly ownerId: string | null;
+  readonly ownerName: string | null;
+  readonly shareToken: string | null;
+  readonly visibility: GalleryVisibility;
   readonly status: "live" | "hidden" | "removed";
   readonly license: GalleryLicense;
   readonly consentAt: number;
@@ -38,6 +42,10 @@ export interface GalleryPlateRecord {
 
 export interface GalleryPlatePublicView {
   readonly id: string;
+  readonly visibility: GalleryVisibility;
+  readonly ownerId: string | null;
+  readonly ownerName: string | null;
+  readonly shareToken?: string | null;
   readonly license: GalleryLicense;
   readonly title: string;
   readonly notes: string | null;
@@ -84,16 +92,26 @@ export interface GalleryStore {
   incrementRateLimit(bucketKey: string, maxPerWindow: number, nowMs: number): Promise<boolean>;
   createPlate(input: GalleryCreateInput): Promise<void>;
   listPublic(params: GalleryListParams): Promise<{ readonly items: readonly GalleryPlateRecord[]; readonly hasMore: boolean }>;
+  listByOwner(ownerId: string, limit: number, offset: number): Promise<{ readonly items: readonly GalleryPlateRecord[]; readonly hasMore: boolean }>;
   queryByHealpix(cells: readonly number[], limit: number): Promise<readonly GalleryPlateRecord[]>;
   getPlateById(id: string): Promise<GalleryPlateRecord | null>;
   getBlob(id: string, variant: GalleryMediaVariant): Promise<Uint8Array | null>;
+  updateVisibility(id: string, visibility: GalleryVisibility, shareToken: string | null): Promise<boolean>;
   recordReport(id: string, reason: GalleryReportReason, details: string | null, ipHash: string, hideThreshold: number, nowMs: number): Promise<GalleryReportResult | null>;
   deletePlate(id: string): Promise<boolean>;
 }
 
-export function toPublicPlateView(rec: GalleryPlateRecord): GalleryPlatePublicView {
+export function toPublicPlateView(
+  rec: GalleryPlateRecord,
+  options: { readonly includeShareToken?: boolean } = {}
+): GalleryPlatePublicView {
+  const tokenQuery = rec.visibility === "unlisted" && rec.shareToken ? `?token=${encodeURIComponent(rec.shareToken)}` : "";
   return {
     id: rec.id,
+    visibility: rec.visibility,
+    ownerId: rec.ownerId,
+    ownerName: rec.ownerName,
+    ...(options.includeShareToken ? { shareToken: rec.shareToken } : {}),
     license: rec.license,
     title: rec.title,
     notes: rec.notes,
@@ -110,8 +128,8 @@ export function toPublicPlateView(rec: GalleryPlateRecord): GalleryPlatePublicVi
     logOddsScore: rec.logOddsScore,
     residualRmsPx: rec.residualRmsPx,
     indexSource: rec.indexSource,
-    displayUrl: `/api/gallery/${rec.id}/media/display`,
-    thumbUrl: `/api/gallery/${rec.id}/media/thumb`,
+    displayUrl: `/api/gallery/${rec.id}/media/display${tokenQuery}`,
+    thumbUrl: `/api/gallery/${rec.id}/media/thumb${tokenQuery}`,
     createdAt: rec.createdAt,
     dsoTags: rec.dsoTags
   };
@@ -145,7 +163,9 @@ export class MemoryGalleryStore implements GalleryStore {
 
   listPublic(params: GalleryListParams): Promise<{ readonly items: readonly GalleryPlateRecord[]; readonly hasMore: boolean }> {
     const normDso = params.dso?.trim().toUpperCase();
-    let list = Array.from(this.plates.values()).filter((p) => p.status === "live");
+    let list = Array.from(this.plates.values()).filter(
+      (p) => p.visibility === "public" && p.status === "live"
+    );
     if (normDso) {
       list = list.filter(
         (p) =>
@@ -160,13 +180,32 @@ export class MemoryGalleryStore implements GalleryStore {
     return Promise.resolve({ items: slice, hasMore: params.offset + params.limit < list.length });
   }
 
+  listByOwner(
+    ownerId: string,
+    limit: number,
+    offset: number
+  ): Promise<{ readonly items: readonly GalleryPlateRecord[]; readonly hasMore: boolean }> {
+    const list = Array.from(this.plates.values())
+      .filter((p) => p.ownerId === ownerId && p.status !== "removed")
+      .sort((a, b) => b.createdAt - a.createdAt);
+    const slice = list.slice(offset, offset + limit);
+    return Promise.resolve({ items: slice, hasMore: offset + limit < list.length });
+  }
+
   queryByHealpix(cells: readonly number[], limit: number): Promise<readonly GalleryPlateRecord[]> {
     const cellSet = new Set(cells);
     const matches = Array.from(this.plates.values())
-      .filter((p) => p.status === "live" && cellSet.has(p.healpixO5))
+      .filter((p) => p.visibility === "public" && p.status === "live" && cellSet.has(p.healpixO5))
       .sort((a, b) => b.logOddsScore - a.logOddsScore)
       .slice(0, limit);
     return Promise.resolve(matches);
+  }
+
+  updateVisibility(id: string, visibility: GalleryVisibility, shareToken: string | null): Promise<boolean> {
+    const p = this.plates.get(id);
+    if (!p || p.status === "removed") return Promise.resolve(false);
+    this.plates.set(id, { ...p, visibility, shareToken });
+    return Promise.resolve(true);
   }
 
   getPlateById(id: string): Promise<GalleryPlateRecord | null> {

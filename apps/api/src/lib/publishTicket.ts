@@ -50,7 +50,7 @@ function base64UrlToBytes(input: string): Uint8Array | null {
 async function importHmacKey(secret: string): Promise<Awaited<ReturnType<typeof crypto.subtle.importKey>>> {
   return crypto.subtle.importKey(
     "raw",
-    encoder.encode(secret),
+    encoder.encode(secret.trim()),
     { name: "HMAC", hash: "SHA-256" },
     false,
     ["sign", "verify"]

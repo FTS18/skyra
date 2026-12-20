@@ -20,7 +20,7 @@ export interface ApiAppOptions {
 export function createApiApp(env: ApiEnv, options: ApiAppOptions = {}): Hono {
   const app = new Hono();
 
-  app.use("/api/*", cors());
+  app.use("*", cors());
 
   app.onError((err, c) => {
     console.error("[skyra-api] unhandled route error", { message: err.message });
@@ -46,7 +46,8 @@ export function createApiApp(env: ApiEnv, options: ApiAppOptions = {}): Hono {
     "/api/gallery",
     createGalleryRouter({
       store: options.galleryStore ?? null,
-      publishSecret: env.SKYRA_PUBLISH_SECRET
+      publishSecret: env.SKYRA_PUBLISH_SECRET,
+      firebaseProjectId: env.FIREBASE_PROJECT_ID
     })
   );
 

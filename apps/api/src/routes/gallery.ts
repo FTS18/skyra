@@ -1,9 +1,12 @@
 import { raDecToUnitCartesian, vecToHealpixNest } from "@skyra/astro-core";
 import { Hono } from "hono";
 import { z } from "zod";
+import { verifyFirebaseIdToken, type VerifiedFirebaseUser } from "../lib/firebaseJwt.ts";
 import {
   toPublicPlateView,
-  type GalleryStore
+  type GalleryPlateRecord,
+  type GalleryStore,
+  type GalleryVisibility
 } from "../lib/galleryStore.ts";
 import {
   sha256Hex,
@@ -18,12 +21,14 @@ import {
 
 const HEALPIX_ORDER = 5;
 const MAX_PUBLISH_BODY_BYTES = 1_150 * 1024;
-const DAILY_PUBLISH_LIMIT = 5;
+const DAILY_ANON_PUBLISH_LIMIT = 5;
+const DAILY_AUTH_PUBLISH_LIMIT = 30;
 const REPORT_HIDE_THRESHOLD = 3;
 const CONSENT_VERSION = "v1";
 
 const publishSchema = z.object({
   publishTicket: z.string().min(20).max(4096),
+  visibility: z.enum(["public", "unlisted", "private"]).default("public"),
   title: z.string().trim().min(2).max(80),
   notes: z.string().trim().max(400).optional(),
   captureMonth: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional(),
@@ -38,6 +43,10 @@ const publishSchema = z.object({
 const reportSchema = z.object({
   reason: z.enum(["nsfw", "copyright", "privacy_pii", "spam", "other"]),
   details: z.string().trim().max(300).optional()
+});
+
+const visibilitySchema = z.object({
+  visibility: z.enum(["public", "unlisted", "private"])
 });
 
 function decodeBase64Bytes(input: string): Uint8Array | null {
@@ -81,14 +90,47 @@ function sampleConeHealpixCells(raDeg: number, decDeg: number, radiusDeg: number
   return Array.from(cells).slice(0, 128);
 }
 
+function canViewPlate(
+  plate: GalleryPlateRecord,
+  authUser: VerifiedFirebaseUser | null,
+  tokenParam: string | undefined
+): boolean {
+  if (plate.status !== "live") {
+    return Boolean(authUser && plate.ownerId && authUser.uid === plate.ownerId && plate.status !== "removed");
+  }
+  if (plate.visibility === "public") return true;
+  if (authUser && plate.ownerId && authUser.uid === plate.ownerId) return true;
+  if (
+    plate.visibility === "unlisted" &&
+    plate.shareToken &&
+    tokenParam &&
+    timingSafeEqualStr(tokenParam, plate.shareToken)
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export interface GalleryRouterOptions {
   readonly store: GalleryStore | null;
   readonly publishSecret?: string | undefined;
+  readonly firebaseProjectId?: string | undefined;
+  readonly verifyIdToken?: (token: string, projectId: string) => Promise<VerifiedFirebaseUser | null>;
 }
 
 export function createGalleryRouter(options: GalleryRouterOptions): Hono {
   const router = new Hono();
-  const { store, publishSecret } = options;
+  const { store, publishSecret, firebaseProjectId } = options;
+  const verifyJwt = options.verifyIdToken ?? verifyFirebaseIdToken;
+
+  const resolveAuthUser = async (headers: Headers): Promise<VerifiedFirebaseUser | null> => {
+    if (!firebaseProjectId) return null;
+    const authHeader = headers.get("authorization")?.trim() ?? "";
+    if (!authHeader.toLowerCase().startsWith("bearer ")) return null;
+    const token = authHeader.slice(7).trim();
+    if (!token) return null;
+    return verifyJwt(token, firebaseProjectId);
+  };
 
   router.get("/", async (c) => {
     if (!store) return c.json({ items: [], hasMore: false, available: false }, 200);
@@ -100,7 +142,22 @@ export function createGalleryRouter(options: GalleryRouterOptions): Hono {
     c.header("Cache-Control", "public, max-age=30");
     return c.json({
       available: true,
-      items: res.items.map(toPublicPlateView),
+      items: res.items.map((p) => toPublicPlateView(p)),
+      hasMore: res.hasMore
+    });
+  });
+
+  router.get("/vault", async (c) => {
+    if (!store) return c.json({ ok: false, error: "Vault unavailable." }, 503);
+    const user = await resolveAuthUser(c.req.raw.headers);
+    if (!user) return c.json({ ok: false, error: "Sign in required to access your Sky Vault." }, 401);
+    const limit = Math.max(1, Math.min(60, Number(c.req.query("limit") ?? "36") || 36));
+    const offset = Math.max(0, Number(c.req.query("offset") ?? "0") || 0);
+    const res = await store.listByOwner(user.uid, limit, offset);
+    c.header("Cache-Control", "private, no-store");
+    return c.json({
+      ok: true,
+      items: res.items.map((p) => toPublicPlateView(p, { includeShareToken: true })),
       hasMore: res.hasMore
     });
   });
@@ -118,7 +175,7 @@ export function createGalleryRouter(options: GalleryRouterOptions): Hono {
     c.header("Cache-Control", "public, max-age=60");
     return c.json({
       available: true,
-      items: records.map(toPublicPlateView)
+      items: records.map((p) => toPublicPlateView(p))
     });
   });
 
@@ -144,21 +201,30 @@ export function createGalleryRouter(options: GalleryRouterOptions): Hono {
     if (!parsed.success) {
       return c.json({ ok: false, error: parsed.error.issues[0]?.message ?? "Invalid publish request." }, 400);
     }
+
+    const authUser = await resolveAuthUser(c.req.raw.headers);
+    const visibility: GalleryVisibility = parsed.data.visibility;
+    if (visibility !== "public" && !authUser) {
+      return c.json({ ok: false, error: "Sign in required to save Private or Unlisted plates." }, 401);
+    }
+
     const verified = await verifyPublishTicket(parsed.data.publishTicket, publishSecret);
     if (!verified.ok) {
       return c.json({ ok: false, error: verified.reason }, 403);
     }
-    const alreadyUsed = await store.hasTicketJti(verified.payload.jti);
-    if (alreadyUsed) {
+    if (await store.hasTicketJti(verified.payload.jti)) {
       return c.json({ ok: false, error: "This solve ticket has already been published." }, 409);
     }
 
     const nowMs = Date.now();
     const day = new Date(nowMs).toISOString().slice(0, 10);
-    const ipHash = await sha256Hex(`${day}:${publishSecret}:${getClientIp(c.req.raw.headers)}`);
-    const allowed = await store.incrementRateLimit(`${day}:${ipHash}`, DAILY_PUBLISH_LIMIT, nowMs);
+    const rateKey = authUser
+      ? `${day}:user:${authUser.uid}`
+      : `${day}:${await sha256Hex(`${day}:${publishSecret}:${getClientIp(c.req.raw.headers)}`)}`;
+    const maxPerDay = authUser ? DAILY_AUTH_PUBLISH_LIMIT : DAILY_ANON_PUBLISH_LIMIT;
+    const allowed = await store.incrementRateLimit(rateKey, maxPerDay, nowMs);
     if (!allowed) {
-      return c.json({ ok: false, error: "Daily anonymous publish limit reached (5/day)." }, 429);
+      return c.json({ ok: false, error: `Daily save limit reached (${String(maxPerDay)}/day).` }, 429);
     }
 
     const displayBytes = decodeBase64Bytes(parsed.data.displayWebpBase64);
@@ -175,16 +241,23 @@ export function createGalleryRouter(options: GalleryRouterOptions): Hono {
     const id = crypto.randomUUID().replace(/-/g, "").slice(0, 16);
     const deleteToken = `${crypto.randomUUID().replace(/-/g, "")}${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
     const deleteTokenHash = await sha256Hex(deleteToken);
+    const shareToken = visibility === "unlisted" ? crypto.randomUUID().replace(/-/g, "").slice(0, 20) : null;
     const sha256 = await sha256Hex(displayBytes);
-    const healpixO5 = vecToHealpixNest(HEALPIX_ORDER, raDecToUnitCartesian((((t.raDeg % 360) + 360) % 360) / 15, t.decDeg));
+    const healpixO5 = vecToHealpixNest(
+      HEALPIX_ORDER,
+      raDecToUnitCartesian((((t.raDeg % 360) + 360) % 360) / 15, t.decDeg)
+    );
     const uniqueTags = Array.from(new Set(parsed.data.dsoTags.map((d) => d.trim().toUpperCase()))).slice(0, 12);
 
-    const plate = {
+    const plate: GalleryPlateRecord = {
       id,
       ticketJti: t.jti,
       deleteTokenHash,
-      visibility: "public" as const,
-      status: "live" as const,
+      ownerId: authUser?.uid ?? null,
+      ownerName: authUser?.name ?? (authUser?.email ? authUser.email.split("@")[0] ?? null : null),
+      shareToken,
+      visibility,
+      status: "live",
       license: parsed.data.license,
       consentAt: nowMs,
       consentVersion: CONSENT_VERSION,
@@ -212,15 +285,31 @@ export function createGalleryRouter(options: GalleryRouterOptions): Hono {
       dsoTags: uniqueTags
     };
     await store.createPlate({ plate, displayBytes, thumbBytes });
-    return c.json({ ok: true, plate: toPublicPlateView(plate), deleteToken }, 201);
+    return c.json(
+      {
+        ok: true,
+        plate: toPublicPlateView(plate, { includeShareToken: Boolean(authUser) }),
+        deleteToken
+      },
+      201
+    );
   });
 
   router.get("/:id", async (c) => {
     if (!store) return c.json({ error: "Gallery unavailable." }, 503);
     const plate = await store.getPlateById(c.req.param("id"));
-    if (!plate || plate.status !== "live") return c.json({ error: "Plate not found." }, 404);
-    c.header("Cache-Control", "public, max-age=60");
-    return c.json(toPublicPlateView(plate));
+    if (!plate) return c.json({ error: "Plate not found." }, 404);
+    const authUser = await resolveAuthUser(c.req.raw.headers);
+    if (!canViewPlate(plate, authUser, c.req.query("token"))) {
+      return c.json({ error: "Plate not found." }, 404);
+    }
+    if (plate.visibility !== "public") {
+      c.header("Cache-Control", "private, no-store");
+      c.header("X-Robots-Tag", "noindex");
+    } else {
+      c.header("Cache-Control", "public, max-age=60");
+    }
+    return c.json(toPublicPlateView(plate, { includeShareToken: authUser?.uid === plate.ownerId }));
   });
 
   router.get("/:id/media/:variant", async (c) => {
@@ -229,16 +318,52 @@ export function createGalleryRouter(options: GalleryRouterOptions): Hono {
     if (variantRaw !== "display" && variantRaw !== "thumb") {
       return c.json({ error: "Invalid media variant." }, 400);
     }
-    const bytes = await store.getBlob(c.req.param("id"), variantRaw);
+    const plate = await store.getPlateById(c.req.param("id"));
+    if (!plate) return c.json({ error: "Media not found." }, 404);
+    const authUser = await resolveAuthUser(c.req.raw.headers);
+    if (!canViewPlate(plate, authUser, c.req.query("token"))) {
+      return c.json({ error: "Media not found." }, 404);
+    }
+    const bytes = await store.getBlob(plate.id, variantRaw);
     if (!bytes) return c.json({ error: "Media not found." }, 404);
     return new Response(new Uint8Array(bytes), {
       status: 200,
       headers: {
         "Content-Type": "image/webp",
-        "Cache-Control": "public, max-age=31536000, immutable",
+        "Cache-Control":
+          plate.visibility === "public"
+            ? "public, max-age=31536000, immutable"
+            : "private, no-store",
         "X-Content-Type-Options": "nosniff"
       }
     });
+  });
+
+  router.patch("/:id/visibility", async (c) => {
+    if (!store) return c.json({ ok: false, error: "Gallery unavailable." }, 503);
+    const authUser = await resolveAuthUser(c.req.raw.headers);
+    if (!authUser) return c.json({ ok: false, error: "Sign in required." }, 401);
+    const plate = await store.getPlateById(c.req.param("id"));
+    if (!plate || plate.ownerId !== authUser.uid) {
+      return c.json({ ok: false, error: "Not authorized to edit this plate." }, 403);
+    }
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ ok: false, error: "Invalid JSON payload." }, 400);
+    }
+    const parsed = visibilitySchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ ok: false, error: "Invalid visibility value." }, 400);
+    }
+    const nextShareToken =
+      parsed.data.visibility === "unlisted"
+        ? plate.shareToken ?? crypto.randomUUID().replace(/-/g, "").slice(0, 20)
+        : null;
+    await store.updateVisibility(plate.id, parsed.data.visibility, nextShareToken);
+    const updated = { ...plate, visibility: parsed.data.visibility, shareToken: nextShareToken };
+    return c.json({ ok: true, plate: toPublicPlateView(updated, { includeShareToken: true }) });
   });
 
   router.post("/:id/report", async (c) => {
@@ -269,13 +394,16 @@ export function createGalleryRouter(options: GalleryRouterOptions): Hono {
 
   router.delete("/:id", async (c) => {
     if (!store) return c.json({ ok: false, error: "Gallery unavailable." }, 503);
-    const token = c.req.header("x-delete-token")?.trim() ?? "";
-    if (!token) return c.json({ ok: false, error: "Missing X-Delete-Token header." }, 401);
     const plate = await store.getPlateById(c.req.param("id"));
     if (!plate) return c.json({ ok: false, error: "Plate not found." }, 404);
-    const hash = await sha256Hex(token);
-    if (!timingSafeEqualStr(hash, plate.deleteTokenHash)) {
-      return c.json({ ok: false, error: "Invalid delete token." }, 403);
+
+    const authUser = await resolveAuthUser(c.req.raw.headers);
+    const ownerMatch = Boolean(authUser && plate.ownerId && authUser.uid === plate.ownerId);
+    const token = c.req.header("x-delete-token")?.trim() ?? "";
+    const tokenMatch = token ? timingSafeEqualStr(await sha256Hex(token), plate.deleteTokenHash) : false;
+
+    if (!ownerMatch && !tokenMatch) {
+      return c.json({ ok: false, error: "Unauthorized delete request." }, 403);
     }
     await store.deletePlate(plate.id);
     return c.json({ ok: true });

@@ -5,7 +5,8 @@ import type {
   GalleryPlateRecord,
   GalleryReportReason,
   GalleryReportResult,
-  GalleryStore
+  GalleryStore,
+  GalleryVisibility
 } from "./galleryStore.ts";
 
 export interface D1PreparedStatementLike {
@@ -24,7 +25,10 @@ interface PlateRow {
   readonly id: string;
   readonly ticket_jti: string;
   readonly delete_token_hash: string;
-  readonly visibility: "public";
+  readonly owner_id: string | null;
+  readonly owner_name: string | null;
+  readonly share_token: string | null;
+  readonly visibility: GalleryVisibility;
   readonly status: "live" | "hidden" | "removed";
   readonly license: "cc-by-4.0" | "cc0";
   readonly consent_at: number;
@@ -57,6 +61,9 @@ function mapPlateRow(row: PlateRow, dsoTags: readonly string[]): GalleryPlateRec
     id: row.id,
     ticketJti: row.ticket_jti,
     deleteTokenHash: row.delete_token_hash,
+    ownerId: row.owner_id ?? null,
+    ownerName: row.owner_name ?? null,
+    shareToken: row.share_token ?? null,
     visibility: row.visibility,
     status: row.status,
     license: row.license,
@@ -144,15 +151,17 @@ export class D1GalleryStore implements GalleryStore {
       this.db
         .prepare(
           `INSERT INTO gallery_plates (
-            id, ticket_jti, delete_token_hash, visibility, status, license, consent_at, consent_version,
+            id, ticket_jti, delete_token_hash, owner_id, owner_name, share_token,
+            visibility, status, license, consent_at, consent_version,
             title, notes, capture_month, coarse_region,
             ra_deg, dec_deg, fov_w_deg, fov_h_deg, roll_deg, parity, pixel_scale_arcsec,
             matched_inliers, log_odds_score, residual_rms_px, index_source, healpix_o5,
             display_bytes, thumb_bytes, sha256, report_count, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .bind(
-          p.id, p.ticketJti, p.deleteTokenHash, p.visibility, p.status, p.license, p.consentAt, p.consentVersion,
+          p.id, p.ticketJti, p.deleteTokenHash, p.ownerId, p.ownerName, p.shareToken,
+          p.visibility, p.status, p.license, p.consentAt, p.consentVersion,
           p.title, p.notes, p.captureMonth, p.coarseRegion,
           p.raDeg, p.decDeg, p.fovWDeg, p.fovHDeg, p.rollDeg, p.parity, p.pixelScaleArcsec,
           p.matchedInliers, p.logOddsScore, p.residualRmsPx, p.indexSource, p.healpixO5,
@@ -207,6 +216,37 @@ export class D1GalleryStore implements GalleryStore {
       items: rows.map((r) => mapPlateRow(r, tagMap.get(r.id) ?? [])),
       hasMore
     };
+  }
+
+  async listByOwner(
+    ownerId: string,
+    limit: number,
+    offset: number
+  ): Promise<{ readonly items: readonly GalleryPlateRecord[]; readonly hasMore: boolean }> {
+    const res = (await this.db
+      .prepare(
+        `SELECT * FROM gallery_plates
+         WHERE owner_id = ? AND status != 'removed'
+         ORDER BY created_at DESC
+         LIMIT ? OFFSET ?`
+      )
+      .bind(ownerId, limit + 1, offset)
+      .all()) as { readonly results: readonly PlateRow[] };
+    const hasMore = res.results.length > limit;
+    const rows = hasMore ? res.results.slice(0, limit) : res.results;
+    const tagMap = await this.fetchTagsForIds(rows.map((r) => r.id));
+    return {
+      items: rows.map((r) => mapPlateRow(r, tagMap.get(r.id) ?? [])),
+      hasMore
+    };
+  }
+
+  async updateVisibility(id: string, visibility: GalleryVisibility, shareToken: string | null): Promise<boolean> {
+    const res = await this.db
+      .prepare("UPDATE gallery_plates SET visibility = ?, share_token = ? WHERE id = ? AND status != 'removed'")
+      .bind(visibility, shareToken, id)
+      .run();
+    return Boolean(res.meta?.changes && res.meta.changes > 0);
   }
 
   async queryByHealpix(cells: readonly number[], limit: number): Promise<readonly GalleryPlateRecord[]> {

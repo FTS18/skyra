@@ -1,11 +1,17 @@
 import { getCloudApiBaseUrl } from "./apiClient.ts";
+import { getFirebaseIdToken } from "./firebaseAuth.ts";
 
+export type GalleryVisibility = "public" | "unlisted" | "private";
 export type GalleryLicense = "cc-by-4.0" | "cc0";
 export type GallerySortMode = "newest" | "score";
 export type GalleryReportReason = "nsfw" | "copyright" | "privacy_pii" | "spam" | "other";
 
 export interface GalleryPlateView {
   readonly id: string;
+  readonly visibility: GalleryVisibility;
+  readonly ownerId: string | null;
+  readonly ownerName: string | null;
+  readonly shareToken?: string | null;
   readonly license: GalleryLicense;
   readonly title: string;
   readonly notes: string | null;
@@ -30,6 +36,7 @@ export interface GalleryPlateView {
 
 export interface PublishGalleryPayload {
   readonly publishTicket: string;
+  readonly visibility: GalleryVisibility;
   readonly title: string;
   readonly notes?: string;
   readonly captureMonth?: string;
@@ -119,12 +126,55 @@ export async function fetchGalleryFeed(params: {
   };
 }
 
+export async function fetchVaultPlates(): Promise<{
+  readonly items: readonly GalleryPlateView[];
+  readonly hasMore: boolean;
+}> {
+  const token = await getFirebaseIdToken();
+  if (!token) throw new Error("Sign in to view your Sky Vault.");
+  const res = await fetch(`${galleryApiBase()}/api/gallery/vault`, {
+    headers: { Authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(10_000)
+  });
+  if (!res.ok) throw new Error(`Vault fetch failed (${String(res.status)}).`);
+  return (await res.json()) as {
+    readonly items: readonly GalleryPlateView[];
+    readonly hasMore: boolean;
+  };
+}
+
+export async function updatePlateVisibility(
+  plateId: string,
+  visibility: GalleryVisibility
+): Promise<GalleryPlateView> {
+  const token = await getFirebaseIdToken();
+  if (!token) throw new Error("Sign in to change plate visibility.");
+  const res = await fetch(`${galleryApiBase()}/api/gallery/${plateId}/visibility`, {
+    method: "PATCH",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`
+    },
+    body: JSON.stringify({ visibility }),
+    signal: AbortSignal.timeout(10_000)
+  });
+  const data = (await res.json()) as { readonly ok?: boolean; readonly error?: string; readonly plate?: GalleryPlateView };
+  if (!res.ok || !data.ok || !data.plate) {
+    throw new Error(data.error ?? `Visibility update failed (${String(res.status)}).`);
+  }
+  return data.plate;
+}
+
 export async function publishPlateToGallery(
   payload: PublishGalleryPayload
 ): Promise<{ readonly ok: true; readonly plate: GalleryPlateView; readonly deleteToken: string }> {
+  const token = await getFirebaseIdToken();
   const res = await fetch(`${galleryApiBase()}/api/gallery/publish`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {})
+    },
     body: JSON.stringify(payload),
     signal: AbortSignal.timeout(25_000)
   });
@@ -156,10 +206,14 @@ export async function reportGalleryPlate(
   return (await res.json()) as { readonly accepted: boolean; readonly autoHidden: boolean };
 }
 
-export async function deleteGalleryPlate(plateId: string, deleteToken: string): Promise<void> {
+export async function deleteGalleryPlate(plateId: string, deleteToken?: string | null): Promise<void> {
+  const idToken = await getFirebaseIdToken();
+  const headers: Record<string, string> = {};
+  if (idToken) headers["Authorization"] = `Bearer ${idToken}`;
+  if (deleteToken) headers["X-Delete-Token"] = deleteToken;
   const res = await fetch(`${galleryApiBase()}/api/gallery/${plateId}`, {
     method: "DELETE",
-    headers: { "X-Delete-Token": deleteToken },
+    headers,
     signal: AbortSignal.timeout(10_000)
   });
   if (!res.ok) {

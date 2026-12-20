@@ -1,16 +1,27 @@
-import { Compass, Flag, Globe, Search, Trash2, X } from "lucide-react";
+import { Compass, Copy, Flag, Globe, Lock, LogOut, Search, Trash2, User, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import {
+  isFirebaseAuthConfigured,
+  signOutSkyra,
+  subscribeAuthState,
+  type SkyraAuthUser
+} from "../../lib/firebaseAuth.ts";
 import {
   deleteGalleryPlate,
   fetchGalleryFeed,
+  fetchVaultPlates,
   getGalleryDeleteToken,
   reportGalleryPlate,
   resolveGalleryMediaUrl,
+  updatePlateVisibility,
   type GalleryPlateView,
   type GalleryReportReason,
-  type GallerySortMode
+  type GallerySortMode,
+  type GalleryVisibility
 } from "../../lib/galleryClient.ts";
 import { formatDecDms, formatRaHms } from "../matcher/matcherUtils.ts";
+import { SignInPanel } from "./SignInPanel.tsx";
+import { VaultImage } from "./VaultImage.tsx";
 
 export interface GalleryModalProps {
   readonly open: boolean;
@@ -19,6 +30,9 @@ export interface GalleryModalProps {
 }
 
 export function GalleryModal({ open, onClose, onJumpToCoords }: GalleryModalProps) {
+  const [tab, setTab] = useState<"public" | "vault">("public");
+  const [authUser, setAuthUser] = useState<SkyraAuthUser | null>(null);
+  const [authOpen, setAuthOpen] = useState(false);
   const [items, setItems] = useState<readonly GalleryPlateView[]>([]);
   const [loading, setLoading] = useState(false);
   const [available, setAvailable] = useState(true);
@@ -28,28 +42,47 @@ export function GalleryModal({ open, onClose, onJumpToCoords }: GalleryModalProp
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
-  const loadFeed = useCallback(async (nextSort: GallerySortMode, nextDso: string) => {
+  useEffect(() => subscribeAuthState(setAuthUser), []);
+
+  const loadFeed = useCallback(async () => {
     setLoading(true);
     setErrorMsg(null);
     try {
-      const res = await fetchGalleryFeed({ limit: 24, sort: nextSort, dso: nextDso });
-      setAvailable(res.available);
-      setItems(res.items);
+      if (tab === "vault") {
+        if (!authUser) {
+          setItems([]);
+          setLoading(false);
+          return;
+        }
+        const res = await fetchVaultPlates();
+        setAvailable(true);
+        setItems(res.items);
+      } else {
+        const res = await fetchGalleryFeed({ limit: 24, sort, dso: dsoQuery });
+        setAvailable(res.available);
+        setItems(res.items);
+      }
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : "Could not load Skyra Gallery.");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [authUser, dsoQuery, sort, tab]);
 
   useEffect(() => {
     if (!open) return;
     setSelected(null);
     setStatusMsg(null);
-    void loadFeed(sort, dsoQuery);
-  }, [open, sort, loadFeed, dsoQuery]);
+    void loadFeed();
+  }, [open, loadFeed]);
 
   if (!open) return null;
+
+  const isOwner = (plate: GalleryPlateView): boolean =>
+    Boolean(authUser && plate.ownerId && authUser.uid === plate.ownerId);
+
+  const canDelete = (plate: GalleryPlateView): boolean =>
+    isOwner(plate) || Boolean(getGalleryDeleteToken(plate.id));
 
   const handleReport = async (plateId: string, reason: GalleryReportReason) => {
     setErrorMsg(null);
@@ -67,15 +100,26 @@ export function GalleryModal({ open, onClose, onJumpToCoords }: GalleryModalProp
 
   const handleDelete = async (plateId: string) => {
     const token = getGalleryDeleteToken(plateId);
-    if (!token) return;
     setErrorMsg(null);
     try {
       await deleteGalleryPlate(plateId, token);
       setItems((prev) => prev.filter((p) => p.id !== plateId));
       setSelected(null);
-      setStatusMsg("Plate removed from Skyra Gallery.");
+      setStatusMsg("Plate removed.");
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : "Delete failed.");
+    }
+  };
+
+  const handleVisibilityChange = async (plateId: string, nextVis: GalleryVisibility) => {
+    setErrorMsg(null);
+    try {
+      const updated = await updatePlateVisibility(plateId, nextVis);
+      setItems((prev) => prev.map((p) => (p.id === plateId ? updated : p)));
+      setSelected(updated);
+      setStatusMsg(`Visibility changed to ${nextVis}.`);
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : "Failed to update visibility.");
     }
   };
 
@@ -95,55 +139,132 @@ export function GalleryModal({ open, onClose, onJumpToCoords }: GalleryModalProp
             <Globe size={16} strokeWidth={1.6} className="shrink-0 text-(--skyra-accent)" aria-hidden="true" />
             <div className="min-w-0 flex-1">
               <h3 id="skyra-gallery-title" className="truncate text-sm font-semibold text-(--skyra-text-primary)">
-                Skyra Gallery
+                Skyra Gallery & Vault
               </h3>
               <p className="truncate text-[10.5px] text-(--skyra-text-muted)">
-                Verified opt-in community plates (EXIF/GPS stripped).
+                Verified opt-in plates (EXIF/GPS stripped).
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close Skyra Gallery"
-            className="order-2 shrink-0 rounded-lg p-1.5 text-(--skyra-text-muted) hover:bg-(--skyra-surface-hover) hover:text-(--skyra-text-primary) sm:order-3"
-          >
-            <X size={15} aria-hidden="true" />
-          </button>
-          <div className="order-3 flex w-full items-center gap-1.5 sm:order-2 sm:w-auto">
-            <label className="relative min-w-0 flex-1 sm:w-44">
-              <Search size={12} className="pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 text-(--skyra-text-muted)" aria-hidden="true" />
-              <input
-                type="search"
-                placeholder="Filter DSO (e.g. M 42)"
-                value={dsoQuery}
-                onChange={(e) => {
-                  setDsoQuery(e.target.value);
-                }}
-                className="w-full rounded-lg border border-(--skyra-border) bg-(--skyra-bg-canvas)/60 py-1 pr-2 pl-6 text-[11px] text-(--skyra-text-primary)"
-              />
-            </label>
-            <div className="flex shrink-0 gap-0.5 rounded-lg bg-(--skyra-bg-canvas)/60 p-0.5">
-              {(["newest", "score"] as const).map((mode) => (
+
+          <div className="order-2 flex shrink-0 items-center gap-1.5 sm:order-3">
+            {isFirebaseAuthConfigured() && (
+              authUser ? (
                 <button
-                  key={mode}
                   type="button"
-                  aria-pressed={sort === mode}
                   onClick={() => {
-                    setSort(mode);
+                    void signOutSkyra();
                   }}
-                  className={`rounded-md px-2 py-1 text-[10px] font-medium whitespace-nowrap ${
-                    sort === mode
-                      ? "bg-(--skyra-accent)/20 text-(--skyra-accent)"
-                      : "text-(--skyra-text-muted)"
-                  }`}
+                  data-tip={`Signed in as ${authUser.displayName ?? authUser.email ?? "User"} — click to sign out`}
+                  className="inline-flex items-center gap-1 rounded-lg bg-(--skyra-surface-hover)/50 px-2 py-1 text-[10.5px] text-(--skyra-text-secondary) hover:text-(--skyra-text-primary)"
                 >
-                  {mode === "newest" ? "Newest" : "Top Score"}
+                  <User size={11} aria-hidden="true" />
+                  <span className="max-w-20 truncate">{authUser.displayName ?? "Account"}</span>
+                  <LogOut size={11} aria-hidden="true" />
                 </button>
-              ))}
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthOpen((v) => !v);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg bg-(--skyra-accent)/20 px-2.5 py-1 text-[10.5px] font-medium text-(--skyra-accent) hover:bg-(--skyra-accent)/30"
+                >
+                  <User size={11} aria-hidden="true" />
+                  Sign In
+                </button>
+              )
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close Skyra Gallery"
+              className="rounded-lg p-1.5 text-(--skyra-text-muted) hover:bg-(--skyra-surface-hover) hover:text-(--skyra-text-primary)"
+            >
+              <X size={15} aria-hidden="true" />
+            </button>
+          </div>
+
+          <div className="order-3 flex w-full items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:order-2 sm:w-auto sm:pb-0">
+            <div className="flex shrink-0 gap-0.5 rounded-lg bg-(--skyra-bg-canvas)/60 p-0.5">
+              <button
+                type="button"
+                aria-pressed={tab === "public"}
+                onClick={() => {
+                  setTab("public");
+                }}
+                className={`rounded-md px-2 py-1 text-[10.5px] font-medium whitespace-nowrap ${
+                  tab === "public"
+                    ? "bg-(--skyra-accent)/20 text-(--skyra-accent)"
+                    : "text-(--skyra-text-muted)"
+                }`}
+              >
+                Public Gallery
+              </button>
+              <button
+                type="button"
+                aria-pressed={tab === "vault"}
+                onClick={() => {
+                  setTab("vault");
+                }}
+                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[10.5px] font-medium whitespace-nowrap ${
+                  tab === "vault"
+                    ? "bg-(--skyra-accent)/20 text-(--skyra-accent)"
+                    : "text-(--skyra-text-muted)"
+                }`}
+              >
+                <Lock size={10} aria-hidden="true" />
+                My Vault
+              </button>
             </div>
+            {tab === "public" && (
+              <>
+                <label className="relative min-w-28 flex-1 sm:w-40">
+                  <Search size={12} className="pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 text-(--skyra-text-muted)" aria-hidden="true" />
+                  <input
+                    type="search"
+                    placeholder="Filter DSO"
+                    value={dsoQuery}
+                    onChange={(e) => {
+                      setDsoQuery(e.target.value);
+                    }}
+                    className="w-full rounded-lg border border-(--skyra-border) bg-(--skyra-bg-canvas)/60 py-1 pr-2 pl-6 text-[11px] text-(--skyra-text-primary)"
+                  />
+                </label>
+                <div className="flex shrink-0 gap-0.5 rounded-lg bg-(--skyra-bg-canvas)/60 p-0.5">
+                  {(["newest", "score"] as const).map((mode) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      aria-pressed={sort === mode}
+                      onClick={() => {
+                        setSort(mode);
+                      }}
+                      className={`rounded-md px-2 py-1 text-[10px] font-medium whitespace-nowrap ${
+                        sort === mode
+                          ? "bg-(--skyra-accent)/20 text-(--skyra-accent)"
+                          : "text-(--skyra-text-muted)"
+                      }`}
+                    >
+                      {mode === "newest" ? "Newest" : "Top Score"}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
           </div>
         </div>
+
+        {authOpen && !authUser && (
+          <div className="mb-2.5">
+            <SignInPanel
+              compact
+              onSignedIn={() => {
+                setAuthOpen(false);
+              }}
+            />
+          </div>
+        )}
 
         {statusMsg && (
           <div className="mb-2 rounded-lg bg-emerald-500/10 px-2.5 py-1.5 text-[11px] text-emerald-200">{statusMsg}</div>
@@ -153,9 +274,16 @@ export function GalleryModal({ open, onClose, onJumpToCoords }: GalleryModalProp
         )}
 
         <div className="min-h-0 flex-1 overflow-y-auto rounded-xl bg-(--skyra-bg-canvas)/45 p-2.5">
-          {selected ? (
+          {tab === "vault" && !authUser ? (
+            <div className="mx-auto max-w-sm py-8">
+              <p className="mb-3 text-center text-xs text-(--skyra-text-muted)">
+                Sign in to access your Private & Unlisted Sky Vault across devices.
+              </p>
+              <SignInPanel />
+            </div>
+          ) : selected ? (
             <div className="flex flex-col gap-3">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <button
                   type="button"
                   onClick={() => {
@@ -163,7 +291,7 @@ export function GalleryModal({ open, onClose, onJumpToCoords }: GalleryModalProp
                   }}
                   className="rounded-md bg-(--skyra-surface-hover)/50 px-2.5 py-1 text-[11px] text-(--skyra-text-primary)"
                 >
-                  Back to Gallery
+                  Back
                 </button>
                 <div className="flex flex-wrap items-center gap-1.5">
                   {onJumpToCoords && (
@@ -179,17 +307,54 @@ export function GalleryModal({ open, onClose, onJumpToCoords }: GalleryModalProp
                       Jump in 3D
                     </button>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void handleReport(selected.id, "other");
-                    }}
-                    className="inline-flex items-center gap-1 rounded-md bg-amber-500/15 px-2.5 py-1 text-[11px] text-amber-200 hover:bg-amber-500/25"
-                  >
-                    <Flag size={11} aria-hidden="true" />
-                    Report
-                  </button>
-                  {getGalleryDeleteToken(selected.id) && (
+                  {isOwner(selected) && (
+                    <div className="flex gap-0.5 rounded-md bg-(--skyra-surface-hover)/40 p-0.5">
+                      {(["private", "unlisted", "public"] as const).map((v) => (
+                        <button
+                          key={v}
+                          type="button"
+                          onClick={() => {
+                            void handleVisibilityChange(selected.id, v);
+                          }}
+                          className={`rounded px-2 py-0.5 text-[10px] capitalize ${
+                            selected.visibility === v
+                              ? "bg-(--skyra-accent)/25 text-(--skyra-accent)"
+                              : "text-(--skyra-text-muted)"
+                          }`}
+                        >
+                          {v}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {selected.visibility === "unlisted" && selected.shareToken && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const url = resolveGalleryMediaUrl(selected.displayUrl);
+                        void navigator.clipboard.writeText(url).then(() => {
+                          setStatusMsg("Unlisted image URL copied to clipboard.");
+                        });
+                      }}
+                      className="inline-flex items-center gap-1 rounded-md bg-sky-500/15 px-2.5 py-1 text-[11px] text-sky-200"
+                    >
+                      <Copy size={11} aria-hidden="true" />
+                      Copy Unlisted URL
+                    </button>
+                  )}
+                  {!isOwner(selected) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void handleReport(selected.id, "other");
+                      }}
+                      className="inline-flex items-center gap-1 rounded-md bg-amber-500/15 px-2.5 py-1 text-[11px] text-amber-200 hover:bg-amber-500/25"
+                    >
+                      <Flag size={11} aria-hidden="true" />
+                      Report
+                    </button>
+                  )}
+                  {canDelete(selected) && (
                     <button
                       type="button"
                       onClick={() => {
@@ -203,17 +368,21 @@ export function GalleryModal({ open, onClose, onJumpToCoords }: GalleryModalProp
                   )}
                 </div>
               </div>
-              <img
-                src={resolveGalleryMediaUrl(selected.displayUrl)}
+              <VaultImage
+                mediaPath={selected.displayUrl}
+                visibility={selected.visibility}
                 alt={selected.title}
                 className="max-h-[52dvh] w-full rounded-xl bg-[#050810] object-contain"
               />
               <div className="grid grid-cols-1 gap-2 rounded-xl bg-(--skyra-surface-hover)/25 p-3 text-xs sm:grid-cols-2">
                 <div>
                   <div className="text-sm font-semibold text-(--skyra-text-primary)">{selected.title}</div>
+                  {selected.ownerName && (
+                    <div className="text-[10.5px] text-(--skyra-text-muted)">By {selected.ownerName}</div>
+                  )}
                   {selected.notes && <p className="mt-1 text-[11px] text-(--skyra-text-secondary)">{selected.notes}</p>}
                   <div className="mt-1 text-[10px] uppercase text-(--skyra-text-muted)">
-                    {selected.license}{selected.captureMonth ? ` · ${selected.captureMonth}` : ""}{selected.coarseRegion ? ` · ${selected.coarseRegion}` : ""}
+                    {selected.visibility} · {selected.license}{selected.captureMonth ? ` · ${selected.captureMonth}` : ""}{selected.coarseRegion ? ` · ${selected.coarseRegion}` : ""}
                   </div>
                 </div>
                 <div className="text-[11px] tabular-nums text-(--skyra-text-secondary) sm:text-right">
@@ -224,14 +393,16 @@ export function GalleryModal({ open, onClose, onJumpToCoords }: GalleryModalProp
               </div>
             </div>
           ) : loading ? (
-            <div className="py-16 text-center text-xs text-(--skyra-text-muted)">Loading gallery plates...</div>
+            <div className="py-16 text-center text-xs text-(--skyra-text-muted)">Loading plates...</div>
           ) : !available ? (
             <div className="py-16 text-center text-xs text-(--skyra-text-muted)">
-              Gallery backend is ready — bind a Cloudflare D1 database (<code className="rounded bg-(--skyra-surface-hover)/50 px-1">GALLERY_DB</code>) to start accepting public opt-in plates.
+              Gallery backend is offline or unconfigured.
             </div>
           ) : items.length === 0 ? (
             <div className="py-16 text-center text-xs text-(--skyra-text-muted)">
-              No public plates published yet. Solve a sky photo and click <strong className="text-(--skyra-text-primary)">Publish to Gallery</strong>!
+              {tab === "vault"
+                ? "Your Sky Vault is empty. Solve a photo and save it as Private, Unlisted, or Public."
+                : "No public plates published yet."}
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
@@ -244,14 +415,21 @@ export function GalleryModal({ open, onClose, onJumpToCoords }: GalleryModalProp
                   }}
                   className="group flex flex-col overflow-hidden rounded-xl bg-(--skyra-surface-hover)/25 text-left transition-colors hover:bg-(--skyra-surface-hover)/45"
                 >
-                  <img
-                    src={resolveGalleryMediaUrl(plate.thumbUrl)}
+                  <VaultImage
+                    mediaPath={plate.thumbUrl}
+                    visibility={plate.visibility}
                     alt={plate.title}
-                    loading="lazy"
                     className="h-36 w-full bg-[#050810] object-cover"
                   />
                   <div className="p-2">
-                    <div className="truncate text-xs font-medium text-(--skyra-text-primary)">{plate.title}</div>
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="truncate text-xs font-medium text-(--skyra-text-primary)">{plate.title}</span>
+                      {tab === "vault" && (
+                        <span className="shrink-0 rounded bg-(--skyra-bg-canvas)/70 px-1.5 py-0.5 text-[9px] uppercase text-(--skyra-text-muted)">
+                          {plate.visibility}
+                        </span>
+                      )}
+                    </div>
                     <div className="mt-0.5 text-[10px] tabular-nums text-(--skyra-text-muted)">
                       {formatRaHms(plate.raDeg / 15)} · {plate.fovWDeg.toFixed(1)}°×{plate.fovHDeg.toFixed(1)}° · {String(plate.matchedInliers)} stars
                     </div>

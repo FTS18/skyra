@@ -14,6 +14,7 @@
     "@skyra/astro-core": "workspace:*",
     "@skyra/sky-engine": "workspace:*",
     "@skyra/ui": "workspace:*",
+    "firebase": "^13.5.1",
     "lucide-react": "^1.93.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"

@@ -6,6 +6,7 @@ import type { ApiEnv } from "./lib/env.ts";
 interface WorkerBindings {
   readonly CELESTRAK_CACHE_TTL_SECONDS?: string;
   readonly SKYRA_PUBLISH_SECRET?: string;
+  readonly FIREBASE_PROJECT_ID?: string;
   readonly GALLERY_DB?: D1DatabaseLike;
 }
 
@@ -16,11 +17,14 @@ interface WorkerScheduledController {
 
 function buildWorkerEnv(bindings: WorkerBindings): ApiEnv {
   const ttl = Number(bindings.CELESTRAK_CACHE_TTL_SECONDS ?? "3600");
+  const publishSecret = bindings.SKYRA_PUBLISH_SECRET?.trim();
+  const firebaseProjectId = bindings.FIREBASE_PROJECT_ID?.trim();
   return {
     PORT: 8787,
     CELESTRAK_CACHE_TTL_SECONDS: Number.isFinite(ttl) && ttl > 0 ? ttl : 3600,
     SKYRA_PACK_LRU_MAX: 1,
-    ...(bindings.SKYRA_PUBLISH_SECRET ? { SKYRA_PUBLISH_SECRET: bindings.SKYRA_PUBLISH_SECRET } : {})
+    ...(publishSecret ? { SKYRA_PUBLISH_SECRET: publishSecret } : {}),
+    ...(firebaseProjectId ? { FIREBASE_PROJECT_ID: firebaseProjectId } : {})
   };
 }
 
