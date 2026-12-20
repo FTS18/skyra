@@ -10,7 +10,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: sync-live-ephemeris
+  group: ephemeris-data-branch
   cancel-in-progress: false
 
 jobs:
@@ -28,6 +28,20 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Fetch latest CelesTrak TLEs and MPC bright comets
         run: pnpm --filter @skyra/data-pipeline sync:ephemeris
+      - name: Validate synced ephemeris JSON payloads
+        run: |
+          node -e "
+            const fs = require('fs');
+            const tle = JSON.parse(fs.readFileSync('apps/web/public/data/tle_live.json', 'utf8'));
+            const comets = JSON.parse(fs.readFileSync('apps/web/public/data/comets_live.json', 'utf8'));
+            if (!Array.isArray(tle.records) || tle.records.length < 10) {
+              throw new Error('Invalid tle_live.json records count: ' + (tle.records?.length ?? 'missing'));
+            }
+            if (!Array.isArray(comets.seeds) || comets.seeds.length < 1) {
+              throw new Error('Invalid comets_live.json seeds count: ' + (comets.seeds?.length ?? 'missing'));
+            }
+            console.log('Validated TLE records:', tle.records.length, 'source:', tle.source, '| comet seeds:', comets.seeds.length, 'source:', comets.source);
+          "
       - name: Publish live ephemeris branch (ephemeris-data)
         run: |
           TMP_DIR=$(mktemp -d)

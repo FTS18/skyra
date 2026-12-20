@@ -10,6 +10,7 @@
     "build:gaia-pack": "node --experimental-strip-types src/buildGaiaPack.ts",
     "prepare:cf-pages": "node --experimental-strip-types src/splitCloudflareChunks.ts",
     "bench:plate-solver": "node --experimental-strip-types src/goldenBenchmark.ts",
+    "smoke:live": "node --experimental-strip-types src/smokeCheckLive.ts",
     "sync:ephemeris": "node --experimental-strip-types src/syncLiveEphemeris.ts",
     "test": "node --experimental-strip-types --test src/**/*.test.ts",
     "typecheck": "tsc -p tsconfig.json",

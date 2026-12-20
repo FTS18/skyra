@@ -6,6 +6,7 @@ on:
     tags: ["v*"]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -17,8 +18,12 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    outputs:
+      build_android: ${{ steps.scope.outputs.build_android }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
       - uses: pnpm/action-setup@v6
         with:
           version: 11.5.2
@@ -26,16 +31,47 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
+      - name: Detect whether Android rebuild is needed
+        id: scope
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]] || [ "$GITHUB_EVENT_NAME" != "push" ]; then
+            echo "build_android=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          CHANGED=$(git diff --name-only HEAD~1 HEAD 2>/dev/null || echo "apps/web/fallback")
+          if echo "$CHANGED" | grep -qE '^(apps/web/|apps/mobile/|packages/|package\.json|pnpm-lock\.yaml)'; then
+            echo "build_android=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "build_android=false" >> "$GITHUB_OUTPUT"
+          fi
       - run: pnpm install --frozen-lockfile
       - run: pnpm test
       - run: pnpm typecheck
       - run: pnpm lint
+      - name: Run synthetic golden plate-solver benchmark
+        run: pnpm --filter @skyra/data-pipeline bench:plate-solver
       - run: pnpm build
         env:
           SKYRA_VERSION_NAME: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '0.4.4' }}
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
+          VITE_GALLERY_API_BASE_URL: ${{ vars.VITE_GALLERY_API_BASE_URL }}
+          VITE_PLATE_PACK_BASE_URL: ${{ vars.VITE_PLATE_PACK_BASE_URL }}
+          VITE_FIREBASE_API_KEY: ${{ vars.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ vars.VITE_FIREBASE_AUTH_DOMAIN }}
+          VITE_FIREBASE_PROJECT_ID: ${{ vars.VITE_FIREBASE_PROJECT_ID }}
+          VITE_FIREBASE_STORAGE_BUCKET: ${{ vars.VITE_FIREBASE_STORAGE_BUCKET }}
+          VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ vars.VITE_FIREBASE_MESSAGING_SENDER_ID }}
+          VITE_FIREBASE_APP_ID: ${{ vars.VITE_FIREBASE_APP_ID }}
+          VITE_FIREBASE_MEASUREMENT_ID: ${{ vars.VITE_FIREBASE_MEASUREMENT_ID }}
       - name: Verify zero emojis in source tree
         run: |
-          node -e "const fs=require('fs'),p=require('path');let hits=0;function w(d){for(const e of fs.readdirSync(d,{withFileTypes:true})){if(['node_modules','dist','android','.gradle'].includes(e.name))continue;const f=p.join(d,e.name);if(e.isDirectory())w(f);else if(/\.(ts|tsx|css|html|json)$/.test(e.name)){if(/[\u{1F300}-\u{1FAFF}]/u.test(fs.readFileSync(f,'utf8'))){console.log(f);hits++;}}}}w('apps');w('packages');w('tools');if(hits>0)process.exit(1);"
+          node -e "const fs=require('fs'),p=require('path');const re=/[\u{1F300}-\u{1FAFF}\u2600-\u27BF]/u;let hits=0;function w(d){for(const e of fs.readdirSync(d,{withFileTypes:true})){if(['node_modules','dist','android','.gradle','.cache'].includes(e.name))continue;const f=p.join(d,e.name);if(e.isDirectory())w(f);else if(/\.(ts|tsx|js|jsx|css|html|json)$/.test(e.name)){if(re.test(fs.readFileSync(f,'utf8'))){console.log(f);hits++;}}}}w('apps');w('packages');w('tools');if(hits>0)process.exit(1);"
+      - name: Verify Cloudflare Pages 25 MiB per-file limit
+        run: |
+          node -e "const fs=require('fs'),p=require('path');const lim=25*1024*1024;let max=0,count=0;function w(d){for(const e of fs.readdirSync(d,{withFileTypes:true})){const f=p.join(d,e.name);if(e.isDirectory())w(f);else{const s=fs.statSync(f).size;count++;if(s>max)max=s;if(s>=lim){console.error('EXCEEDS 25 MiB:',f,s);process.exit(1);}}}}w('apps/web/public');console.log('Verified',count,'public files, max',(max/1048576).toFixed(2),'MiB');"
+      - name: Report web bundle chunk sizes
+        run: |
+          ls -lh apps/web/dist/assets/*.js apps/web/dist/assets/*.css
       - uses: actions/upload-artifact@v7
         with:
           name: skyra-web-dist
@@ -67,8 +103,24 @@ jobs:
       - id: deployment
         uses: actions/deploy-pages@v5
 
+  deploy-cf-pages:
+    needs: verify
+    if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' && vars.CLOUDFLARE_DEPLOY_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: skyra-web-dist
+          path: dist
+      - name: Deploy verified bundle to Cloudflare Pages
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --yes wrangler pages deploy dist --project-name=skyra --branch=main
+
   android-apk:
     needs: verify
+    if: ${{ needs.verify.outputs.build_android == 'true' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -166,8 +218,25 @@ jobs:
         with:
           files: dist-apk/*.apk
           generate_release_notes: true
+
+  update-release-manifest:
+    needs: android-apk
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: ephemeris-data-branch
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+      - uses: actions/download-artifact@v8
+        with:
+          name: skyra-android-apk
+          path: dist-apk
       - name: Update CDN release manifest on ephemeris-data
-        if: startsWith(github.ref, 'refs/tags/v')
         run: |
           TAG_NAME="${GITHUB_REF#refs/tags/}"
           ASSET_FILE=$(basename "$(ls dist-apk/*.apk | head -n 1)")

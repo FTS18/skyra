@@ -9,6 +9,7 @@ on:
       - "packages/config/**"
       - "packages/wasm-astrometry/src/**"
       - "packages/wasm-astrometry/Cargo.toml"
+      - "packages/wasm-astrometry/Cargo.lock"
       - "apps/web/public/data/astrometry/**"
       - "apps/web/public/data/stars_names.json"
       - "apps/web/public/data/dsos.json"
@@ -22,6 +23,7 @@ on:
 permissions:
   contents: read
   packages: write
+  id-token: write
 
 concurrency:
   group: "${{ github.workflow }}-${{ github.ref }}"
@@ -30,13 +32,29 @@ concurrency:
 jobs:
   build-and-push:
     runs-on: ubuntu-latest
+    outputs:
+      image_ref: ${{ steps.pin.outputs.image_ref }}
     steps:
       - uses: actions/checkout@v7
 
+      - name: Set up Rust wasm32 target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: packages/wasm-astrometry
+
+      - name: Install wasm-pack
+        uses: taiki-e/install-action@wasm-pack
+
+      - name: Test Rust WASM kernel
+        working-directory: packages/wasm-astrometry
+        run: cargo test
+
       - name: Compile Rust WASM astrometry kernel
         run: |
-          rustup target add wasm32-unknown-unknown
-          curl -sSfL https://rustwasm.github.io/wasm-pack/installer/init.sh | sh
           wasm-pack build packages/wasm-astrometry --target web --release --out-dir pkg
           rm -f packages/wasm-astrometry/pkg/.gitignore
 
@@ -50,14 +68,25 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Normalize lowercase GHCR image name
+        id: repo_lower
+        run: |
+          OWNER_LOWER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          echo "image=ghcr.io/${OWNER_LOWER}/skyra-api" >> "$GITHUB_OUTPUT"
+
       - name: Extract Docker metadata
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/${{ github.repository_owner }}/skyra-api
+          images: ${{ steps.repo_lower.outputs.image }}
           tags: |
             type=raw,value=latest
-            type=sha,prefix=
+            type=sha,prefix=,format=long
+
+      - name: Export pinned SHA image reference
+        run: |
+          echo "image_ref=${{ steps.repo_lower.outputs.image }}:${{ github.sha }}" >> "$GITHUB_OUTPUT"
+        id: pin
 
       - name: Build and push API image
         uses: docker/build-push-action@v6
@@ -70,3 +99,56 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  deploy-worker:
+    runs-on: ubuntu-latest
+    if: ${{ vars.CLOUDFLARE_DEPLOY_ENABLED == 'true' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 11.5.2
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Apply remote D1 migrations
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --yes wrangler d1 migrations apply skyra-gallery-db --remote --config apps/api/wrangler.jsonc
+      - name: Deploy Cloudflare Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --yes wrangler deploy --config apps/api/wrangler.jsonc
+      - name: Smoke check Worker API
+        run: |
+          curl -sf "https://skyra-api.dubeyananay.workers.dev/api/gallery?sort=likes" | grep -q '"available":true'
+
+  deploy-azure:
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    if: ${{ vars.AZURE_CLIENT_ID != '' && vars.AZURE_TENANT_ID != '' && vars.AZURE_SUBSCRIPTION_ID != '' && vars.AZURE_CONTAINER_APP_NAME != '' && vars.AZURE_RESOURCE_GROUP != '' }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Roll out pinned SHA image to Azure Container App
+        run: |
+          az containerapp update \
+            --name "${{ vars.AZURE_CONTAINER_APP_NAME }}" \
+            --resource-group "${{ vars.AZURE_RESOURCE_GROUP }}" \
+            --image "${{ needs.build-and-push.outputs.image_ref }}"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Verify live endpoints after rollout
+        run: node --experimental-strip-types tools/data-pipeline/src/smokeCheckLive.ts

@@ -15,7 +15,7 @@ COPY apps/api/package.json apps/api/package.json
 
 RUN pnpm install --frozen-lockfile --filter @skyra/api...
 
-# Copy only API + astro-core + precompiled Rust WASM + bundled astrometry indices (~55 MB).
+# Copy only API + astro-core + precompiled Rust WASM + bundled astrometry indices (~118 MiB).
 COPY packages/config packages/config
 COPY packages/astro-core packages/astro-core
 COPY packages/wasm-astrometry/pkg packages/wasm-astrometry/pkg

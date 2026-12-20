@@ -48,3 +48,21 @@ updates:
       # WorkManager 2.11+ raises minSdkVersion to 24, incompatible with Capacitor 7 (minSdk 23).
       - dependency-name: "androidx.work:work-runtime"
         versions: [">=2.11.0"]
+
+  - package-ecosystem: "cargo"
+    directory: "/packages/wasm-astrometry"
+    schedule:
+      interval: "weekly"
+    groups:
+      rust-wasm:
+        patterns:
+          - "*"
+
+  - package-ecosystem: "docker"
+    directory: "/apps/api"
+    schedule:
+      interval: "weekly"
+    groups:
+      api-docker:
+        patterns:
+          - "*"

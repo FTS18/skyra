@@ -1,0 +1,43 @@
+name: Live Production Smoke Check
+
+on:
+  schedule:
+    # Weekly Mondays 03:30 UTC to catch CDN CORS, chunk limit, API, or Azure regressions early.
+    - cron: "30 3 * * 1"
+  workflow_dispatch:
+    inputs:
+      skip_azure:
+        description: "Skip waking scale-to-zero Azure Container App"
+        type: boolean
+        default: false
+      all_parts:
+        description: "HEAD-check every star-pack chunk part"
+        type: boolean
+        default: true
+  workflow_call:
+    inputs:
+      skip_azure:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Run live smoke checks
+        run: |
+          ARGS=""
+          if [ "${{ inputs.skip_azure }}" = "true" ]; then
+            ARGS="$ARGS --skip-azure"
+          fi
+          if [ "${{ inputs.all_parts }}" != "false" ]; then
+            ARGS="$ARGS --all-parts"
+          fi
+          node --experimental-strip-types tools/data-pipeline/src/smokeCheckLive.ts $ARGS
