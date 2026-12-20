@@ -2012,7 +2012,7 @@ export function App() {
         status={plateSolver.status}
         solvedOn={plateSolver.solvedOn}
         cloudPayloadBytes={plateSolver.cloudPayloadBytes}
-        autoCloudFallback={plateSolver.autoCloudFallback}
+        solveMode={plateSolver.solveMode}
         photoName={plateSolver.photoName}
         isFits={plateSolver.isFits}
         sourceListInfo={plateSolver.sourceListInfo ?? null}
@@ -2061,7 +2061,7 @@ export function App() {
         onToggleDeepIndex={handleToggleDeepIndex}
         onDeepSearch={handleDeepSearch}
         onCloudSolve={plateSolver.retryWithCloudSolve}
-        onToggleAutoCloudFallback={plateSolver.toggleAutoCloudFallback}
+        onChangeSolveMode={plateSolver.changeSolveMode}
         onCheckPlanetsAtCurrentTime={handleCheckPlanetsAtCurrentTime}
         onJumpAndClose={handleJumpSolvedSky}
         onToggleOverlay={handleTogglePhotoOverlay}

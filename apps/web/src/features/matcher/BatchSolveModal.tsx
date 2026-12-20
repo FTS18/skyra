@@ -6,15 +6,18 @@ import {
   type OverlayDsoInput,
   type PlateSolveSolution
 } from "@skyra/astro-core";
-import { Check, Download, Files, Loader2, Upload, X } from "lucide-react";
+import { Check, Cloud, Download, Files, Loader2, Upload, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { decodeSourcePhoto, DEFAULT_DECODE_DIMENSION_PX } from "../../hooks/platePhotoDecode.ts";
+import { hasCloudSolverConfigured, type SolveExecutionMode } from "../../lib/apiClient.ts";
+import { prewarmCloudSolver, requestCloudPlateSolve } from "../../lib/cloudSolveClient.ts";
 import { getInstalledTychoPackIds, getPlatePackBaseUrl } from "../../lib/platePackStore.ts";
 import type { PlateSolverWorkerRequest, PlateSolverWorkerResponse } from "../../workers/plateSolverProtocol.ts";
 import { formatDecDms, formatRaHms, triggerTextDownload } from "./matcherUtils.ts";
 
 export interface BatchSolveModalProps {
   readonly open: boolean;
+  readonly solveMode?: SolveExecutionMode;
   readonly constellations: readonly OverlayConstellationInput[];
   readonly dsos: readonly OverlayDsoInput[];
   readonly onClose: () => void;
@@ -27,7 +30,15 @@ interface BatchRow {
   readonly file: File;
   readonly isFits: boolean;
   readonly status: BatchRowStatus;
+  readonly solvedOn: "local" | "cloud" | null;
   readonly solution: PlateSolveSolution | null;
+  readonly message: string | null;
+}
+
+interface BatchSolveOutcome {
+  readonly solution: PlateSolveSolution | null;
+  readonly solvedOn: "local" | "cloud" | null;
+  readonly status: BatchRowStatus;
   readonly message: string | null;
 }
 
@@ -57,26 +68,42 @@ function resolveUrls() {
   };
 }
 
-export function BatchSolveModal({ open, constellations, dsos, onClose }: BatchSolveModalProps) {
+export function BatchSolveModal({
+  open,
+  solveMode: initialSolveMode = "offline",
+  constellations,
+  dsos,
+  onClose
+}: BatchSolveModalProps) {
   const [rows, setRows] = useState<readonly BatchRow[]>([]);
   const [running, setRunning] = useState(false);
+  const [batchMode, setBatchMode] = useState<SolveExecutionMode>(() =>
+    initialSolveMode === "online" && hasCloudSolverConfigured() ? "online" : "offline"
+  );
   const inputRef = useRef<HTMLInputElement | null>(null);
   const cancelRef = useRef(false);
   const workerRef = useRef<Worker | null>(null);
 
   useEffect(() => {
-    if (!open) {
-      cancelRef.current = true;
-      workerRef.current?.terminate();
-      workerRef.current = null;
-      setRunning(false);
+    if (open) {
+      const next: SolveExecutionMode =
+        initialSolveMode === "online" && hasCloudSolverConfigured() ? "online" : "offline";
+      setBatchMode(next);
+      if (next === "online" && navigator.onLine) {
+        prewarmCloudSolver();
+      }
+      return () => {
+        cancelRef.current = true;
+        workerRef.current?.terminate();
+        workerRef.current = null;
+      };
     }
-    return () => {
-      cancelRef.current = true;
-      workerRef.current?.terminate();
-      workerRef.current = null;
-    };
-  }, [open]);
+    cancelRef.current = true;
+    workerRef.current?.terminate();
+    workerRef.current = null;
+    setRunning(false);
+    return undefined;
+  }, [initialSolveMode, open]);
 
   if (!open) return null;
 
@@ -90,68 +117,162 @@ export function BatchSolveModal({ open, constellations, dsos, onClose }: BatchSo
     return workerRef.current;
   };
 
-  const solveOneInWorker = (worker: Worker, file: File, reqId: number): Promise<{ readonly solution: PlateSolveSolution | null; readonly status: BatchRowStatus; readonly message: string | null }> =>
+  const runWorkerPass = (
+    worker: Worker,
+    decoded: Awaited<ReturnType<typeof decodeSourcePhoto>>,
+    reqId: number,
+    extractOnly: boolean
+  ): Promise<{
+    readonly extractedOnly: boolean;
+    readonly extraction: Extract<PlateSolverWorkerResponse, { readonly type: "SOLVE_RESULT" }>["extraction"] | null;
+    readonly solution: PlateSolveSolution | null;
+    readonly status: BatchRowStatus;
+    readonly message: string | null;
+  }> =>
     new Promise((resolve) => {
-      void decodeSourcePhoto(file, file.name, DEFAULT_DECODE_DIMENSION_PX)
-        .then((decoded) => {
-          const onMsg = (ev: MessageEvent<PlateSolverWorkerResponse>) => {
-            const msg = ev.data;
-            if (msg.type === "SOLVE_RESULT" && msg.requestId === reqId) {
-              worker.removeEventListener("message", onMsg);
-              if (decoded.isObjectUrl) URL.revokeObjectURL(decoded.previewUrl);
-              if (msg.outcome.ok) {
-                resolve({ solution: msg.outcome.solution, status: "solved", message: null });
-              } else {
-                resolve({ solution: null, status: "unmatched", message: msg.outcome.message });
-              }
-            } else if (msg.type === "WORKER_ERROR" && msg.requestId === reqId) {
-              worker.removeEventListener("message", onMsg);
-              if (decoded.isObjectUrl) URL.revokeObjectURL(decoded.previewUrl);
-              resolve({ solution: null, status: "error", message: msg.message });
-            }
-          };
-          worker.addEventListener("message", onMsg);
-          const urls = resolveUrls();
-          const rgbaBuffer = decoded.rgbaCopy.slice().buffer;
-          const linearLumBuffer = decoded.linearLumCopy ? decoded.linearLumCopy.slice().buffer : undefined;
-          const transfer: Transferable[] = linearLumBuffer ? [rgbaBuffer, linearLumBuffer] : [rgbaBuffer];
-          const req: PlateSolverWorkerRequest = {
-            type: "SOLVE_PHOTO",
-            requestId: reqId,
-            wideIndexUrl: urls.wideIndexUrl,
-            midIndexUrl: urls.midIndexUrl,
-            deepIndexUrl: urls.deepIndexUrl,
-            starsBinUrl: urls.starsBinUrl,
-            starNamesUrl: urls.starNamesUrl,
-            wasmUrl: urls.wasmUrl,
-            rgbaBuffer,
-            ...(linearLumBuffer ? { linearLumBuffer } : {}),
-            width: decoded.width,
-            height: decoded.height,
-            horizonMaskBottomPct: 0,
-            autoMaskHorizon: true,
-            excludeRects: [],
-            channelMode: "auto",
-            useDeepIndex: false,
-            packBaseUrl: getPlatePackBaseUrl(),
-            installedTychoPacks: getInstalledTychoPackIds(),
-            hintedVerticalFovDeg: decoded.exif?.estimatedVerticalFovDeg ?? null,
-            fovHintSource: decoded.exif?.estimatedVerticalFovDeg ? "exif" : "none",
-            parityMode: "both",
-            extraReferenceBodies: [],
-            constellations,
-            dsos
-          };
-          worker.postMessage(req, transfer);
-        })
-        .catch((err: unknown) => {
+      const onMsg = (ev: MessageEvent<PlateSolverWorkerResponse>) => {
+        const msg = ev.data;
+        if (msg.type === "SOLVE_RESULT" && msg.requestId === reqId) {
+          worker.removeEventListener("message", onMsg);
+          if (msg.extractedOnly) {
+            resolve({
+              extractedOnly: true,
+              extraction: msg.extraction,
+              solution: null,
+              status: "solving",
+              message: null
+            });
+            return;
+          }
+          if (msg.outcome.ok) {
+            resolve({
+              extractedOnly: false,
+              extraction: msg.extraction,
+              solution: msg.outcome.solution,
+              status: "solved",
+              message: null
+            });
+          } else {
+            resolve({
+              extractedOnly: false,
+              extraction: msg.extraction,
+              solution: null,
+              status: "unmatched",
+              message: msg.outcome.message
+            });
+          }
+        } else if (msg.type === "WORKER_ERROR" && msg.requestId === reqId) {
+          worker.removeEventListener("message", onMsg);
           resolve({
+            extractedOnly: false,
+            extraction: null,
             solution: null,
             status: "error",
-            message: err instanceof Error ? err.message : "Failed to decode file."
+            message: msg.message
           });
-        });
+        }
+      };
+      worker.addEventListener("message", onMsg);
+      const urls = resolveUrls();
+      const rgbaBuffer = decoded.rgbaCopy.slice().buffer;
+      const linearLumBuffer = decoded.linearLumCopy ? decoded.linearLumCopy.slice().buffer : undefined;
+      const transfer: Transferable[] = linearLumBuffer ? [rgbaBuffer, linearLumBuffer] : [rgbaBuffer];
+      const req: PlateSolverWorkerRequest = {
+        type: "SOLVE_PHOTO",
+        requestId: reqId,
+        wideIndexUrl: urls.wideIndexUrl,
+        midIndexUrl: urls.midIndexUrl,
+        deepIndexUrl: urls.deepIndexUrl,
+        starsBinUrl: urls.starsBinUrl,
+        starNamesUrl: urls.starNamesUrl,
+        wasmUrl: urls.wasmUrl,
+        rgbaBuffer,
+        ...(linearLumBuffer ? { linearLumBuffer } : {}),
+        width: decoded.width,
+        height: decoded.height,
+        horizonMaskBottomPct: 0,
+        autoMaskHorizon: true,
+        excludeRects: [],
+        channelMode: "auto",
+        extractOnly,
+        useDeepIndex: false,
+        packBaseUrl: getPlatePackBaseUrl(),
+        installedTychoPacks: getInstalledTychoPackIds(),
+        hintedVerticalFovDeg: decoded.exif?.estimatedVerticalFovDeg ?? null,
+        fovHintSource: decoded.exif?.estimatedVerticalFovDeg ? "exif" : "none",
+        parityMode: "both",
+        extraReferenceBodies: [],
+        constellations,
+        dsos
+      };
+      worker.postMessage(req, transfer);
     });
+
+  const solveOneFrame = async (
+    worker: Worker,
+    file: File,
+    reqId: number,
+    useOnline: boolean
+  ): Promise<BatchSolveOutcome> => {
+    let decoded: Awaited<ReturnType<typeof decodeSourcePhoto>> | null = null;
+    try {
+      decoded = await decodeSourcePhoto(file, file.name, DEFAULT_DECODE_DIMENSION_PX);
+      const first = await runWorkerPass(worker, decoded, reqId, useOnline);
+      if (!first.extractedOnly || !first.extraction) {
+        return {
+          solution: first.solution,
+          solvedOn: first.status === "solved" ? "local" : null,
+          status: first.status,
+          message: first.message
+        };
+      }
+      try {
+        const cloudRes = await requestCloudPlateSolve({
+          width: decoded.width,
+          height: decoded.height,
+          stars: first.extraction.stars,
+          hintedVerticalFovDeg: decoded.exif?.estimatedVerticalFovDeg ?? null,
+          fovHintSource: decoded.exif?.estimatedVerticalFovDeg ? "exif" : "none",
+          parityMode: "both"
+        });
+        if (cloudRes.outcome.ok) {
+          return {
+            solution: {
+              ...cloudRes.outcome.solution,
+              ...(cloudRes.indexSource ? { indexSource: cloudRes.indexSource } : {})
+            },
+            solvedOn: "cloud",
+            status: "solved",
+            message: null
+          };
+        }
+        return {
+          solution: null,
+          solvedOn: null,
+          status: "unmatched",
+          message: cloudRes.outcome.message
+        };
+      } catch {
+        // Gracefully fall back to local bundled/downloaded packs if cloud is unreachable.
+        const fallback = await runWorkerPass(worker, decoded, reqId + 100_000, false);
+        return {
+          solution: fallback.solution,
+          solvedOn: fallback.status === "solved" ? "local" : null,
+          status: fallback.status,
+          message: fallback.message
+        };
+      }
+    } catch (err: unknown) {
+      return {
+        solution: null,
+        solvedOn: null,
+        status: "error",
+        message: err instanceof Error ? err.message : "Failed to decode file."
+      };
+    } finally {
+      if (decoded?.isObjectUrl) URL.revokeObjectURL(decoded.previewUrl);
+    }
+  };
 
   const handleFiles = async (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
@@ -160,6 +281,7 @@ export function BatchSolveModal({ open, constellations, dsos, onClose }: BatchSo
       file,
       isFits: /\.(fit|fits|fts)$/i.test(file.name),
       status: "queued",
+      solvedOn: null,
       solution: null,
       message: null
     }));
@@ -167,16 +289,19 @@ export function BatchSolveModal({ open, constellations, dsos, onClose }: BatchSo
     cancelRef.current = false;
     setRunning(true);
     const worker = ensureWorker();
+    const useOnline = batchMode === "online" && hasCloudSolverConfigured() && navigator.onLine;
     const isCancelled = () => cancelRef.current;
     for (let i = 0; i < added.length; i += 1) {
       if (isCancelled()) break;
       const item = added[i];
       if (!item) continue;
       setRows((prev) => prev.map((r) => (r.id === item.id ? { ...r, status: "solving" } : r)));
-      const res = await solveOneInWorker(worker, item.file, Date.now() + i);
+      const res = await solveOneFrame(worker, item.file, Date.now() + i, useOnline);
       setRows((prev) =>
         prev.map((r) =>
-          r.id === item.id ? { ...r, status: res.status, solution: res.solution, message: res.message } : r
+          r.id === item.id
+            ? { ...r, status: res.status, solvedOn: res.solvedOn, solution: res.solution, message: res.message }
+            : r
         )
       );
     }
@@ -184,7 +309,7 @@ export function BatchSolveModal({ open, constellations, dsos, onClose }: BatchSo
   };
 
   const handleExportCsv = () => {
-    const lines = ["filename,status,ra_deg,dec_deg,fov_w_deg,fov_h_deg,scale_arcsec_px,inliers,rms_px,index"];
+    const lines = ["filename,status,solved_on,ra_deg,dec_deg,fov_w_deg,fov_h_deg,scale_arcsec_px,inliers,rms_px,index"];
     for (const r of rows) {
       if (r.solution) {
         const s = r.solution;
@@ -193,6 +318,7 @@ export function BatchSolveModal({ open, constellations, dsos, onClose }: BatchSo
           [
             JSON.stringify(r.file.name),
             "solved",
+            r.solvedOn ?? "local",
             raDeg.toFixed(6),
             s.centerDecDeg.toFixed(6),
             s.fovWidthDeg.toFixed(3),
@@ -204,7 +330,7 @@ export function BatchSolveModal({ open, constellations, dsos, onClose }: BatchSo
           ].join(",")
         );
       } else {
-        lines.push([JSON.stringify(r.file.name), r.status, "", "", "", "", "", "", "", ""].join(","));
+        lines.push([JSON.stringify(r.file.name), r.status, "", "", "", "", "", "", "", "", ""].join(","));
       }
     }
     triggerTextDownload("skyra_batch_wcs.csv", lines.join("\n"), "text/csv;charset=utf-8");
@@ -241,8 +367,10 @@ export function BatchSolveModal({ open, constellations, dsos, onClose }: BatchSo
               </h3>
               <p className="truncate text-[10.5px] text-(--skyra-text-muted)">
                 {rows.length > 0
-                  ? `${String(solvedCount)}/${String(rows.length)} solved locally`
-                  : "Queue multiple unlabeled frames to auto-generate WCS headers & summary CSV."}
+                  ? `${String(solvedCount)}/${String(rows.length)} solved (${batchMode === "online" ? "Cloud" : "Offline"})`
+                  : batchMode === "online"
+                    ? "Queue frames to solve via ~15 KB cloud star lists (0 MB downloads)."
+                    : "Queue multiple unlabeled frames to auto-generate WCS headers & summary CSV."}
               </p>
             </div>
           </div>
@@ -255,6 +383,28 @@ export function BatchSolveModal({ open, constellations, dsos, onClose }: BatchSo
             <X size={15} aria-hidden="true" />
           </button>
           <div className="order-3 flex w-full items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:order-2 sm:w-auto sm:pb-0">
+            {hasCloudSolverConfigured() && (
+              <div className="flex shrink-0 gap-0.5 rounded-lg bg-(--skyra-bg-canvas)/60 p-0.5">
+                {(["online", "offline"] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    disabled={running}
+                    aria-pressed={batchMode === m}
+                    onClick={() => {
+                      setBatchMode(m);
+                    }}
+                    className={`rounded-md px-2 py-1 text-[10px] font-medium whitespace-nowrap transition-colors disabled:opacity-50 ${
+                      batchMode === m
+                        ? "bg-(--skyra-accent)/20 text-(--skyra-accent)"
+                        : "text-(--skyra-text-muted) hover:text-(--skyra-text-primary)"
+                    }`}
+                  >
+                    {m === "online" ? "Online" : "Offline"}
+                  </button>
+                ))}
+              </div>
+            )}
             <input
               ref={inputRef}
               type="file"
@@ -310,6 +460,12 @@ export function BatchSolveModal({ open, constellations, dsos, onClose }: BatchSo
                         <Check size={12} className="shrink-0 text-emerald-300" aria-hidden="true" />
                       ) : null}
                       <span className="truncate font-medium text-(--skyra-text-primary)">{row.file.name}</span>
+                      {row.solvedOn === "cloud" && (
+                        <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-sky-400/18 px-1 py-0.5 text-[9px] font-medium text-sky-200">
+                          <Cloud size={9} strokeWidth={1.7} aria-hidden="true" />
+                          Cloud
+                        </span>
+                      )}
                     </div>
                     <div className="mt-0.5 text-[10px] tabular-nums text-(--skyra-text-muted)">
                       {row.solution

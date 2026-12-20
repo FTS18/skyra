@@ -17,11 +17,12 @@ import {
 } from "@skyra/astro-core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  getAutoCloudFallbackEnabled,
+  getSolverMode,
   hasCloudSolverConfigured,
-  setAutoCloudFallbackEnabled
+  setSolverMode,
+  type SolveExecutionMode
 } from "../lib/apiClient.ts";
-import { requestCloudPlateSolve } from "../lib/cloudSolveClient.ts";
+import { prewarmCloudSolver, requestCloudPlateSolve } from "../lib/cloudSolveClient.ts";
 import { getInstalledTychoPackIds, getPlatePackBaseUrl } from "../lib/platePackStore.ts";
 import type {
   PlateIndexSource,
@@ -52,7 +53,7 @@ export interface PlateSolverState {
   readonly status: PlateSolveStatus;
   readonly solvedOn: "local" | "cloud" | null;
   readonly cloudPayloadBytes: number | null;
-  readonly autoCloudFallback: boolean;
+  readonly solveMode: SolveExecutionMode;
   readonly indexReady: boolean;
   readonly indexQuadCount: number | null;
   readonly indexStarCount: number | null;
@@ -98,7 +99,7 @@ const INITIAL_STATE: PlateSolverState = {
   status: "idle",
   solvedOn: null,
   cloudPayloadBytes: null,
-  autoCloudFallback: getAutoCloudFallbackEnabled(),
+  solveMode: getSolverMode(),
   indexReady: false,
   indexQuadCount: null,
   indexStarCount: null,
@@ -180,6 +181,11 @@ function buildPlanetsForPhoto(
   return buildReferenceBodiesForTimestamp(timestampMs, obs);
 }
 
+function isOnlineSolveActive(mode: SolveExecutionMode): boolean {
+  if (mode !== "online" || !hasCloudSolverConfigured()) return false;
+  return typeof navigator === "undefined" || navigator.onLine;
+}
+
 interface SolveDispatchParams {
   readonly mode: PlateFovHintMode;
   readonly maskMode: HorizonMaskMode;
@@ -190,6 +196,7 @@ interface SolveDispatchParams {
   readonly deepSearch: boolean;
   readonly planetsTimestampMs: number | null;
   readonly maxDimPx: number;
+  readonly solveMode?: SolveExecutionMode;
 }
 
 export function usePlateSolver(options: UsePlateSolverOptions) {
@@ -201,10 +208,11 @@ export function usePlateSolver(options: UsePlateSolverOptions) {
   const activeRequestIdRef = useRef(0);
   const activeDecodeTokenRef = useRef(0);
   const autoRetriedHighResRef = useRef(false);
+  const forceLocalOnceRef = useRef(false);
   const cloudAbortRef = useRef<AbortController | null>(null);
   const stateRef = useRef(state);
   stateRef.current = state;
-  const dispatchSolveRef = useRef<((decoded: DecodedPhotoBuffer, params: SolveDispatchParams) => void) | null>(null);
+  const dispatchSolveRef = useRef<((decoded: DecodedPhotoBuffer, params: SolveDispatchParams, forceLocal?: boolean) => void) | null>(null);
 
   const runCloudSolve = useCallback(
     async (
@@ -282,6 +290,62 @@ export function usePlateSolver(options: UsePlateSolverOptions) {
           return;
         }
 
+        const cached = cachedPhotoRef.current;
+        const curr = stateRef.current;
+        if (
+          cached &&
+          !autoRetriedHighResRef.current &&
+          cached.naturalMaxDim >= HIGH_RES_RETRY_MIN_DIM_PX &&
+          curr.decodeMaxDimPx < HIGH_RES_DECODE_DIMENSION_PX
+        ) {
+          autoRetriedHighResRef.current = true;
+          const decodeToken = activeDecodeTokenRef.current;
+          void decodeSourcePhoto(cached.rawSource, cached.photoName, HIGH_RES_DECODE_DIMENSION_PX)
+            .then((hiDecoded) => {
+              if (decodeToken !== activeDecodeTokenRef.current) {
+                if (hiDecoded.isObjectUrl) URL.revokeObjectURL(hiDecoded.previewUrl);
+                return;
+              }
+              if (cachedPhotoRef.current?.isObjectUrl) {
+                URL.revokeObjectURL(cachedPhotoRef.current.previewUrl);
+              }
+              cachedPhotoRef.current = hiDecoded;
+              dispatchSolveRef.current?.(hiDecoded, {
+                mode: curr.hintedFovMode,
+                maskMode: curr.horizonMaskMode,
+                excludeRects: curr.excludeRects,
+                parityMode: curr.parityMode,
+                channelMode: curr.channelMode,
+                useDeepIndex: curr.useDeepIndex,
+                deepSearch: curr.deepSearch,
+                planetsTimestampMs: curr.planetsTimestampMs,
+                maxDimPx: HIGH_RES_DECODE_DIMENSION_PX,
+                solveMode: curr.solveMode
+              });
+            })
+            .catch(() => {
+              setState((prev) => ({
+                ...prev,
+                status: "unmatched",
+                solvedOn: null,
+                cloudPayloadBytes: cloudRes.payloadBytes,
+                indexSource: cloudRes.indexSource ?? prev.indexSource,
+                indexQuadCount: cloudRes.indexQuadCount ?? prev.indexQuadCount,
+                indexStarCount: cloudRes.indexStarCount ?? prev.indexStarCount,
+                extraction,
+                horizonMaskBottomPct: extraction.horizonMaskBottomPct ?? prev.horizonMaskBottomPct,
+                attemptedPacksCount: localAttemptedCount + (cloudRes.attemptedPacksCount ?? 0),
+                bestNearMissSource: cloudRes.bestNearMissSource ?? null,
+                bestNearMissScore: cloudRes.bestNearMissScore ?? null,
+                solution: null,
+                annotations: null,
+                failureReason: cloudRes.outcome.ok ? null : cloudRes.outcome.reason,
+                errorMessage: cloudRes.outcome.ok ? null : cloudRes.outcome.message
+              }));
+            });
+          return;
+        }
+
         const cloudBestScore = cloudRes.bestNearMissScore ?? null;
         const useLocalNearMiss =
           localBestScore !== null && (cloudBestScore === null || localBestScore > cloudBestScore);
@@ -305,6 +369,27 @@ export function usePlateSolver(options: UsePlateSolverOptions) {
         }));
       } catch (err: unknown) {
         if (controller.signal.aborted || requestId !== activeRequestIdRef.current) return;
+        const cached = cachedPhotoRef.current;
+        const curr = stateRef.current;
+        if (!forceLocalOnceRef.current && cached && curr.solveMode === "online") {
+          dispatchSolveRef.current?.(
+            cached,
+            {
+              mode: curr.hintedFovMode,
+              maskMode: curr.horizonMaskMode,
+              excludeRects: curr.excludeRects,
+              parityMode: curr.parityMode,
+              channelMode: curr.channelMode,
+              useDeepIndex: curr.useDeepIndex,
+              deepSearch: curr.deepSearch,
+              planetsTimestampMs: curr.planetsTimestampMs,
+              maxDimPx: curr.decodeMaxDimPx,
+              solveMode: "online"
+            },
+            true
+          );
+          return;
+        }
         const cloudErr = err instanceof Error ? err.message : "Cloud plate solve failed.";
         setState((prev) => ({
           ...prev,
@@ -318,7 +403,7 @@ export function usePlateSolver(options: UsePlateSolverOptions) {
           solution: null,
           annotations: null,
           failureReason: "no_pattern_match",
-          errorMessage: `Local & Cloud solve did not match (${cloudErr}).`
+          errorMessage: `Skyra Cloud unavailable (${cloudErr}).`
         }));
       } finally {
         if (cloudAbortRef.current === controller) cloudAbortRef.current = null;
@@ -361,6 +446,28 @@ export function usePlateSolver(options: UsePlateSolverOptions) {
         return;
       }
       if (msg.requestId !== activeRequestIdRef.current) return;
+
+      if (msg.extractedOnly) {
+        const curr = stateRef.current;
+        void runCloudSolve(
+          msg.extraction,
+          msg.requestId,
+          curr.width,
+          curr.height,
+          curr.resolvedFovHintDeg,
+          curr.fovHintSource,
+          curr.parityMode,
+          curr.useDeepIndex,
+          curr.deepSearch,
+          curr.planetsTimestampMs,
+          curr.exif,
+          false,
+          null,
+          null,
+          0
+        );
+        return;
+      }
 
       if (msg.outcome.ok) {
         const solution = msg.outcome.solution;
@@ -437,32 +544,6 @@ export function usePlateSolver(options: UsePlateSolverOptions) {
       }
 
       const { reason, message } = msg.outcome;
-      if (
-        curr.autoCloudFallback &&
-        hasCloudSolverConfigured() &&
-        msg.extraction.stars.length >= 5
-      ) {
-        const installedLocal = new Set(getInstalledTychoPackIds());
-        const missingFullTycho = !installedLocal.has("gaia_03") || !installedLocal.has("tycho_05");
-        void runCloudSolve(
-          msg.extraction,
-          msg.requestId,
-          curr.width,
-          curr.height,
-          curr.resolvedFovHintDeg,
-          curr.fovHintSource,
-          curr.parityMode,
-          curr.useDeepIndex,
-          curr.deepSearch,
-          curr.planetsTimestampMs,
-          curr.exif,
-          missingFullTycho,
-          msg.bestNearMissSource ?? null,
-          msg.bestNearMissScore ?? null,
-          msg.attemptedPacksCount ?? 0
-        );
-        return;
-      }
       setState((prev) => ({
         ...prev,
         status: "unmatched",
@@ -484,11 +565,14 @@ export function usePlateSolver(options: UsePlateSolverOptions) {
     });
     workerRef.current = worker;
     return worker;
-  }, []);
+  }, [runCloudSolve]);
 
   const dispatchSolve = useCallback(
-    (decoded: DecodedPhotoBuffer, params: SolveDispatchParams) => {
+    (decoded: DecodedPhotoBuffer, params: SolveDispatchParams, forceLocal = false) => {
       cloudAbortRef.current?.abort();
+      forceLocalOnceRef.current = forceLocal;
+      const effectiveMode = params.solveMode ?? stateRef.current.solveMode;
+      const runOnline = !forceLocal && isOnlineSolveActive(effectiveMode);
       const worker = ensureWorker();
       const requestId = activeRequestIdRef.current + 1;
       activeRequestIdRef.current = requestId;
@@ -502,6 +586,7 @@ export function usePlateSolver(options: UsePlateSolverOptions) {
         status: "extracting",
         solvedOn: null,
         cloudPayloadBytes: null,
+        solveMode: effectiveMode,
         photoName: decoded.photoName,
         isFits: decoded.isFits,
         previewUrl: decoded.previewUrl,
@@ -551,6 +636,7 @@ export function usePlateSolver(options: UsePlateSolverOptions) {
         autoMaskHorizon,
         excludeRects: params.excludeRects,
         channelMode: params.channelMode,
+        extractOnly: runOnline,
         useDeepIndex: params.useDeepIndex,
         deepSearch: params.deepSearch,
         packBaseUrl: getPlatePackBaseUrl(),
@@ -570,6 +656,10 @@ export function usePlateSolver(options: UsePlateSolverOptions) {
   dispatchSolveRef.current = dispatchSolve;
 
   const warmIndex = useCallback(() => {
+    if (isOnlineSolveActive(stateRef.current.solveMode)) {
+      prewarmCloudSolver();
+      return;
+    }
     const worker = ensureWorker();
     const urls = resolveCatalogUrls();
     const req: PlateSolverWorkerRequest = {
@@ -657,7 +747,7 @@ export function usePlateSolver(options: UsePlateSolverOptions) {
   );
 
   const retryCurrent = useCallback(
-    (patch: Partial<SolveDispatchParams>) => {
+    (patch: Partial<SolveDispatchParams>, forceLocal = false) => {
       const cached = cachedPhotoRef.current;
       const curr = stateRef.current;
       const next: SolveDispatchParams = {
@@ -669,7 +759,8 @@ export function usePlateSolver(options: UsePlateSolverOptions) {
         useDeepIndex: patch.useDeepIndex ?? curr.useDeepIndex,
         deepSearch: patch.deepSearch ?? curr.deepSearch,
         planetsTimestampMs: patch.planetsTimestampMs !== undefined ? patch.planetsTimestampMs : curr.planetsTimestampMs,
-        maxDimPx: patch.maxDimPx ?? curr.decodeMaxDimPx
+        maxDimPx: patch.maxDimPx ?? curr.decodeMaxDimPx,
+        solveMode: patch.solveMode ?? curr.solveMode
       };
       if (!cached) {
         setState((prev) => ({
@@ -682,11 +773,12 @@ export function usePlateSolver(options: UsePlateSolverOptions) {
           channelMode: next.channelMode,
           useDeepIndex: next.useDeepIndex,
           deepSearch: next.deepSearch,
-          planetsTimestampMs: next.planetsTimestampMs
+          planetsTimestampMs: next.planetsTimestampMs,
+          solveMode: next.solveMode ?? prev.solveMode
         }));
         return;
       }
-      dispatchSolve(cached, next);
+      dispatchSolve(cached, next, forceLocal);
     },
     [dispatchSolve]
   );
@@ -740,7 +832,7 @@ export function usePlateSolver(options: UsePlateSolverOptions) {
           previewUrl = canvas.toDataURL("image/png");
         }
         cloudAbortRef.current?.abort();
-      const worker = ensureWorker();
+        forceLocalOnceRef.current = false;
         const requestId = activeRequestIdRef.current + 1;
         activeRequestIdRef.current = requestId;
         const img = new Image();
@@ -748,9 +840,11 @@ export function usePlateSolver(options: UsePlateSolverOptions) {
         await img.decode().catch(() => undefined);
         if (decodeToken !== activeDecodeTokenRef.current) return;
         const { deg: resolvedHint, source: fovHintSource } = resolveFovHint(fovMode, null);
+        const currMode = stateRef.current.solveMode;
+        const runOnline = isOnlineSolveActive(currMode);
         setState((prev) => ({
           ...prev,
-          status: "solving",
+          status: runOnline ? "cloud-solving" : "solving",
           photoName: file.name,
           isFits: false,
           sourceListInfo: { payloadBytes: file.size, format: parsed.format, inferredDimensions: parsed.inferredDimensions },
@@ -772,6 +866,27 @@ export function usePlateSolver(options: UsePlateSolverOptions) {
           failureReason: null,
           errorMessage: null
         }));
+        if (runOnline) {
+          void runCloudSolve(
+            parsed.extraction,
+            requestId,
+            width,
+            height,
+            resolvedHint,
+            fovHintSource,
+            stateRef.current.parityMode,
+            false,
+            false,
+            null,
+            null,
+            false,
+            null,
+            null,
+            0
+          );
+          return;
+        }
+        const worker = ensureWorker();
         const urls = resolveCatalogUrls();
         const emptyBuf = new ArrayBuffer(0);
         const req: PlateSolverWorkerRequest = {
@@ -811,7 +926,7 @@ export function usePlateSolver(options: UsePlateSolverOptions) {
         }));
       }
     },
-    [ensureWorker]
+    [ensureWorker, runCloudSolve]
   );
 
   const retryWithFovHint = useCallback((mode: PlateFovHintMode) => {
@@ -878,10 +993,26 @@ export function usePlateSolver(options: UsePlateSolverOptions) {
     );
   }, [runCloudSolve]);
 
-  const toggleAutoCloudFallback = useCallback((enabled: boolean) => {
-    setAutoCloudFallbackEnabled(enabled);
-    setState((prev) => ({ ...prev, autoCloudFallback: enabled }));
-  }, []);
+  const changeSolveMode = useCallback((mode: SolveExecutionMode) => {
+    const nextMode: SolveExecutionMode =
+      mode === "online" && !hasCloudSolverConfigured() ? "offline" : mode;
+    setSolverMode(nextMode);
+    setState((prev) => ({ ...prev, solveMode: nextMode }));
+    if (nextMode === "offline") {
+      const worker = ensureWorker();
+      const urls = resolveCatalogUrls();
+      worker.postMessage({
+        type: "WARM_INDEX",
+        wideIndexUrl: urls.wideIndexUrl,
+        starsBinUrl: urls.starsBinUrl,
+        starNamesUrl: urls.starNamesUrl,
+        wasmUrl: urls.wasmUrl
+      } satisfies PlateSolverWorkerRequest);
+    }
+    if (cachedPhotoRef.current) {
+      retryCurrent({ solveMode: nextMode }, nextMode === "offline");
+    }
+  }, [ensureWorker, retryCurrent]);
 
   const invalidateExternalPacks = useCallback(() => {
     workerRef.current?.postMessage({ type: "INVALIDATE_PACKS" } satisfies PlateSolverWorkerRequest);
@@ -899,7 +1030,7 @@ export function usePlateSolver(options: UsePlateSolverOptions) {
     cachedPhotoRef.current = null;
     setState((curr) => ({
       ...INITIAL_STATE,
-      autoCloudFallback: curr.autoCloudFallback,
+      solveMode: curr.solveMode,
       indexReady: curr.indexReady,
       indexQuadCount: curr.indexQuadCount,
       indexStarCount: curr.indexStarCount,
@@ -934,7 +1065,7 @@ export function usePlateSolver(options: UsePlateSolverOptions) {
     retryWithDeepIndex,
     retryWithDeepSearch,
     retryWithCloudSolve,
-    toggleAutoCloudFallback,
+    changeSolveMode,
     retryWithPlanetsTimestamp,
     invalidateExternalPacks,
     clearPhoto

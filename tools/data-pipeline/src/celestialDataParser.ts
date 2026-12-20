@@ -102,7 +102,7 @@ interface GeoJsonCollection {
 }
 
 const MAX_DSO_MAGNITUDE = 10.5;
-const MAX_OPENNGC_DSO_MAGNITUDE = 11.8;
+const MAX_OPENNGC_DSO_MAGNITUDE = 12.8;
 
 function parseSexagesimalHours(raw: string): number {
   const parts = raw.trim().split(":");
@@ -340,8 +340,8 @@ export function compileDsos(
   ingest(catalogJson);
   ingest(brightJson);
 
-  // Backfill all 110 Messier objects and bright OpenNGC galaxies/nebulae/clusters (V <= 11.8)
-  // so Virgo Cluster galaxies (e.g. M87, M86, M84, NGC 4478) identify accurately and aren't flagged as transients.
+  // Backfill all 110 Messier objects and bright OpenNGC galaxies/nebulae/clusters (V <= 12.8)
+  // so Virgo/Coma/Leo cluster galaxies identify accurately and aren't flagged as transients.
   if (openNgcCsv) {
     const existingKeys = new Set<string>();
     for (const entry of byId.values()) {

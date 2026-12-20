@@ -41,6 +41,10 @@ const GAIA_TIERS: readonly QuadScaleTierConfig[] = [
   { name: "g03a", healpixOrder: 8, maxPerCell: 2, maxMagnitude: 14.0, minDiamDeg: 0.14, maxDiamDeg: 0.32, maxQuadsPerStar: 3, passes: 3 },
   { name: "g03b", healpixOrder: 7, maxPerCell: 3, maxMagnitude: 13.2, minDiamDeg: 0.26, maxDiamDeg: 0.55, maxQuadsPerStar: 3, passes: 3 }
 ];
+const GAIA_ULTRA_TIERS: readonly QuadScaleTierConfig[] = [
+  { name: "g015a", healpixOrder: 9, maxPerCell: 2, maxMagnitude: 14.5, minDiamDeg: 0.08, maxDiamDeg: 0.18, maxQuadsPerStar: 3, passes: 3 },
+  { name: "g015b", healpixOrder: 8, maxPerCell: 3, maxMagnitude: 13.8, minDiamDeg: 0.16, maxDiamDeg: 0.28, maxQuadsPerStar: 3, passes: 3 }
+];
 
 interface PackManifestEntry {
   readonly id: string;
@@ -52,6 +56,7 @@ interface PackManifestEntry {
   readonly quadCount: number;
   readonly byteSize: number;
   readonly sha256: string;
+  readonly cloudOnly?: boolean;
 }
 
 function parseArg(prefix: string): string | null {
@@ -237,17 +242,24 @@ async function main(): Promise<void> {
   const fetchTap = process.argv.includes("--fetch-tap");
   const cacheDir = path.resolve(parseArg("--cache-dir=") ?? ".cache/gaia");
   const outDir = path.resolve(parseArg("--out=") ?? "dist/tycho-packs");
-  const magLimit = Math.min(14.5, Math.max(12.0, Number(parseArg("--mag=") ?? "13.5")));
+  const profile = parseArg("--profile=") === "ultra" ? "ultra" : "standard";
+  const isUltra = profile === "ultra";
+  const packId = isUltra ? "gaia_015" : GAIA_PACK_ID;
+  const packFilename = isUltra ? "plate_index_gaia_015.bin" : GAIA_PACK_FILENAME;
+  const packLabel = isUltra ? "Gaia DR3 Ultra Sub-Deg (Cloud)" : "Gaia DR3 Deep Sub-Deg";
+  const packFovRange = isUltra ? "0.08°–0.28°" : "0.14°–0.55°";
+  const tiers = isUltra ? GAIA_ULTRA_TIERS : GAIA_TIERS;
+  const magLimit = Math.min(isUltra ? 15.0 : 14.5, Math.max(12.0, Number(parseArg("--mag=") ?? (isUltra ? "14.5" : "13.5"))));
   const sliceDeg = Math.max(5, Math.min(45, Number(parseArg("--slice-deg=") ?? "15")));
 
   if (!inputPath && !fetchTap) {
     process.stdout.write(
       [
         "Usage:",
-        "  pnpm --filter @skyra/data-pipeline build:gaia-pack -- --input=/path/to/gaia_csv_dir [--out=dist/tycho-packs] [--mag=13.5]",
-        "  pnpm --filter @skyra/data-pipeline build:gaia-pack -- --fetch-tap [--cache-dir=.cache/gaia] [--out=dist/tycho-packs] [--mag=13.5] [--slice-deg=15]",
+        "  pnpm --filter @skyra/data-pipeline build:gaia-pack -- --input=/path/to/gaia_csv_dir [--out=dist/tycho-packs] [--mag=13.5] [--profile=standard|ultra]",
+        "  pnpm --filter @skyra/data-pipeline build:gaia-pack -- --fetch-tap [--cache-dir=.cache/gaia] [--out=dist/tycho-packs] [--mag=13.5] [--slice-deg=15] [--profile=standard|ultra]",
         "",
-        "Produces compact SKQI v2 plate_index_gaia_03.bin (12 bytes/star octahedral int32) and updates manifest.json."
+        "Produces compact SKQI v2 plate_index_gaia_03.bin (standard, 0.14°-0.55°) or plate_index_gaia_015.bin (ultra, 0.08°-0.28°, cloudOnly)."
       ].join("\n") + "\n"
     );
     return;
@@ -288,32 +300,33 @@ async function main(): Promise<void> {
   process.stdout.write(`[gaia] Total=${String(totalParsed)}, compacted=${String(compacted.length)} uniform stars\n`);
 
   const t0 = performance.now();
-  const index = buildMultiPassQuadIndex(compacted, GAIA_TIERS, false);
+  const index = buildMultiPassQuadIndex(compacted, tiers, false);
   const ab = encodeBinaryQuadIndex(index, { compact: true });
   const buf = Buffer.from(ab);
   mkdirSync(outDir, { recursive: true });
-  const outPath = path.join(outDir, GAIA_PACK_FILENAME);
+  const outPath = path.join(outDir, packFilename);
   writeFileSync(outPath, buf);
   const sha256 = createHash("sha256").update(buf).digest("hex");
   const mb = (buf.byteLength / (1024 * 1024)).toFixed(2);
   process.stdout.write(
-    `[gaia] ${GAIA_PACK_FILENAME}: ${String(index.stars.length)} stars, ${String(index.quadCount)} quads, ${mb} MB SKQI v2 (${String(Math.round(performance.now() - t0))} ms)\n`
+    `[gaia] ${packFilename}: ${String(index.stars.length)} stars, ${String(index.quadCount)} quads, ${mb} MB SKQI v2 (${String(Math.round(performance.now() - t0))} ms)\n`
   );
 
   const manifestPath = path.join(outDir, "manifest.json");
   const merged = readExistingManifestPacks(manifestPath);
-  merged.set(GAIA_PACK_ID, {
-    id: GAIA_PACK_ID,
-    filename: GAIA_PACK_FILENAME,
-    label: "Gaia DR3 Deep Sub-Deg",
-    fovRangeDeg: "0.14°–0.55°",
+  merged.set(packId, {
+    id: packId,
+    filename: packFilename,
+    label: packLabel,
+    fovRangeDeg: packFovRange,
     magLimit,
     starCount: index.stars.length,
     quadCount: index.quadCount,
     byteSize: buf.byteLength,
-    sha256
+    sha256,
+    ...(isUltra ? { cloudOnly: true } : {})
   });
-  const orderedIds = ["tycho_20", "tycho_10", "tycho_05", "gaia_03"];
+  const orderedIds = ["tycho_20", "tycho_10", "tycho_05", "gaia_03", "gaia_015"];
   const packs = orderedIds.map((id) => merged.get(id)).filter((p): p is PackManifestEntry => p !== undefined);
   const manifest = {
     version: 1,

@@ -28,7 +28,7 @@ import {
   SquareDashedMousePointer,
   Trash2
 } from "lucide-react";
-import { hasCloudSolverConfigured } from "../../lib/apiClient.ts";
+import { hasCloudSolverConfigured, type SolveExecutionMode } from "../../lib/apiClient.ts";
 import type { PlateIndexSource } from "../../workers/plateSolverProtocol.ts";
 import type { HorizonMaskMode, PlateFovHintMode, PlateSolveStatus } from "../../hooks/usePlateSolver.ts";
 import type { SearchableTarget } from "../sky-hud/SearchPanel.tsx";
@@ -54,7 +54,7 @@ export interface MatcherDiagnosticsSidebarProps {
   readonly status: PlateSolveStatus;
   readonly solvedOn?: "local" | "cloud" | null;
   readonly cloudPayloadBytes?: number | null;
-  readonly autoCloudFallback?: boolean;
+  readonly solveMode?: SolveExecutionMode;
   readonly photoName: string;
   readonly isFits: boolean;
   readonly imageElement: HTMLImageElement | null;
@@ -96,7 +96,7 @@ export interface MatcherDiagnosticsSidebarProps {
   readonly onToggleDeepIndex: () => void;
   readonly onDeepSearch?: () => void;
   readonly onCloudSolve?: () => void;
-  readonly onToggleAutoCloudFallback?: (enabled: boolean) => void;
+  readonly onChangeSolveMode?: (mode: SolveExecutionMode) => void;
   readonly onCheckPlanetsAtCurrentTime: () => void;
   readonly onJumpAndClose: () => void;
   readonly onToggleOverlay: () => void;
@@ -137,7 +137,7 @@ export function MatcherDiagnosticsSidebar(props: MatcherDiagnosticsSidebarProps)
     status,
     solvedOn = null,
     cloudPayloadBytes = null,
-    autoCloudFallback = true,
+    solveMode = "offline",
     photoName,
     isFits,
     imageElement,
@@ -179,7 +179,7 @@ export function MatcherDiagnosticsSidebar(props: MatcherDiagnosticsSidebarProps)
     onToggleDeepIndex,
     onDeepSearch,
     onCloudSolve,
-    onToggleAutoCloudFallback,
+    onChangeSolveMode,
     onCheckPlanetsAtCurrentTime,
     onJumpAndClose,
     onToggleOverlay,
@@ -400,6 +400,46 @@ export function MatcherDiagnosticsSidebar(props: MatcherDiagnosticsSidebarProps)
           </div>
         </div>
 
+        {hasCloudSolverConfigured() && onChangeSolveMode && (
+          <div className="mt-2 flex items-center justify-between gap-2 text-[10.5px]">
+            <span className="text-(--skyra-text-muted)">Solve Engine</span>
+            <div className="flex gap-0.5 rounded-md bg-(--skyra-bg-canvas)/55 p-0.5">
+              {(
+                [
+                  {
+                    id: "online",
+                    label: "Online",
+                    tip: "Default: extract star coordinates locally (photo stays on device) and solve via Skyra Cloud across 0.14°–80° with 0 MB downloads"
+                  },
+                  {
+                    id: "offline",
+                    label: "Offline",
+                    tip: "Solve locally in your browser using bundled catalogs and any downloaded Offline Packs"
+                  }
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  disabled={isBusy}
+                  aria-pressed={solveMode === opt.id}
+                  onClick={() => {
+                    onChangeSolveMode(opt.id);
+                  }}
+                  data-tip={opt.tip}
+                  className={`rounded px-1.5 py-0.5 text-[9.5px] font-medium transition-colors disabled:opacity-50 ${
+                    solveMode === opt.id
+                      ? "bg-(--skyra-accent)/20 text-(--skyra-accent)"
+                      : "text-(--skyra-text-muted) hover:text-(--skyra-text-primary)"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
         {!exif?.dateTimeMs && (
           <div className="mt-2 flex items-center justify-between gap-2 text-[10.5px]">
             <span className="text-(--skyra-text-muted)">Urban Planets Helper</span>
@@ -428,7 +468,9 @@ export function MatcherDiagnosticsSidebar(props: MatcherDiagnosticsSidebarProps)
             <span>{SOLVER_STAGE_LABELS[status]}</span>
           </div>
           <p className="mt-1 text-[11px] text-(--skyra-text-muted)">
-            Running purely in a background Web Worker — your sky view remains interactive.
+            {status === "cloud-solving"
+              ? "Matching ~15 KB extracted star pattern on Skyra Cloud (photo stays on device)."
+              : "Running purely in a background Web Worker — your sky view remains interactive."}
           </p>
         </div>
       )}
@@ -633,25 +675,27 @@ export function MatcherDiagnosticsSidebar(props: MatcherDiagnosticsSidebarProps)
           </p>
           {status === "unmatched" && (
             <div className="mt-2 flex flex-wrap gap-1.5">
-              <button
-                type="button"
-                disabled={isBusy}
-                onClick={onToggleDeepIndex}
-                data-tip="Prioritize bundled Deep 118k HYG KD-tree (or installed Tycho-2/Gaia pack) for narrowfield shots (0.14°–5°)"
-                className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition-colors disabled:opacity-50 ${
-                  useDeepIndex
-                    ? "bg-(--skyra-accent)/20 text-(--skyra-accent)"
-                    : "bg-(--skyra-surface-hover)/60 text-(--skyra-text-primary) hover:bg-(--skyra-surface-hover)"
-                }`}
-              >
-                {useDeepIndex ? "Deep Priority On (All Cascaded)" : "Try Deep 118k First"}
-              </button>
+              {solveMode !== "online" && (
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={onToggleDeepIndex}
+                  data-tip="Prioritize bundled Deep 118k HYG KD-tree (or installed Tycho-2/Gaia pack) for narrowfield shots (0.14°–5°)"
+                  className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition-colors disabled:opacity-50 ${
+                    useDeepIndex
+                      ? "bg-(--skyra-accent)/20 text-(--skyra-accent)"
+                      : "bg-(--skyra-surface-hover)/60 text-(--skyra-text-primary) hover:bg-(--skyra-surface-hover)"
+                  }`}
+                >
+                  {useDeepIndex ? "Deep Priority On (All Cascaded)" : "Try Deep 118k First"}
+                </button>
+              )}
               {onDeepSearch && (
                 <button
                   type="button"
                   disabled={isBusy}
                   onClick={onDeepSearch}
-                  data-tip="Retry with top 96 stars, 3x more quads, looser hash tolerance, and a 35s budget for difficult urban or cropped shots"
+                  data-tip="Retry with top 96 stars, 3x more quads, looser hash tolerance, and extended search budget for difficult urban or cropped shots"
                   className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition-colors disabled:opacity-50 ${
                     deepSearch
                       ? "bg-amber-500/20 text-amber-200"
@@ -661,7 +705,7 @@ export function MatcherDiagnosticsSidebar(props: MatcherDiagnosticsSidebarProps)
                   {deepSearch ? "Re-run Deep Search (35s)" : "Deep Search (35s)"}
                 </button>
               )}
-              {onCloudSolve && hasCloudSolverConfigured() && extraction && extraction.stars.length >= 5 && (
+              {solveMode === "offline" && onCloudSolve && hasCloudSolverConfigured() && extraction && extraction.stars.length >= 5 && (
                 <button
                   type="button"
                   disabled={isBusy}
@@ -670,7 +714,20 @@ export function MatcherDiagnosticsSidebar(props: MatcherDiagnosticsSidebarProps)
                   className="inline-flex items-center gap-1 rounded-lg bg-sky-500/20 px-2.5 py-1 text-[11px] font-medium text-sky-200 transition-colors hover:bg-sky-500/30 disabled:opacity-50"
                 >
                   <Cloud size={12} strokeWidth={1.6} aria-hidden="true" />
-                  Cloud Solve (~20 KB)
+                  Solve Online (~20 KB)
+                </button>
+              )}
+              {solveMode === "online" && onChangeSolveMode && (
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => {
+                    onChangeSolveMode("offline");
+                  }}
+                  data-tip="Switch to local browser catalogs / downloaded Offline Packs"
+                  className="rounded-lg bg-(--skyra-surface-hover)/60 px-2.5 py-1 text-[11px] font-medium text-(--skyra-text-primary) transition-colors hover:bg-(--skyra-surface-hover) disabled:opacity-50"
+                >
+                  Try Offline Engine
                 </button>
               )}
             </div>
@@ -766,8 +823,7 @@ export function MatcherDiagnosticsSidebar(props: MatcherDiagnosticsSidebarProps)
       )}
 
       <TelescopePacksSection
-        autoCloudFallback={autoCloudFallback}
-        {...(onToggleAutoCloudFallback ? { onToggleAutoCloudFallback } : {})}
+        solveMode={solveMode}
         {...(onPacksChanged ? { onPacksChanged } : {})}
       />
 

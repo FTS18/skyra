@@ -49,10 +49,32 @@ export interface CloudSolveResult {
 
 const CLOUD_SOLVE_TIMEOUT_MS = 45_000;
 const CLOUD_STATUS_TIMEOUT_MS = 6_000;
+const CLOUD_PREWARM_TIMEOUT_MS = 15_000;
+const CLOUD_PREWARM_COOLDOWN_MS = 90_000;
 const MAX_UPLOADED_STARS = 640;
+
+let lastPrewarmAtMs = 0;
 
 function resolveEndpoint(base: string, route: string): string {
   return base.length > 0 ? `${base}${route}` : route;
+}
+
+/**
+ * Fires a throttled, non-blocking /health ping when opening the solver in Online mode
+ * so a scaled-to-zero Azure container wakes up while the user picks a photo.
+ */
+export function prewarmCloudSolver(): void {
+  const base = getCloudApiBaseUrl();
+  if (base === null) return;
+  if (typeof navigator !== "undefined" && !navigator.onLine) return;
+  const now = Date.now();
+  if (now - lastPrewarmAtMs < CLOUD_PREWARM_COOLDOWN_MS) return;
+  lastPrewarmAtMs = now;
+  void fetch(resolveEndpoint(base, "/health"), {
+    method: "GET",
+    cache: "no-store",
+    signal: AbortSignal.timeout(CLOUD_PREWARM_TIMEOUT_MS)
+  }).catch(() => undefined);
 }
 
 export async function fetchCloudSolverStatus(

@@ -31,6 +31,7 @@ import {
   X
 } from "lucide-react";
 import { useEffect, useRef, useState, type DragEvent } from "react";
+import { hasCloudSolverConfigured, type SolveExecutionMode } from "../../lib/apiClient.ts";
 import type { PlateIndexSource } from "../../workers/plateSolverProtocol.ts";
 import type { HorizonMaskMode, PlateFovHintMode, PlateSolveStatus } from "../../hooks/usePlateSolver.ts";
 import type { SearchableTarget } from "../sky-hud/SearchPanel.tsx";
@@ -54,7 +55,7 @@ export interface SkyPhotoMatcherModalProps {
   readonly status: PlateSolveStatus;
   readonly solvedOn?: "local" | "cloud" | null;
   readonly cloudPayloadBytes?: number | null;
-  readonly autoCloudFallback?: boolean;
+  readonly solveMode?: SolveExecutionMode;
   readonly photoName: string | null;
   readonly isFits: boolean;
   readonly sourceListInfo?: { readonly payloadBytes: number; readonly format: "csv" | "json"; readonly inferredDimensions: boolean } | null;
@@ -99,7 +100,7 @@ export interface SkyPhotoMatcherModalProps {
   readonly onToggleDeepIndex: () => void;
   readonly onDeepSearch?: () => void;
   readonly onCloudSolve?: () => void;
-  readonly onToggleAutoCloudFallback?: (enabled: boolean) => void;
+  readonly onChangeSolveMode?: (mode: SolveExecutionMode) => void;
   readonly onCheckPlanetsAtCurrentTime: () => void;
   readonly onJumpAndClose: () => void;
   readonly onToggleOverlay: () => void;
@@ -143,7 +144,7 @@ export function SkyPhotoMatcherModal(props: SkyPhotoMatcherModalProps) {
     status,
     solvedOn = null,
     cloudPayloadBytes = null,
-    autoCloudFallback = true,
+    solveMode = "offline",
     photoName,
     isFits,
     sourceListInfo = null,
@@ -188,7 +189,7 @@ export function SkyPhotoMatcherModal(props: SkyPhotoMatcherModalProps) {
     onToggleDeepIndex,
     onDeepSearch,
     onCloudSolve,
-    onToggleAutoCloudFallback,
+    onChangeSolveMode,
     onCheckPlanetsAtCurrentTime,
     onJumpAndClose,
     onToggleOverlay,
@@ -290,7 +291,9 @@ export function SkyPhotoMatcherModal(props: SkyPhotoMatcherModalProps) {
               </h2>
               <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] leading-tight text-(--skyra-text-muted)">
                 <span className="truncate">
-                  {solvedOn === "cloud" ? "Cloud Astrometry Engine" : "Offline Astrometry Engine"}
+                  {solvedOn === "cloud" || (solveMode === "online" && hasCloudSolverConfigured() && solvedOn !== "local")
+                    ? "Cloud Astrometry Engine"
+                    : "Offline Astrometry Engine"}
                 </span>
                 <span aria-hidden="true">·</span>
                 <span className="truncate tabular-nums">
@@ -301,12 +304,16 @@ export function SkyPhotoMatcherModal(props: SkyPhotoMatcherModalProps) {
                         ? `Best near-miss: ${formatIndexSourceLabel(bestNearMissSource)} (score ${String(Math.round(bestNearMissScore))})`
                         : attemptedPacksCount > 1
                           ? `Checked ${String(attemptedPacksCount)} KD-tree packs`
-                          : indexReady && indexQuadCount
-                            ? `${formatIndexSourceLabel(indexSource)} KD-tree · ${indexQuadCount.toLocaleString()} quads`
-                            : "Pre-built KD-tree index"
-                      : indexReady && indexQuadCount
-                        ? `${formatIndexSourceLabel(indexSource)} KD-tree · ${indexQuadCount.toLocaleString()} quads`
-                        : "Pre-built KD-tree index"}
+                          : solveMode === "online" && hasCloudSolverConfigured()
+                            ? "0.14°–80° · 0 MB downloads"
+                            : indexReady && indexQuadCount
+                              ? `${formatIndexSourceLabel(indexSource)} KD-tree · ${indexQuadCount.toLocaleString()} quads`
+                              : "Pre-built KD-tree index"
+                      : solveMode === "online" && hasCloudSolverConfigured()
+                        ? "0.14°–80° · 0 MB downloads"
+                        : indexReady && indexQuadCount
+                          ? `${formatIndexSourceLabel(indexSource)} KD-tree · ${indexQuadCount.toLocaleString()} quads`
+                          : "Pre-built KD-tree index"}
                 </span>
               </div>
             </div>
@@ -540,7 +547,7 @@ export function SkyPhotoMatcherModal(props: SkyPhotoMatcherModalProps) {
                 status={status}
                 solvedOn={solvedOn}
                 cloudPayloadBytes={cloudPayloadBytes}
-                autoCloudFallback={autoCloudFallback}
+                solveMode={solveMode}
                 photoName={photoName ?? "skyra-photo"}
                 isFits={isFits}
                 imageElement={imageElement}
@@ -588,7 +595,7 @@ export function SkyPhotoMatcherModal(props: SkyPhotoMatcherModalProps) {
                 onToggleDeepIndex={onToggleDeepIndex}
                 {...(onDeepSearch ? { onDeepSearch } : {})}
                 {...(onCloudSolve ? { onCloudSolve } : {})}
-                {...(onToggleAutoCloudFallback ? { onToggleAutoCloudFallback } : {})}
+                {...(onChangeSolveMode ? { onChangeSolveMode } : {})}
                 onCheckPlanetsAtCurrentTime={onCheckPlanetsAtCurrentTime}
                 onJumpAndClose={onJumpAndClose}
                 onToggleOverlay={onToggleOverlay}
@@ -621,6 +628,7 @@ export function SkyPhotoMatcherModal(props: SkyPhotoMatcherModalProps) {
       </HudPanel>
       <BatchSolveModal
         open={batchOpen}
+        solveMode={solveMode}
         constellations={constellations}
         dsos={dsos}
         onClose={() => {

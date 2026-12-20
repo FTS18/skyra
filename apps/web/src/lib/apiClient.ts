@@ -4,8 +4,10 @@ const NORMALIZED_BASE =
     ? configuredBase.replace(/\/+$/, "")
     : "";
 
+export type SolveExecutionMode = "online" | "offline";
+
 const CLOUD_URL_STORAGE_KEY = "skyra.cloud_solver_url.v1";
-const AUTO_CLOUD_STORAGE_KEY = "skyra.cloud_solver_auto.v1";
+const SOLVER_MODE_STORAGE_KEY = "skyra.solver_mode.v1";
 
 function readStoredCloudUrl(): string {
   if (typeof window === "undefined") return "";
@@ -71,20 +73,21 @@ export function hasCloudSolverConfigured(): boolean {
   return getCloudApiBaseUrl() !== null;
 }
 
-export function getAutoCloudFallbackEnabled(): boolean {
-  if (typeof window === "undefined") return true;
+export function getSolverMode(): SolveExecutionMode {
+  if (!hasCloudSolverConfigured()) return "offline";
+  if (typeof window === "undefined") return "online";
   try {
-    const saved = window.localStorage.getItem(AUTO_CLOUD_STORAGE_KEY);
-    return saved === null ? true : saved === "true";
+    const saved = window.localStorage.getItem(SOLVER_MODE_STORAGE_KEY);
+    return saved === "offline" ? "offline" : "online";
   } catch {
-    return true;
+    return "online";
   }
 }
 
-export function setAutoCloudFallbackEnabled(enabled: boolean): void {
+export function setSolverMode(mode: SolveExecutionMode): void {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(AUTO_CLOUD_STORAGE_KEY, enabled ? "true" : "false");
+    window.localStorage.setItem(SOLVER_MODE_STORAGE_KEY, mode);
   } catch {
     // Ignore storage errors cleanly.
   }

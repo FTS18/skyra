@@ -270,8 +270,10 @@ async function processSolvePhoto(
     const minRequired =
       req.fovHintSource !== "none" ? MIN_ASSISTED_STARS_FOR_SOLVE : MIN_BLIND_STARS_FOR_SOLVE;
     if (extraction.stars.length < minRequired) {
-      void ensureIndexPack("wide", req.wideIndexUrl, req.starsBinUrl, null).catch(() => undefined);
-      void ensureNames(req.starNamesUrl);
+      if (!req.extractOnly) {
+        void ensureIndexPack("wide", req.wideIndexUrl, req.starsBinUrl, null).catch(() => undefined);
+        void ensureNames(req.starNamesUrl);
+      }
       scope.postMessage({
         type: "SOLVE_RESULT",
         requestId: req.requestId,
@@ -286,6 +288,25 @@ async function processSolvePhoto(
             req.fovHintSource === "none"
               ? `Only ${String(extraction.stars.length)} star-like sources detected; need at least ${String(minRequired)} sharp stars (or select an FOV hint for 5-star urban matching).`
               : `Only ${String(extraction.stars.length)} star-like sources detected; need at least ${String(minRequired)} sharp stars in the sky region.`
+        },
+        annotations: null
+      });
+      return;
+    }
+
+    if (req.extractOnly) {
+      scope.postMessage({
+        type: "SOLVE_RESULT",
+        requestId: req.requestId,
+        extraction,
+        extractedOnly: true,
+        indexSource: req.useDeepIndex ? "deep" : "wide",
+        indexQuadCount: 0,
+        indexStarCount: 0,
+        outcome: {
+          ok: false,
+          reason: "no_pattern_match",
+          message: "Extracted stars for cloud solve."
         },
         annotations: null
       });

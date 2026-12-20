@@ -2,7 +2,6 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
-  Cloud,
   Download,
   HardDrive,
   RefreshCw,
@@ -10,13 +9,7 @@ import {
   X
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  getCloudApiBaseUrl,
-  getCustomCloudApiUrl,
-  normalizeCloudApiBaseUrl,
-  setCustomCloudApiUrl
-} from "../../lib/apiClient.ts";
-import { fetchCloudSolverStatus, type CloudSolverStatusResponse } from "../../lib/cloudSolveClient.ts";
+import type { SolveExecutionMode } from "../../lib/apiClient.ts";
 import {
   deleteInstalledTychoPack,
   downloadAndInstallTychoPack,
@@ -36,15 +29,13 @@ import {
 } from "../../lib/platePackStore.ts";
 
 export interface TelescopePacksSectionProps {
-  readonly autoCloudFallback?: boolean;
-  readonly onToggleAutoCloudFallback?: (enabled: boolean) => void;
+  readonly solveMode?: SolveExecutionMode;
   readonly onInstalledChange?: (ids: readonly TychoPackId[]) => void;
   readonly onPacksChanged?: () => void;
 }
 
 export function TelescopePacksSection({
-  autoCloudFallback = true,
-  onToggleAutoCloudFallback,
+  solveMode = "offline",
   onInstalledChange,
   onPacksChanged
 }: TelescopePacksSectionProps) {
@@ -58,10 +49,6 @@ export function TelescopePacksSection({
   const [quota, setQuota] = useState<StorageQuotaSummary | null>(null);
   const [streamOfferId, setStreamOfferId] = useState<TychoPackId | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [cloudUrlInput, setCloudUrlInput] = useState<string>(() => getCustomCloudApiUrl() ?? getCloudApiBaseUrl() ?? "");
-  const [cloudStatus, setCloudStatus] = useState<CloudSolverStatusResponse | null>(null);
-  const [checkingCloud, setCheckingCloud] = useState(false);
-  const [cloudEditOpen, setCloudEditOpen] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const downloadingIdRef = useRef<TychoPackId | null>(null);
   const queueRef = useRef<TychoPackId[]>([]);
@@ -89,21 +76,6 @@ export function TelescopePacksSection({
       abortRef.current?.abort();
     };
   }, [onInstalledChange, refreshInstalled]);
-
-  const refreshCloudStatus = useCallback(async (override?: string | null) => {
-    setCheckingCloud(true);
-    try {
-      const res = await fetchCloudSolverStatus(override);
-      setCloudStatus(res);
-    } finally {
-      setCheckingCloud(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (!open) return;
-    void refreshCloudStatus();
-  }, [open, refreshCloudStatus]);
 
   useEffect(() => {
     if (!open || !baseUrl || Object.keys(manifestEntries).length > 0) return;
@@ -236,16 +208,25 @@ export function TelescopePacksSection({
       >
         <span className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-(--skyra-text-muted)">
           <HardDrive size={13} strokeWidth={1.5} aria-hidden="true" />
-          Telescope Packs (0.14°–2°)
+          Offline Packs (Optional)
         </span>
         <span className="flex items-center gap-1.5 text-[10px] tabular-nums text-(--skyra-text-muted)">
-          {installed.length > 0 ? `${String(installed.length)} installed` : "3 bundled"}
+          {installed.length > 0
+            ? `${String(installed.length)} installed`
+            : solveMode === "online"
+              ? "Optional"
+              : "3 bundled"}
           {open ? <ChevronUp size={13} aria-hidden="true" /> : <ChevronDown size={13} aria-hidden="true" />}
         </span>
       </button>
 
       {open && (
         <div className="mt-2.5 flex flex-col gap-2 text-[11px]">
+          {solveMode === "online" && (
+            <p className="text-[10px] leading-relaxed text-(--skyra-text-muted)">
+              Online mode solves 0.14°–80° automatically with 0 MB downloads. Download packs below only if you want sub-degree solving offline.
+            </p>
+          )}
           <div className="grid grid-cols-3 gap-1 text-center text-[10px] tabular-nums">
             <div className="rounded-md bg-(--skyra-bg-canvas)/45 px-1.5 py-1">
               <div className="text-(--skyra-text-primary)">Wide 23k</div>
@@ -432,95 +413,6 @@ export function TelescopePacksSection({
           {errorMsg && (
             <p className="text-[10px] text-(--skyra-danger-text)">{errorMsg}</p>
           )}
-
-          <div className="mt-1 rounded-lg bg-(--skyra-bg-canvas)/45 p-2 text-[10px]">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="flex min-w-0 items-center gap-1.5 font-medium text-(--skyra-text-primary)">
-                <Cloud size={12} strokeWidth={1.6} className="shrink-0 text-(--skyra-accent)" aria-hidden="true" />
-                <span className="truncate">Skyra Cloud Solver (0 MB Packs)</span>
-              </span>
-              <div className="flex shrink-0 items-center gap-1">
-                {getCloudApiBaseUrl() !== null && onToggleAutoCloudFallback && (
-                  <button
-                    type="button"
-                    aria-pressed={autoCloudFallback}
-                    onClick={() => {
-                      onToggleAutoCloudFallback(!autoCloudFallback);
-                    }}
-                    data-tip="Automatically fall back to ~20 KB Cloud star-list solve when local packs miss"
-                    className={`rounded px-1.5 py-0.5 text-[9.5px] font-medium transition-colors ${
-                      autoCloudFallback
-                        ? "bg-emerald-500/20 text-emerald-300"
-                        : "bg-(--skyra-surface-hover)/50 text-(--skyra-text-muted)"
-                    }`}
-                  >
-                    {autoCloudFallback ? "Auto On" : "Auto Off"}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCloudEditOpen((v) => !v);
-                  }}
-                  className="rounded bg-(--skyra-surface-hover)/50 px-1.5 py-0.5 text-[9.5px] text-(--skyra-text-secondary) hover:text-(--skyra-text-primary)"
-                >
-                  {cloudEditOpen ? "Hide" : getCloudApiBaseUrl() !== null ? "URL" : "Connect"}
-                </button>
-              </div>
-            </div>
-            <div className="mt-1 text-[9.5px] text-(--skyra-text-muted)">
-              {checkingCloud
-                ? "Checking Cloud Solver status..."
-                : cloudStatus?.available
-                  ? `Connected · ${cloudStatus.wasmActive ? "WASM + " : ""}${String(cloudStatus.enabledPacks?.length ?? 0)} packs (${String(cloudStatus.heapUsedMb ?? 0)} MB RAM)`
-                  : getCloudApiBaseUrl() !== null
-                    ? "Endpoint configured (sleeping or unreachable right now — retries automatically on solve)."
-                    : "Optional: connect your Azure/Render Skyra API URL to solve <2° fields with 0 MB downloads."}
-            </div>
-            {cloudEditOpen && (
-              <form
-                className="mt-1.5 flex items-center gap-1"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const trimmed = cloudUrlInput.trim();
-                  if (!trimmed) {
-                    setCustomCloudApiUrl(null);
-                    setErrorMsg(null);
-                    void refreshCloudStatus();
-                    return;
-                  }
-                  const normalized = normalizeCloudApiBaseUrl(trimmed);
-                  if (!normalized) {
-                    setErrorMsg("Enter a valid https:// (or localhost) Cloud API URL.");
-                    return;
-                  }
-                  setCustomCloudApiUrl(normalized);
-                  setCloudUrlInput(normalized);
-                  setErrorMsg(null);
-                  void refreshCloudStatus(normalized);
-                }}
-              >
-                <input
-                  id="skyra-cloud-api-url"
-                  name="skyraCloudApiUrl"
-                  type="url"
-                  autoComplete="off"
-                  value={cloudUrlInput}
-                  onChange={(e) => {
-                    setCloudUrlInput(e.target.value);
-                  }}
-                  placeholder="https://your-skyra-api.azurecontainerapps.io"
-                  className="min-w-0 flex-1 rounded border border-(--skyra-border) bg-(--skyra-bg-canvas) px-2 py-1 text-[10px] text-(--skyra-text-primary) placeholder:text-(--skyra-text-muted)"
-                />
-                <button
-                  type="submit"
-                  className="shrink-0 rounded bg-(--skyra-accent)/20 px-2 py-1 text-[10px] font-medium text-(--skyra-accent) hover:bg-(--skyra-accent)/30"
-                >
-                  Save
-                </button>
-              </form>
-            )}
-          </div>
         </div>
       )}
     </div>

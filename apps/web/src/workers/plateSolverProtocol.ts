@@ -53,6 +53,7 @@ export type PlateSolverWorkerRequest =
       readonly autoMaskHorizon: boolean;
       readonly excludeRects: readonly NormalizedMaskRect[];
       readonly channelMode: ExtractionChannelMode;
+      readonly extractOnly?: boolean;
       readonly useDeepIndex: boolean;
       readonly deepSearch?: boolean;
       readonly packBaseUrl?: string | null;
@@ -82,6 +83,7 @@ export type PlateSolverWorkerResponse =
       readonly type: "SOLVE_RESULT";
       readonly requestId: number;
       readonly extraction: StarExtractionResult;
+      readonly extractedOnly?: boolean;
       readonly outcome: PlateSolveOutcome;
       readonly annotations: PhotoOverlayAnnotations | null;
       readonly indexSource: PlateIndexSource;
