@@ -12,8 +12,52 @@ const MAX_THUMB_DIM = 480;
 const DISPLAY_QUALITY = 0.82;
 const THUMB_QUALITY = 0.76;
 
-async function blobToBase64(blob: Blob): Promise<string> {
-  const bytes = new Uint8Array(await blob.arrayBuffer());
+const STRIPPABLE_METADATA_CHUNKS = new Set(["EXIF", "XMP ", "ICCP"]);
+
+function stripWebpMetadataChunks(bytes: Uint8Array<ArrayBuffer>): Uint8Array<ArrayBuffer> {
+  if (bytes.byteLength < 16) return bytes;
+  const tag = (off: number) =>
+    String.fromCharCode(bytes[off] ?? 0, bytes[off + 1] ?? 0, bytes[off + 2] ?? 0, bytes[off + 3] ?? 0);
+  if (tag(0) !== "RIFF" || tag(8) !== "WEBP") return bytes;
+
+  const chunks: Uint8Array<ArrayBuffer>[] = [];
+  let offset = 12;
+  while (offset + 8 <= bytes.byteLength) {
+    const fourCc = tag(offset);
+    const size =
+      ((bytes[offset + 4] ?? 0) |
+        ((bytes[offset + 5] ?? 0) << 8) |
+        ((bytes[offset + 6] ?? 0) << 16) |
+        ((bytes[offset + 7] ?? 0) << 24)) >>>
+      0;
+    const padded = size + (size & 1);
+    const next = offset + 8 + padded;
+    if (next <= offset || next > bytes.byteLength) return bytes;
+    if (!STRIPPABLE_METADATA_CHUNKS.has(fourCc)) {
+      const slice = bytes.slice(offset, next);
+      // Clear ICCP (0x20), EXIF (0x08), and XMP (0x04) feature flags in VP8X header.
+      if (fourCc === "VP8X" && size >= 1) {
+        slice[8] = (slice[8] ?? 0) & ~0x2c;
+      }
+      chunks.push(slice);
+    }
+    offset = next;
+  }
+
+  let totalLen = 12;
+  for (const ch of chunks) totalLen += ch.byteLength;
+  const out = new Uint8Array(new ArrayBuffer(totalLen));
+  out.set(bytes.subarray(0, 12), 0);
+  new DataView(out.buffer).setUint32(4, totalLen - 8, true);
+  let writeAt = 12;
+  for (const ch of chunks) {
+    out.set(ch, writeAt);
+    writeAt += ch.byteLength;
+  }
+  return out;
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
   let binary = "";
   const chunk = 0x8000;
   for (let i = 0; i < bytes.length; i += chunk) {
@@ -24,7 +68,7 @@ async function blobToBase64(blob: Blob): Promise<string> {
 
 /**
  * Re-encodes a local photo or rendered preview to compact WebP display + thumbnail variants
- * via Canvas so all EXIF, GPS, MakerNote, and XMP metadata are stripped before upload.
+ * via Canvas so all EXIF, GPS, MakerNote, XMP, and ICCP chunks are stripped before upload.
  */
 export async function encodeGalleryWebpAssets(
   source: HTMLImageElement | Blob
@@ -34,7 +78,7 @@ export async function encodeGalleryWebpAssets(
       ? await createImageBitmap(source, { imageOrientation: "from-image" })
       : await createImageBitmap(source);
 
-  const renderVariant = async (maxDim: number, quality: number): Promise<Blob> => {
+  const renderVariant = async (maxDim: number, quality: number): Promise<Uint8Array<ArrayBuffer>> => {
     const scale = Math.min(1, maxDim / Math.max(bitmap.width, bitmap.height));
     const width = Math.max(1, Math.round(bitmap.width * scale));
     const height = Math.max(1, Math.round(bitmap.height * scale));
@@ -48,25 +92,23 @@ export async function encodeGalleryWebpAssets(
       canvas.toBlob(resolve, "image/webp", quality);
     });
     if (!blob) throw new Error("WebP encoding is not supported in this browser.");
-    return blob;
+    return stripWebpMetadataChunks(new Uint8Array(await blob.arrayBuffer()));
   };
 
   try {
-    const [displayBlob, thumbBlob] = await Promise.all([
+    const [displayBytesArr, thumbBytesArr] = await Promise.all([
       renderVariant(MAX_DISPLAY_DIM, DISPLAY_QUALITY),
       renderVariant(MAX_THUMB_DIM, THUMB_QUALITY)
     ]);
-    const [displayBase64, thumbBase64] = await Promise.all([
-      blobToBase64(displayBlob),
-      blobToBase64(thumbBlob)
-    ]);
+    const displayBlob = new Blob([displayBytesArr], { type: "image/webp" });
+    const thumbBlob = new Blob([thumbBytesArr], { type: "image/webp" });
     return {
       displayBlob,
       thumbBlob,
-      displayBase64,
-      thumbBase64,
-      displayBytes: displayBlob.size,
-      thumbBytes: thumbBlob.size
+      displayBase64: bytesToBase64(displayBytesArr),
+      thumbBase64: bytesToBase64(thumbBytesArr),
+      displayBytes: displayBytesArr.byteLength,
+      thumbBytes: thumbBytesArr.byteLength
     };
   } finally {
     bitmap.close();

@@ -21,6 +21,38 @@ export interface D1DatabaseLike {
   batch(stmts: readonly D1PreparedStatementLike[]): Promise<readonly unknown[]>;
 }
 
+export interface R2ObjectBodyLike {
+  arrayBuffer(): Promise<ArrayBuffer>;
+}
+
+export interface R2PutOptionsLike {
+  readonly httpMetadata?: {
+    readonly contentType?: string;
+    readonly cacheControl?: string;
+  };
+}
+
+export interface R2BucketLike {
+  put(key: string, value: Uint8Array | ArrayBuffer, options?: R2PutOptionsLike): Promise<unknown>;
+  get(key: string): Promise<R2ObjectBodyLike | null>;
+  delete(key: string | string[]): Promise<void>;
+}
+
+export interface D1GalleryStoreR2Options {
+  readonly publicBucket?: R2BucketLike;
+  readonly privateBucket?: R2BucketLike;
+}
+
+const MEDIA_VARIANTS: readonly GalleryMediaVariant[] = ["display", "thumb"];
+
+function plateMediaKey(plateId: string, variant: GalleryMediaVariant): string {
+  return `plates/${plateId}/${variant}.webp`;
+}
+
+function mediaCacheControl(visibility: GalleryVisibility): string {
+  return visibility === "public" ? "public, max-age=31536000, immutable" : "private, no-store";
+}
+
 interface PlateRow {
   readonly id: string;
   readonly ticket_jti: string;
@@ -95,14 +127,56 @@ function mapPlateRow(row: PlateRow, dsoTags: readonly string[]): GalleryPlateRec
 }
 
 /**
- * Cloudflare D1 implementation storing metadata and compact EXIF-free WebP blobs
- * so Phase 1 runs at $0 with no credit card required until R2 is enabled.
+ * Cloudflare D1 metadata + Cloudflare R2 media store (with legacy D1 blob fallback).
  */
 export class D1GalleryStore implements GalleryStore {
   private readonly db: D1DatabaseLike;
+  private readonly r2Public: R2BucketLike | null;
+  private readonly r2Private: R2BucketLike | null;
 
-  constructor(db: D1DatabaseLike) {
+  constructor(db: D1DatabaseLike, r2: D1GalleryStoreR2Options = {}) {
     this.db = db;
+    this.r2Public = r2.publicBucket ?? null;
+    this.r2Private = r2.privateBucket ?? null;
+  }
+
+  private bucketForVisibility(visibility: GalleryVisibility): R2BucketLike | null {
+    return visibility === "public" ? this.r2Public : this.r2Private;
+  }
+
+  private async readLegacyD1Blob(id: string, variant: GalleryMediaVariant): Promise<Uint8Array | null> {
+    const row = (await this.db
+      .prepare("SELECT data FROM gallery_blobs WHERE plate_id = ? AND variant = ? LIMIT 1")
+      .bind(id, variant)
+      .first()) as { readonly data: ArrayBuffer | Uint8Array | readonly number[] } | null;
+    if (!row) return null;
+    if (row.data instanceof Uint8Array) return row.data;
+    if (row.data instanceof ArrayBuffer) return new Uint8Array(row.data);
+    return new Uint8Array(row.data);
+  }
+
+  private async movePlateObjects(
+    plateId: string,
+    fromBucket: R2BucketLike | null,
+    toBucket: R2BucketLike | null,
+    targetVisibility: GalleryVisibility
+  ): Promise<void> {
+    if (!toBucket || fromBucket === toBucket) return;
+    await Promise.all(
+      MEDIA_VARIANTS.map(async (variant) => {
+        const key = plateMediaKey(plateId, variant);
+        const obj = fromBucket ? await fromBucket.get(key) : null;
+        const bytes = obj ? new Uint8Array(await obj.arrayBuffer()) : await this.readLegacyD1Blob(plateId, variant);
+        if (!bytes) return;
+        await toBucket.put(key, bytes, {
+          httpMetadata: {
+            contentType: "image/webp",
+            cacheControl: mediaCacheControl(targetVisibility)
+          }
+        });
+        if (fromBucket) await fromBucket.delete(key);
+      })
+    );
   }
 
   private async fetchTagsForIds(ids: readonly string[]): Promise<Map<string, string[]>> {
@@ -147,6 +221,19 @@ export class D1GalleryStore implements GalleryStore {
 
   async createPlate(input: GalleryCreateInput): Promise<void> {
     const p = input.plate;
+    const targetBucket = this.bucketForVisibility(p.visibility);
+    if (targetBucket) {
+      const cacheControl = mediaCacheControl(p.visibility);
+      await Promise.all([
+        targetBucket.put(plateMediaKey(p.id, "display"), input.displayBytes, {
+          httpMetadata: { contentType: "image/webp", cacheControl }
+        }),
+        targetBucket.put(plateMediaKey(p.id, "thumb"), input.thumbBytes, {
+          httpMetadata: { contentType: "image/webp", cacheControl }
+        })
+      ]);
+    }
+
     const stmts: D1PreparedStatementLike[] = [
       this.db
         .prepare(
@@ -166,14 +253,18 @@ export class D1GalleryStore implements GalleryStore {
           p.raDeg, p.decDeg, p.fovWDeg, p.fovHDeg, p.rollDeg, p.parity, p.pixelScaleArcsec,
           p.matchedInliers, p.logOddsScore, p.residualRmsPx, p.indexSource, p.healpixO5,
           p.displayBytes, p.thumbBytes, p.sha256, p.reportCount, p.createdAt
-        ),
-      this.db
-        .prepare("INSERT INTO gallery_blobs (plate_id, variant, content_type, data) VALUES (?, 'display', 'image/webp', ?)")
-        .bind(p.id, input.displayBytes),
-      this.db
-        .prepare("INSERT INTO gallery_blobs (plate_id, variant, content_type, data) VALUES (?, 'thumb', 'image/webp', ?)")
-        .bind(p.id, input.thumbBytes)
+        )
     ];
+    if (!targetBucket) {
+      stmts.push(
+        this.db
+          .prepare("INSERT INTO gallery_blobs (plate_id, variant, content_type, data) VALUES (?, 'display', 'image/webp', ?)")
+          .bind(p.id, input.displayBytes),
+        this.db
+          .prepare("INSERT INTO gallery_blobs (plate_id, variant, content_type, data) VALUES (?, 'thumb', 'image/webp', ?)")
+          .bind(p.id, input.thumbBytes)
+      );
+    }
     for (const tag of p.dsoTags) {
       stmts.push(
         this.db.prepare("INSERT OR IGNORE INTO plate_dso_tags (plate_id, dso_id) VALUES (?, ?)").bind(p.id, tag)
@@ -242,11 +333,25 @@ export class D1GalleryStore implements GalleryStore {
   }
 
   async updateVisibility(id: string, visibility: GalleryVisibility, shareToken: string | null): Promise<boolean> {
+    const prev = (await this.db
+      .prepare("SELECT visibility FROM gallery_plates WHERE id = ? AND status != 'removed' LIMIT 1")
+      .bind(id)
+      .first()) as { readonly visibility?: GalleryVisibility } | null;
+    if (!prev?.visibility) return false;
     const res = await this.db
       .prepare("UPDATE gallery_plates SET visibility = ?, share_token = ? WHERE id = ? AND status != 'removed'")
       .bind(visibility, shareToken, id)
       .run();
-    return Boolean(res.meta?.changes && res.meta.changes > 0);
+    const changed = Boolean(res.meta?.changes && res.meta.changes > 0);
+    if (changed && (prev.visibility === "public") !== (visibility === "public")) {
+      await this.movePlateObjects(
+        id,
+        this.bucketForVisibility(prev.visibility),
+        this.bucketForVisibility(visibility),
+        visibility
+      );
+    }
+    return changed;
   }
 
   async queryByHealpix(cells: readonly number[], limit: number): Promise<readonly GalleryPlateRecord[]> {
@@ -276,18 +381,19 @@ export class D1GalleryStore implements GalleryStore {
   }
 
   async getBlob(id: string, variant: GalleryMediaVariant): Promise<Uint8Array | null> {
-    const row = (await this.db
-      .prepare(
-        `SELECT b.data FROM gallery_blobs b
-         INNER JOIN gallery_plates g ON g.id = b.plate_id
-         WHERE b.plate_id = ? AND b.variant = ? AND g.status = 'live' LIMIT 1`
-      )
-      .bind(id, variant)
-      .first()) as { readonly data: ArrayBuffer | Uint8Array | readonly number[] } | null;
-    if (!row) return null;
-    if (row.data instanceof Uint8Array) return row.data;
-    if (row.data instanceof ArrayBuffer) return new Uint8Array(row.data);
-    return new Uint8Array(row.data);
+    const plate = (await this.db
+      .prepare("SELECT visibility FROM gallery_plates WHERE id = ? AND status = 'live' LIMIT 1")
+      .bind(id)
+      .first()) as { readonly visibility?: GalleryVisibility } | null;
+    if (!plate?.visibility) return null;
+
+    const key = plateMediaKey(id, variant);
+    const preferred = this.bucketForVisibility(plate.visibility);
+    if (preferred) {
+      const obj = await preferred.get(key);
+      if (obj) return new Uint8Array(await obj.arrayBuffer());
+    }
+    return this.readLegacyD1Blob(id, variant);
   }
 
   async recordReport(
@@ -317,14 +423,19 @@ export class D1GalleryStore implements GalleryStore {
         .prepare("UPDATE gallery_plates SET report_count = ?, status = ? WHERE id = ?")
         .bind(nextCount, autoHidden ? "hidden" : plate.status, id)
     ]);
+    if (autoHidden && plate.visibility === "public") {
+      await this.movePlateObjects(id, this.r2Public, this.r2Private, "private");
+    }
     return { accepted: true, reportCount: nextCount, autoHidden };
   }
 
   async deletePlate(id: string): Promise<boolean> {
-    const res = await this.db
-      .prepare("DELETE FROM gallery_plates WHERE id = ?")
-      .bind(id)
-      .run();
+    const keys = MEDIA_VARIANTS.map((v) => plateMediaKey(id, v));
+    const [res] = await Promise.all([
+      this.db.prepare("DELETE FROM gallery_plates WHERE id = ?").bind(id).run(),
+      this.r2Public ? this.r2Public.delete(keys) : Promise.resolve(),
+      this.r2Private ? this.r2Private.delete(keys) : Promise.resolve()
+    ]);
     return Boolean(res.meta?.changes && res.meta.changes > 0);
   }
 }

@@ -13,7 +13,8 @@
   },
   "vars": {
     "CELESTRAK_CACHE_TTL_SECONDS": "3600",
-    "FIREBASE_PROJECT_ID": "skyra-2c428"
+    "FIREBASE_PROJECT_ID": "skyra-2c428",
+    "R2_PUBLIC_BASE_URL": "https://pub-ba41a5d72b61487b866f6339633656da.r2.dev"
   },
   "d1_databases": [
     {
@@ -21,6 +22,16 @@
       "database_name": "skyra-gallery-db",
       "database_id": "b4e36f4c-e66b-4101-ab77-9e609b169a36",
       "migrations_dir": "migrations"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "GALLERY_PUBLIC_R2",
+      "bucket_name": "skyra-gallery-public"
+    },
+    {
+      "binding": "GALLERY_PRIVATE_R2",
+      "bucket_name": "skyra-gallery-private"
     }
   ]
 }

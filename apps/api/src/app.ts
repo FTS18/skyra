@@ -47,7 +47,8 @@ export function createApiApp(env: ApiEnv, options: ApiAppOptions = {}): Hono {
     createGalleryRouter({
       store: options.galleryStore ?? null,
       publishSecret: env.SKYRA_PUBLISH_SECRET,
-      firebaseProjectId: env.FIREBASE_PROJECT_ID
+      firebaseProjectId: env.FIREBASE_PROJECT_ID,
+      r2PublicBaseUrl: env.R2_PUBLIC_BASE_URL
     })
   );
 

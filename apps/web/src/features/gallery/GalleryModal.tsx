@@ -1,4 +1,4 @@
-import { Compass, Copy, Flag, Globe, Lock, LogOut, Search, Trash2, User, X } from "lucide-react";
+import { Compass, Copy, Flag, Globe, HardDrive, Lock, LogOut, Search, Trash2, Upload, User, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import {
   isFirebaseAuthConfigured,
@@ -20,16 +20,31 @@ import {
   type GalleryVisibility
 } from "../../lib/galleryClient.ts";
 import { formatDecDms, formatRaHms } from "../matcher/matcherUtils.ts";
+import type { SolveHistoryEntry } from "../matcher/solveHistory.ts";
 import { SignInPanel } from "./SignInPanel.tsx";
 import { VaultImage } from "./VaultImage.tsx";
 
 export interface GalleryModalProps {
   readonly open: boolean;
+  readonly localHistory?: readonly SolveHistoryEntry[];
+  readonly activePhotoName?: string | null;
+  readonly activeCanPublish?: boolean;
+  readonly onDeleteLocalEntry?: (id: string) => void;
+  readonly onOpenPublishActive?: () => void;
   readonly onClose: () => void;
   readonly onJumpToCoords?: (raHours: number, decDeg: number, fovDeg: number, label: string) => void;
 }
 
-export function GalleryModal({ open, onClose, onJumpToCoords }: GalleryModalProps) {
+export function GalleryModal({
+  open,
+  localHistory = [],
+  activePhotoName = null,
+  activeCanPublish = false,
+  onDeleteLocalEntry,
+  onOpenPublishActive,
+  onClose,
+  onJumpToCoords
+}: GalleryModalProps) {
   const [tab, setTab] = useState<"public" | "vault">("public");
   const [authUser, setAuthUser] = useState<SkyraAuthUser | null>(null);
   const [authOpen, setAuthOpen] = useState(false);
@@ -274,14 +289,7 @@ export function GalleryModal({ open, onClose, onJumpToCoords }: GalleryModalProp
         )}
 
         <div className="min-h-0 flex-1 overflow-y-auto rounded-xl bg-(--skyra-bg-canvas)/45 p-2.5">
-          {tab === "vault" && !authUser ? (
-            <div className="mx-auto max-w-sm py-8">
-              <p className="mb-3 text-center text-xs text-(--skyra-text-muted)">
-                Sign in to access your Private & Unlisted Sky Vault across devices.
-              </p>
-              <SignInPanel />
-            </div>
-          ) : selected ? (
+          {selected ? (
             <div className="flex flex-col gap-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <button
@@ -392,6 +400,155 @@ export function GalleryModal({ open, onClose, onJumpToCoords }: GalleryModalProp
                 </div>
               </div>
             </div>
+          ) : tab === "vault" ? (
+            <div className="flex flex-col gap-4">
+              {activeCanPublish && onOpenPublishActive && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-emerald-500/12 px-3 py-2 text-xs">
+                  <span className="truncate text-emerald-100">
+                    Active solve ready: <strong>{activePhotoName ?? "Current Photo"}</strong>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenPublishActive();
+                    }}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-emerald-500/25 px-2.5 py-1 text-[11px] font-medium text-emerald-100 hover:bg-emerald-500/35"
+                  >
+                    <Upload size={12} aria-hidden="true" />
+                    Save to Cloud Vault / Publish
+                  </button>
+                </div>
+              )}
+
+              <div>
+                <div className="mb-2 flex items-center justify-between text-[11px] font-semibold uppercase tracking-[0.06em] text-(--skyra-text-muted)">
+                  <span className="flex items-center gap-1.5">
+                    <Lock size={12} aria-hidden="true" />
+                    Cloud Vault ({authUser ? String(items.length) : "Sign in to sync"})
+                  </span>
+                </div>
+                {!authUser ? (
+                  <div className="rounded-xl bg-(--skyra-surface-hover)/25 p-3">
+                    <p className="mb-2 text-[11px] text-(--skyra-text-muted)">
+                      Sign in to sync Private & Unlisted plates across devices and manage your Public Gallery uploads:
+                    </p>
+                    <SignInPanel compact />
+                  </div>
+                ) : loading ? (
+                  <div className="py-6 text-center text-xs text-(--skyra-text-muted)">Loading Cloud Vault...</div>
+                ) : items.length === 0 ? (
+                  <div className="rounded-xl bg-(--skyra-surface-hover)/20 py-6 text-center text-xs text-(--skyra-text-muted)">
+                    No Cloud Vault plates yet. Solve a photo and click <strong>Save to Vault / Publish</strong>.
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                    {items.map((plate) => (
+                      <button
+                        key={plate.id}
+                        type="button"
+                        onClick={() => {
+                          setSelected(plate);
+                        }}
+                        className="group flex flex-col overflow-hidden rounded-xl bg-(--skyra-surface-hover)/25 text-left transition-colors hover:bg-(--skyra-surface-hover)/45"
+                      >
+                        <VaultImage
+                          mediaPath={plate.thumbUrl}
+                          visibility={plate.visibility}
+                          alt={plate.title}
+                          className="h-36 w-full bg-[#050810] object-cover"
+                        />
+                        <div className="p-2">
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="truncate text-xs font-medium text-(--skyra-text-primary)">{plate.title}</span>
+                            <span className="shrink-0 rounded bg-(--skyra-bg-canvas)/70 px-1.5 py-0.5 text-[9px] uppercase text-(--skyra-text-muted)">
+                              {plate.visibility}
+                            </span>
+                          </div>
+                          <div className="mt-0.5 text-[10px] tabular-nums text-(--skyra-text-muted)">
+                            {formatRaHms(plate.raDeg / 15)} · {plate.fovWDeg.toFixed(1)}°×{plate.fovHDeg.toFixed(1)}° · {String(plate.matchedInliers)} stars
+                          </div>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <div className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-(--skyra-text-muted)">
+                  <HardDrive size={12} aria-hidden="true" />
+                  Saved Locally on This Device ({String(localHistory.length)})
+                </div>
+                {localHistory.length === 0 ? (
+                  <div className="rounded-xl bg-(--skyra-surface-hover)/20 py-6 text-center text-xs text-(--skyra-text-muted)">
+                    No offline local solves saved yet on this device.
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                    {localHistory.map((entry) => (
+                      <div
+                        key={entry.id}
+                        className="flex flex-col overflow-hidden rounded-xl bg-(--skyra-surface-hover)/25 text-left"
+                      >
+                        {entry.thumbnailUrl ? (
+                          <img
+                            src={entry.thumbnailUrl}
+                            alt={entry.photoName}
+                            loading="lazy"
+                            className="h-32 w-full bg-[#050810] object-cover"
+                          />
+                        ) : (
+                          <div className="flex h-32 w-full items-center justify-center bg-[#050810] text-[11px] text-(--skyra-text-muted)">
+                            FITS Plate
+                          </div>
+                        )}
+                        <div className="flex flex-1 flex-col justify-between gap-1.5 p-2">
+                          <div>
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="truncate text-xs font-medium text-(--skyra-text-primary)">{entry.photoName}</span>
+                              <span className="shrink-0 rounded bg-(--skyra-bg-canvas)/70 px-1.5 py-0.5 text-[9px] uppercase text-(--skyra-text-muted)">
+                                Local
+                              </span>
+                            </div>
+                            <div className="mt-0.5 text-[10px] tabular-nums text-(--skyra-text-muted)">
+                              {formatRaHms(entry.centerRaHours)} · {formatDecDms(entry.centerDecDeg)} · {entry.fovWidthDeg.toFixed(1)}°
+                            </div>
+                          </div>
+                          <div className="flex items-center justify-end gap-1 pt-0.5">
+                            {onJumpToCoords && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onJumpToCoords(entry.centerRaHours, entry.centerDecDeg, Math.max(entry.fovWidthDeg, entry.fovHeightDeg), entry.photoName);
+                                  onClose();
+                                }}
+                                className="inline-flex items-center gap-1 rounded bg-(--skyra-accent)/20 px-2 py-0.5 text-[10px] text-(--skyra-accent)"
+                              >
+                                <Compass size={10} aria-hidden="true" />
+                                Jump
+                              </button>
+                            )}
+                            {onDeleteLocalEntry && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onDeleteLocalEntry(entry.id);
+                                }}
+                                className="inline-flex items-center gap-1 rounded bg-rose-500/15 px-2 py-0.5 text-[10px] text-rose-200 hover:bg-rose-500/25"
+                              >
+                                <Trash2 size={10} aria-hidden="true" />
+                                Remove
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
           ) : loading ? (
             <div className="py-16 text-center text-xs text-(--skyra-text-muted)">Loading plates...</div>
           ) : !available ? (
@@ -400,9 +557,7 @@ export function GalleryModal({ open, onClose, onJumpToCoords }: GalleryModalProp
             </div>
           ) : items.length === 0 ? (
             <div className="py-16 text-center text-xs text-(--skyra-text-muted)">
-              {tab === "vault"
-                ? "Your Sky Vault is empty. Solve a photo and save it as Private, Unlisted, or Public."
-                : "No public plates published yet."}
+              No public plates published yet.
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
@@ -424,11 +579,6 @@ export function GalleryModal({ open, onClose, onJumpToCoords }: GalleryModalProp
                   <div className="p-2">
                     <div className="flex items-center justify-between gap-1.5">
                       <span className="truncate text-xs font-medium text-(--skyra-text-primary)">{plate.title}</span>
-                      {tab === "vault" && (
-                        <span className="shrink-0 rounded bg-(--skyra-bg-canvas)/70 px-1.5 py-0.5 text-[9px] uppercase text-(--skyra-text-muted)">
-                          {plate.visibility}
-                        </span>
-                      )}
                     </div>
                     <div className="mt-0.5 text-[10px] tabular-nums text-(--skyra-text-muted)">
                       {formatRaHms(plate.raDeg / 15)} · {plate.fovWDeg.toFixed(1)}°×{plate.fovHDeg.toFixed(1)}° · {String(plate.matchedInliers)} stars

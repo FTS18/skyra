@@ -103,9 +103,14 @@ export interface GalleryStore {
 
 export function toPublicPlateView(
   rec: GalleryPlateRecord,
-  options: { readonly includeShareToken?: boolean } = {}
+  options: {
+    readonly includeShareToken?: boolean;
+    readonly r2PublicBaseUrl?: string | undefined;
+  } = {}
 ): GalleryPlatePublicView {
   const tokenQuery = rec.visibility === "unlisted" && rec.shareToken ? `?token=${encodeURIComponent(rec.shareToken)}` : "";
+  const r2Base = options.r2PublicBaseUrl?.trim().replace(/\/+$/, "");
+  const useDirectR2 = Boolean(r2Base && rec.visibility === "public");
   return {
     id: rec.id,
     visibility: rec.visibility,
@@ -128,8 +133,8 @@ export function toPublicPlateView(
     logOddsScore: rec.logOddsScore,
     residualRmsPx: rec.residualRmsPx,
     indexSource: rec.indexSource,
-    displayUrl: `/api/gallery/${rec.id}/media/display${tokenQuery}`,
-    thumbUrl: `/api/gallery/${rec.id}/media/thumb${tokenQuery}`,
+    displayUrl: useDirectR2 ? `${String(r2Base)}/plates/${rec.id}/display.webp` : `/api/gallery/${rec.id}/media/display${tokenQuery}`,
+    thumbUrl: useDirectR2 ? `${String(r2Base)}/plates/${rec.id}/thumb.webp` : `/api/gallery/${rec.id}/media/thumb${tokenQuery}`,
     createdAt: rec.createdAt,
     dsoTags: rec.dsoTags
   };

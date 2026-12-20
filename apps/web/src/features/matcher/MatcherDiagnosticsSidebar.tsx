@@ -647,17 +647,21 @@ export function MatcherDiagnosticsSidebar(props: MatcherDiagnosticsSidebarProps)
               {framingApplied ? "Applied to Optics Reticle" : "Sync FOV & Roll to Optics Reticle"}
             </HudButton>
 
-            {publishTicket && onOpenPublishGallery && (
-              <HudButton
-                variant="ghost"
-                onClick={onOpenPublishGallery}
-                data-tip="Opt-in: strip EXIF/GPS and publish this verified plate to the public Skyra Gallery"
-                className="justify-center gap-1.5 rounded-lg bg-emerald-500/12 py-1.5 text-xs text-emerald-200 hover:bg-emerald-500/20"
-              >
-                <Upload size={13} strokeWidth={1.5} aria-hidden="true" />
-                Publish to Skyra Gallery
-              </HudButton>
-            )}
+            {onOpenPublishGallery &&
+              solution.matchedInliers >= 12 &&
+              solution.logOddsScore >= 40 &&
+              solution.residualRmsPx <= 4.0 &&
+              (publishTicket || (hasCloudSolverConfigured() && extraction && extraction.stars.length >= 12)) && (
+                <HudButton
+                  variant="ghost"
+                  onClick={onOpenPublishGallery}
+                  data-tip="Opt-in: strip EXIF/GPS and save to your Vault (Private/Unlisted) or publish to the Public Gallery"
+                  className="justify-center gap-1.5 rounded-lg bg-emerald-500/12 py-1.5 text-xs text-emerald-200 hover:bg-emerald-500/20"
+                >
+                  <Upload size={13} strokeWidth={1.5} aria-hidden="true" />
+                  Save to Vault / Publish
+                </HudButton>
+              )}
           </div>
         </div>
       )}

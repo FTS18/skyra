@@ -1,7 +1,7 @@
 export const MAX_DISPLAY_WEBP_BYTES = 650 * 1024;
 export const MAX_THUMB_WEBP_BYTES = 90 * 1024;
 
-const FORBIDDEN_METADATA_CHUNKS = new Set(["EXIF", "XMP ", "ICCP"]);
+const FORBIDDEN_METADATA_CHUNKS = new Set(["EXIF", "XMP "]);
 
 function asciiAt(bytes: Uint8Array, offset: number, length: number): string {
   let out = "";

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createApiApp } from "./app.ts";
-import { MemoryGalleryStore } from "./lib/galleryStore.ts";
+import { D1GalleryStore, type D1DatabaseLike, type D1PreparedStatementLike, type R2BucketLike } from "./lib/d1GalleryStore.ts";
+import { MemoryGalleryStore, toPublicPlateView } from "./lib/galleryStore.ts";
 import { signPublishTicket, verifyPublishTicket } from "./lib/publishTicket.ts";
 import { validateCleanWebp } from "./lib/webpGuard.ts";
 import { createGalleryRouter } from "./routes/gallery.ts";
@@ -85,8 +86,9 @@ void test("publishTicket signs, verifies, rejects tampering, expiry, and weak so
   assert.equal(weakCheck.ok, false);
 });
 
-void test("validateCleanWebp accepts clean WebP and rejects EXIF/XMP/non-WebP payloads", () => {
+void test("validateCleanWebp accepts clean WebP + ICCP color profiles and rejects EXIF/XMP/non-WebP payloads", () => {
   assert.equal(validateCleanWebp(makeMinimalWebp(), 1024).ok, true);
+  assert.equal(validateCleanWebp(makeMinimalWebp("ICCP"), 1024).ok, true);
   assert.equal(validateCleanWebp(makeMinimalWebp("EXIF"), 1024).ok, false);
   assert.equal(validateCleanWebp(makeMinimalWebp("XMP "), 1024).ok, false);
   assert.equal(validateCleanWebp(new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), 1024).ok, false);
@@ -295,4 +297,146 @@ void test("Authenticated Vault: Private/Unlisted access guards, visibility switc
     headers: { Authorization: "Bearer user-a-jwt" }
   });
   assert.equal(delRes.status, 200);
+});
+
+void test("R2 dual-bucket isolation and direct r2.dev URL generation", async () => {
+  const mkBucket = (): R2BucketLike & { readonly objects: Map<string, Uint8Array> } => {
+    const objects = new Map<string, Uint8Array>();
+    return {
+      objects,
+      put(key, val) {
+        objects.set(key, val instanceof Uint8Array ? new Uint8Array(val) : new Uint8Array(val));
+        return Promise.resolve();
+      },
+      get(key) {
+        const found = objects.get(key);
+        return Promise.resolve(found ? { arrayBuffer: () => Promise.resolve(found.slice().buffer) } : null);
+      },
+      delete(key) {
+        for (const k of Array.isArray(key) ? key : [key]) objects.delete(k);
+        return Promise.resolve();
+      }
+    };
+  };
+
+  const publicBucket = mkBucket();
+  const privateBucket = mkBucket();
+  const rows = new Map<string, Record<string, unknown>>();
+  const queries: string[] = [];
+
+  const mockDb: D1DatabaseLike = {
+    prepare(sql: string): D1PreparedStatementLike {
+      let args: unknown[] = [];
+      const stmt: D1PreparedStatementLike = {
+        bind(...values: unknown[]) {
+          args = values;
+          return stmt;
+        },
+        first() {
+          queries.push(sql);
+          const id = typeof args[0] === "string" ? args[0] : "";
+          if (sql.includes("SELECT visibility FROM gallery_plates")) {
+            const row = rows.get(id);
+            return Promise.resolve(row ? { visibility: row.visibility } : null);
+          }
+          return Promise.resolve(null);
+        },
+        all() {
+          return Promise.resolve({ results: [] });
+        },
+        run() {
+          queries.push(sql);
+          const keyId = typeof args[0] === "string" ? args[0] : "";
+          const updateId = typeof args[2] === "string" ? args[2] : "";
+          if (sql.startsWith("INSERT INTO gallery_plates")) {
+            rows.set(keyId, { id: args[0], visibility: args[6], share_token: args[5], status: "live" });
+          } else if (sql.startsWith("UPDATE gallery_plates SET visibility")) {
+            const row = rows.get(updateId);
+            if (row) {
+              row.visibility = args[0];
+              row.share_token = args[1];
+            }
+          } else if (sql.startsWith("DELETE FROM gallery_plates")) {
+            rows.delete(keyId);
+          }
+          return Promise.resolve({ success: true, meta: { changes: 1 } });
+        }
+      };
+      return stmt;
+    },
+    async batch(stmts) {
+      for (const s of stmts) await s.run();
+      return [];
+    }
+  };
+
+  const store = new D1GalleryStore(mockDb, { publicBucket, privateBucket });
+  const bytes = makeMinimalWebp();
+  await store.createPlate({
+    plate: {
+      id: "r2test01",
+      ticketJti: "jti-r2-1",
+      deleteTokenHash: "hash",
+      ownerId: "u1",
+      ownerName: "Astronomer",
+      shareToken: null,
+      visibility: "public",
+      status: "live",
+      license: "cc-by-4.0",
+      consentAt: 1000,
+      consentVersion: "v1",
+      title: "M42",
+      notes: null,
+      captureMonth: null,
+      coarseRegion: null,
+      raDeg: 83.8,
+      decDeg: -5.4,
+      fovWDeg: 2,
+      fovHDeg: 1.5,
+      rollDeg: 0,
+      parity: 1,
+      pixelScaleArcsec: 3,
+      matchedInliers: 30,
+      logOddsScore: 100,
+      residualRmsPx: 0.6,
+      indexSource: "wide",
+      healpixO5: 1,
+      displayBytes: bytes.byteLength,
+      thumbBytes: bytes.byteLength,
+      sha256: "abc",
+      reportCount: 0,
+      createdAt: 1000,
+      dsoTags: []
+    },
+    displayBytes: bytes,
+    thumbBytes: bytes
+  });
+
+  // R2 upload skips D1 gallery_blobs table and writes directly to public bucket
+  assert.equal(queries.some((q) => q.includes("gallery_blobs")), false);
+  assert.equal(publicBucket.objects.has("plates/r2test01/display.webp"), true);
+  assert.equal(privateBucket.objects.size, 0);
+
+  // Direct r2.dev URL emitted only for public visibility
+  const pubView = toPublicPlateView(
+    {
+      id: "r2test01", ticketJti: "j", deleteTokenHash: "h", ownerId: "u1", ownerName: null, shareToken: null,
+      visibility: "public", status: "live", license: "cc-by-4.0", consentAt: 1, consentVersion: "v1",
+      title: "M42", notes: null, captureMonth: null, coarseRegion: null, raDeg: 83.8, decDeg: -5.4,
+      fovWDeg: 2, fovHDeg: 1.5, rollDeg: 0, parity: 1, pixelScaleArcsec: 3, matchedInliers: 30,
+      logOddsScore: 100, residualRmsPx: 0.6, indexSource: "wide", healpixO5: 1,
+      displayBytes: 20, thumbBytes: 20, sha256: "abc", reportCount: 0, createdAt: 1, dsoTags: []
+    },
+    { r2PublicBaseUrl: "https://pub-example.r2.dev/" }
+  );
+  assert.equal(pubView.thumbUrl, "https://pub-example.r2.dev/plates/r2test01/thumb.webp");
+
+  // Switching public -> private moves objects out of public bucket into private bucket
+  await store.updateVisibility("r2test01", "private", null);
+  assert.equal(publicBucket.objects.size, 0);
+  assert.equal(privateBucket.objects.has("plates/r2test01/display.webp"), true);
+  assert.ok(await store.getBlob("r2test01", "thumb"));
+
+  await store.deletePlate("r2test01");
+  assert.equal(privateBucket.objects.size, 0);
 });

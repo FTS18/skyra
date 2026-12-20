@@ -669,6 +669,19 @@ export function SkyPhotoMatcherModal(props: SkyPhotoMatcherModalProps) {
       />
       <GalleryModal
         open={galleryOpen}
+        localHistory={solveHistory}
+        activePhotoName={photoName}
+        activeCanPublish={Boolean(
+          solution &&
+            solution.matchedInliers >= 12 &&
+            solution.logOddsScore >= 40 &&
+            solution.residualRmsPx <= 4.0 &&
+            (publishTicket || (extraction && extraction.stars.length >= 12))
+        )}
+        onDeleteLocalEntry={onDeleteHistoryEntry}
+        onOpenPublishActive={() => {
+          setPublishOpen(true);
+        }}
         onClose={() => {
           setGalleryOpen(false);
         }}
@@ -684,11 +697,14 @@ export function SkyPhotoMatcherModal(props: SkyPhotoMatcherModalProps) {
           onClose();
         }}
       />
-      {publishTicket && solution && (
+      {solution && (publishTicket || (extraction && extraction.stars.length >= 12)) && (
         <PublishToGalleryModal
           open={publishOpen}
           photoName={photoName ?? "skyra-plate"}
           imageElement={imageElement}
+          width={width}
+          height={height}
+          extraction={extraction}
           solution={solution}
           annotations={annotations}
           publishTicket={publishTicket}

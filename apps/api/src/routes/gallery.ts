@@ -115,13 +115,18 @@ export interface GalleryRouterOptions {
   readonly store: GalleryStore | null;
   readonly publishSecret?: string | undefined;
   readonly firebaseProjectId?: string | undefined;
+  readonly r2PublicBaseUrl?: string | undefined;
   readonly verifyIdToken?: (token: string, projectId: string) => Promise<VerifiedFirebaseUser | null>;
 }
 
 export function createGalleryRouter(options: GalleryRouterOptions): Hono {
   const router = new Hono();
-  const { store, publishSecret, firebaseProjectId } = options;
+  const { store, publishSecret, firebaseProjectId, r2PublicBaseUrl } = options;
   const verifyJwt = options.verifyIdToken ?? verifyFirebaseIdToken;
+  const cleanR2Base = r2PublicBaseUrl?.trim().replace(/\/+$/, "");
+
+  const toView = (plate: GalleryPlateRecord, includeShareToken = false) =>
+    toPublicPlateView(plate, { includeShareToken, r2PublicBaseUrl: cleanR2Base });
 
   const resolveAuthUser = async (headers: Headers): Promise<VerifiedFirebaseUser | null> => {
     if (!firebaseProjectId) return null;
@@ -142,7 +147,7 @@ export function createGalleryRouter(options: GalleryRouterOptions): Hono {
     c.header("Cache-Control", "public, max-age=30");
     return c.json({
       available: true,
-      items: res.items.map((p) => toPublicPlateView(p)),
+      items: res.items.map((p) => toView(p)),
       hasMore: res.hasMore
     });
   });
@@ -157,7 +162,7 @@ export function createGalleryRouter(options: GalleryRouterOptions): Hono {
     c.header("Cache-Control", "private, no-store");
     return c.json({
       ok: true,
-      items: res.items.map((p) => toPublicPlateView(p, { includeShareToken: true })),
+      items: res.items.map((p) => toView(p, true)),
       hasMore: res.hasMore
     });
   });
@@ -175,7 +180,7 @@ export function createGalleryRouter(options: GalleryRouterOptions): Hono {
     c.header("Cache-Control", "public, max-age=60");
     return c.json({
       available: true,
-      items: records.map((p) => toPublicPlateView(p))
+      items: records.map((p) => toView(p))
     });
   });
 
@@ -288,7 +293,7 @@ export function createGalleryRouter(options: GalleryRouterOptions): Hono {
     return c.json(
       {
         ok: true,
-        plate: toPublicPlateView(plate, { includeShareToken: Boolean(authUser) }),
+        plate: toView(plate, Boolean(authUser)),
         deleteToken
       },
       201
@@ -309,7 +314,7 @@ export function createGalleryRouter(options: GalleryRouterOptions): Hono {
     } else {
       c.header("Cache-Control", "public, max-age=60");
     }
-    return c.json(toPublicPlateView(plate, { includeShareToken: authUser?.uid === plate.ownerId }));
+    return c.json(toView(plate, authUser?.uid === plate.ownerId));
   });
 
   router.get("/:id/media/:variant", async (c) => {
@@ -324,16 +329,16 @@ export function createGalleryRouter(options: GalleryRouterOptions): Hono {
     if (!canViewPlate(plate, authUser, c.req.query("token"))) {
       return c.json({ error: "Media not found." }, 404);
     }
+    if (plate.visibility === "public" && cleanR2Base) {
+      return c.redirect(`${cleanR2Base}/plates/${plate.id}/${variantRaw}.webp`, 302);
+    }
     const bytes = await store.getBlob(plate.id, variantRaw);
     if (!bytes) return c.json({ error: "Media not found." }, 404);
     return new Response(new Uint8Array(bytes), {
       status: 200,
       headers: {
         "Content-Type": "image/webp",
-        "Cache-Control":
-          plate.visibility === "public"
-            ? "public, max-age=31536000, immutable"
-            : "private, no-store",
+        "Cache-Control": "private, no-store",
         "X-Content-Type-Options": "nosniff"
       }
     });
@@ -363,7 +368,7 @@ export function createGalleryRouter(options: GalleryRouterOptions): Hono {
         : null;
     await store.updateVisibility(plate.id, parsed.data.visibility, nextShareToken);
     const updated = { ...plate, visibility: parsed.data.visibility, shareToken: nextShareToken };
-    return c.json({ ok: true, plate: toPublicPlateView(updated, { includeShareToken: true }) });
+    return c.json({ ok: true, plate: toView(updated, true) });
   });
 
   router.post("/:id/report", async (c) => {

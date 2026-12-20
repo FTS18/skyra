@@ -1,6 +1,7 @@
-import type { PhotoOverlayAnnotations, PlateSolveSolution } from "@skyra/astro-core";
+import type { PhotoOverlayAnnotations, PlateSolveSolution, StarExtractionResult } from "@skyra/astro-core";
 import { Check, EyeOff, Globe, Loader2, Lock, ShieldCheck, Upload, X } from "lucide-react";
 import { useEffect, useState } from "react";
+import { requestCloudPlateSolve } from "../../lib/cloudSolveClient.ts";
 import { subscribeAuthState, type SkyraAuthUser } from "../../lib/firebaseAuth.ts";
 import {
   publishPlateToGallery,
@@ -15,9 +16,12 @@ export interface PublishToGalleryModalProps {
   readonly open: boolean;
   readonly photoName: string;
   readonly imageElement: HTMLImageElement | null;
+  readonly width: number;
+  readonly height: number;
+  readonly extraction: StarExtractionResult | null;
   readonly solution: PlateSolveSolution;
   readonly annotations: PhotoOverlayAnnotations | null;
-  readonly publishTicket: string;
+  readonly publishTicket: string | null;
   readonly onClose: () => void;
   readonly onPublished?: (plate: GalleryPlateView) => void;
 }
@@ -26,6 +30,9 @@ export function PublishToGalleryModal({
   open,
   photoName,
   imageElement,
+  width,
+  height,
+  extraction,
   solution,
   annotations,
   publishTicket,
@@ -88,8 +95,27 @@ export function PublishToGalleryModal({
     setSubmitting(true);
     setErrorMsg(null);
     try {
+      let ticket = publishTicket;
+      if (!ticket) {
+        if (!extraction || extraction.stars.length < 12) {
+          throw new Error("Need at least 12 extracted stars to verify plate ticket.");
+        }
+        const verified = await requestCloudPlateSolve({
+          width: width || solution.projection.width,
+          height: height || solution.projection.height,
+          stars: extraction.stars,
+          hintedVerticalFovDeg: solution.fovHeightDeg,
+          fovHintSource: "manual",
+          parityMode: solution.parity === -1 ? "mirrored" : "normal",
+          useDeepIndex: solution.fovHeightDeg <= 3.8
+        });
+        if (!verified.publishTicket) {
+          throw new Error("Could not mint cloud verification ticket for this solve.");
+        }
+        ticket = verified.publishTicket;
+      }
       const res = await publishPlateToGallery({
-        publishTicket,
+        publishTicket: ticket,
         visibility,
         title: title.trim(),
         ...(notes.trim() ? { notes: notes.trim() } : {}),
