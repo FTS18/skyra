@@ -35,6 +35,7 @@ import {
 import { useEffect, useRef, useState, type DragEvent } from "react";
 import { useDialogFocus } from "../../hooks/useDialogFocus.ts";
 import { hasCloudSolverConfigured, type SolveExecutionMode } from "../../lib/apiClient.ts";
+import { prewarmCloudSolver } from "../../lib/cloudSolveClient.ts";
 import type { PlateIndexSource } from "../../workers/plateSolverProtocol.ts";
 import type { HorizonMaskMode, PlateFovHintMode, PlateSolveStatus } from "../../hooks/usePlateSolver.ts";
 import type { SearchableTarget } from "../sky-hud/SearchPanel.tsx";
@@ -242,6 +243,12 @@ export function SkyPhotoMatcherModal(props: SkyPhotoMatcherModalProps) {
   const [nearbyLoading, setNearbyLoading] = useState(false);
   const [nearbyError, setNearbyError] = useState<string | null>(null);
   const [nearbyNonce, setNearbyNonce] = useState(0);
+
+  useEffect(() => {
+    if (open && solveMode === "online") {
+      prewarmCloudSolver();
+    }
+  }, [open, solveMode]);
 
   useEffect(() => {
     if (!open || !solution) {

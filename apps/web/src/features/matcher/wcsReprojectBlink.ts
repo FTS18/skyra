@@ -1,7 +1,10 @@
 import {
   cameraPixelToEqUnit,
+  extractStarsFromRgba,
   projectEqToImagePixel,
-  type CameraProjectionModel
+  unitCartesianToRaDec,
+  type CameraProjectionModel,
+  type UnmatchedTransient
 } from "@skyra/astro-core";
 import { getFirebaseIdToken } from "../../lib/firebaseAuth.ts";
 import { resolveGalleryMediaUrl, type GalleryPlateView } from "../../lib/galleryClient.ts";
@@ -86,7 +89,7 @@ function sampleBilinearRgba(
 export function buildWcsAlignedBlinkPair(
   frameA: WcsImageFrame,
   frameB: WcsImageFrame,
-  maxPreviewWidth = 440
+  maxPreviewWidth = 840
 ): WcsBlinkReprojection {
   const aspectA = frameA.model.height / Math.max(1, frameA.model.width);
   const outW = Math.max(160, Math.min(maxPreviewWidth, Math.round(frameA.model.width)));
@@ -94,7 +97,7 @@ export function buildWcsAlignedBlinkPair(
 
   const sampledA = drawResampledCanvas(frameA.image, outW, outH);
 
-  const srcBW = Math.max(160, Math.min(960, frameB.image.naturalWidth || frameB.model.width));
+  const srcBW = Math.max(160, Math.min(1200, frameB.image.naturalWidth || frameB.model.width));
   const srcBH = Math.max(120, Math.round((srcBW * (frameB.image.naturalHeight || frameB.model.height)) / Math.max(1, frameB.image.naturalWidth || frameB.model.width)));
   const sampledB = drawResampledCanvas(frameB.image, srcBW, srcBH);
 
@@ -237,6 +240,34 @@ export async function loadImageFromUrl(
       URL.revokeObjectURL(objUrl);
     }
   };
+}
+
+export function extractFallbackTransientsFromCanvas(
+  canvas: HTMLCanvasElement,
+  model: CameraProjectionModel,
+  maxStars = 180
+): readonly UnmatchedTransient[] {
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  if (!ctx || canvas.width < 16 || canvas.height < 16) return [];
+  const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const extracted = extractStarsFromRgba(data, canvas.width, canvas.height, {
+    channelMode: "auto",
+    autoMaskHorizon: false
+  });
+  const sx = model.width / canvas.width;
+  const sy = model.height / canvas.height;
+  return extracted.stars.slice(0, maxStars).map((star) => {
+    const unit = cameraPixelToEqUnit(model, star.x * sx, star.y * sy);
+    const eq = unitCartesianToRaDec(unit);
+    return {
+      x: star.x * sx,
+      y: star.y * sy,
+      raHours: eq.raHours,
+      decDeg: eq.decDeg,
+      snr: star.snr,
+      flux: star.flux
+    };
+  });
 }
 
 /**

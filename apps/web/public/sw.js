@@ -1,5 +1,6 @@
 const CACHE_NAME = "skyra-offline-v9";
 const REMOTE_MEDIA_CACHE = "skyra-remote-media-v2";
+const SHARE_TARGET_CACHE = "skyra-share-target-v1";
 const MAX_REMOTE_MEDIA_ENTRIES = 60;
 const CORE_SHELL_ASSETS = [
   "./",
@@ -72,7 +73,7 @@ self.addEventListener("install", (event) => {
 });
 
 self.addEventListener("activate", (event) => {
-  const keep = new Set([CACHE_NAME, REMOTE_MEDIA_CACHE]);
+  const keep = new Set([CACHE_NAME, REMOTE_MEDIA_CACHE, SHARE_TARGET_CACHE]);
   event.waitUntil(
     caches.keys().then((keys) =>
       Promise.all(keys.filter((k) => !keep.has(k)).map((k) => caches.delete(k)))
@@ -83,8 +84,34 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("fetch", (event) => {
   const { request } = event;
-  if (request.method !== "GET") return;
   const url = new URL(request.url);
+  if (request.method === "POST" && url.pathname.endsWith("/share-target")) {
+    event.respondWith(
+      (async () => {
+        try {
+          const formData = await request.formData();
+          const file = formData.get("image");
+          if (file instanceof File) {
+            const cache = await caches.open(SHARE_TARGET_CACHE);
+            await cache.put(
+              "./_shared_image",
+              new Response(file, {
+                headers: {
+                  "Content-Type": file.type || "image/jpeg",
+                  "X-Shared-Filename": encodeURIComponent(file.name || "shared-sky.jpg")
+                }
+              })
+            );
+          }
+        } catch {
+          // Ignore malformed share payloads and still open app shell.
+        }
+        return Response.redirect("./?shared=1", 303);
+      })()
+    );
+    return;
+  }
+  if (request.method !== "GET") return;
 
   if (url.origin !== self.location.origin) {
     if (!isCacheableRemoteMedia(url)) return;

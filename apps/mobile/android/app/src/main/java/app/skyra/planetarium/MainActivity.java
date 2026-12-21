@@ -1,12 +1,15 @@
 package app.skyra.planetarium;
 
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.os.VibratorManager;
+import android.util.Base64;
 import android.view.HapticFeedbackConstants;
 import android.view.KeyEvent;
 import android.view.WindowManager;
@@ -17,9 +20,14 @@ import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
+  private static final int MAX_SHARED_IMAGE_BYTES = 15 * 1024 * 1024;
   private volatile boolean hardwareVolumeZoomEnabled = true;
+  private volatile String pendingSharedImageJson = "";
 
   @Override
   public void onCreate(Bundle savedInstanceState) {
@@ -37,6 +45,7 @@ public class MainActivity extends BridgeActivity {
     }
 
     EphemerisSyncWorker.schedulePeriodic(getApplicationContext());
+    handleIncomingShareIntent(getIntent());
 
     getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
       @Override
@@ -59,6 +68,60 @@ public class MainActivity extends BridgeActivity {
         });
       }
     });
+  }
+
+  @Override
+  protected void onNewIntent(Intent intent) {
+    super.onNewIntent(intent);
+    setIntent(intent);
+    handleIncomingShareIntent(intent);
+  }
+
+  private void handleIncomingShareIntent(Intent intent) {
+    if (intent == null || !Intent.ACTION_SEND.equals(intent.getAction())) return;
+    Uri streamUri =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+            ? intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri.class)
+            : resolveLegacyStreamUri(intent);
+    if (streamUri == null) return;
+    String mimeType = getContentResolver().getType(streamUri);
+    if (mimeType == null || !mimeType.startsWith("image/")) {
+      mimeType = "image/jpeg";
+    }
+    final String finalMime = mimeType;
+    new Thread(() -> {
+      try (InputStream in = getContentResolver().openInputStream(streamUri)) {
+        if (in == null) return;
+        ByteArrayOutputStream buf = new ByteArrayOutputStream();
+        byte[] chunk = new byte[16384];
+        int total = 0;
+        int read;
+        while ((read = in.read(chunk)) != -1) {
+          total += read;
+          if (total > MAX_SHARED_IMAGE_BYTES) return;
+          buf.write(chunk, 0, read);
+        }
+        JSONObject payload = new JSONObject();
+        payload.put("mimeType", finalMime);
+        payload.put("name", "shared-sky.jpg");
+        payload.put("base64", Base64.encodeToString(buf.toByteArray(), Base64.NO_WRAP));
+        pendingSharedImageJson = payload.toString();
+        WebView webView = getBridge() != null ? getBridge().getWebView() : null;
+        if (webView != null) {
+          webView.post(() -> webView.evaluateJavascript(
+              "window.dispatchEvent(new Event('skyra-shared-image'));",
+              null
+          ));
+        }
+      } catch (Exception ignored) {
+        // Ignore unreadable or oversized share URIs.
+      }
+    }).start();
+  }
+
+  @SuppressWarnings("deprecation")
+  private Uri resolveLegacyStreamUri(Intent intent) {
+    return intent.getParcelableExtra(Intent.EXTRA_STREAM);
   }
 
   @Override
@@ -194,9 +257,23 @@ public class MainActivity extends BridgeActivity {
       prefs.edit().putString(kind, json).apply();
     }
 
+    @JavascriptInterface
+    public String consumePendingSharedImage() {
+      String out = pendingSharedImageJson;
+      pendingSharedImageJson = "";
+      return out != null ? out : "";
+    }
+
     @SuppressWarnings("deprecation")
     private Vibrator resolveLegacyVibrator() {
       return (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+    }
+
+    @JavascriptInterface
+    public String consumePendingSharedImage() {
+      String out = pendingSharedImageJson;
+      pendingSharedImageJson = "";
+      return out != null ? out : "";
     }
 
     @SuppressWarnings("deprecation")

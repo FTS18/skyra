@@ -36,6 +36,7 @@ import {
   formatRaHms
 } from "./matcherUtils.ts";
 import { NearbyAtlasCard } from "./NearbyAtlasCard.tsx";
+import { SolvedVisibilityCard } from "./SolvedVisibilityCard.tsx";
 import { OverlayBlendingControls } from "./OverlayBlendingControls.tsx";
 import { SolverControlsTab } from "./SolverControlsTab.tsx";
 import { SolverProgressBanner } from "./SolverProgressBanner.tsx";
@@ -611,6 +612,12 @@ export function MatcherDiagnosticsSidebar(props: MatcherDiagnosticsSidebarProps)
                 annotations={annotations}
                 constellations={constellations}
                 onSelectTarget={onSelectTarget}
+              />
+
+              <SolvedVisibilityCard
+                solution={solution}
+                observer={currentObserver}
+                simTimeMs={currentSimTimeMs}
               />
 
               {onBlinkNearbyPlate && onRefreshNearby && (

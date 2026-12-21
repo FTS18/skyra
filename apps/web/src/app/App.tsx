@@ -73,6 +73,7 @@ import {
 } from "../hooks/usePlateSolver.ts";
 import { useSkyraEngine } from "../hooks/useSkyraEngine.ts";
 import { useSpaceWeather } from "../hooks/useSpaceWeather.ts";
+import { useSharedImageIntent } from "../hooks/useSharedImageIntent.ts";
 import { useWakeLockAndImmersive } from "../hooks/useWakeLockAndImmersive.ts";
 import { apiUrl, shouldUseBackendApi } from "../lib/apiClient.ts";
 import { triggerHaptic } from "../lib/haptics.ts";
@@ -566,6 +567,11 @@ export function App() {
     },
     [plateSolver]
   );
+
+  useSharedImageIntent((file) => {
+    setMatcherOpen(true);
+    void plateSolver.solvePhotoSource(file, file.name);
+  });
 
   const handleChangeMatcherFovHint = useCallback(
     (mode: PlateFovHintMode) => {

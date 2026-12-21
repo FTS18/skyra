@@ -31,6 +31,7 @@ export interface CloudSolveRequestParams {
   readonly preferCloudPacksOnly?: boolean;
   readonly extraReferenceBodies?: readonly ExtraReferenceBody[];
   readonly signal?: AbortSignal;
+  readonly onColdStartRetry?: () => void;
 }
 
 export interface CloudSolveResult {
@@ -139,10 +140,31 @@ export async function requestCloudPlateSolve(params: CloudSolveRequestParams): P
     body,
     signal
   });
-  if (!res.ok) {
-    let errText = `Cloud solve failed (${String(res.status)})`;
+  let finalRes = res;
+  if ((finalRes.status === 502 || finalRes.status === 503) && !signal.aborted) {
+    params.onColdStartRetry?.();
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(resolve, 3_000);
+      signal.addEventListener(
+        "abort",
+        () => {
+          clearTimeout(timer);
+          reject(new DOMException("Aborted", "AbortError"));
+        },
+        { once: true }
+      );
+    });
+    finalRes = await fetch(resolveEndpoint(base, "/api/solve-sources"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body,
+      signal
+    });
+  }
+  if (!finalRes.ok) {
+    let errText = `Cloud solve failed (${String(finalRes.status)})`;
     try {
-      const errBody = (await res.json()) as { readonly error?: string };
+      const errBody = (await finalRes.json()) as { readonly error?: string };
       if (errBody.error) errText = errBody.error;
     } catch {
       // Preserve HTTP status fallback message.
@@ -150,7 +172,7 @@ export async function requestCloudPlateSolve(params: CloudSolveRequestParams): P
     throw new Error(errText);
   }
 
-  const parsed = (await res.json()) as Omit<CloudSolveResult, "payloadBytes">;
+  const parsed = (await finalRes.json()) as Omit<CloudSolveResult, "payloadBytes">;
   return {
     ...parsed,
     payloadBytes

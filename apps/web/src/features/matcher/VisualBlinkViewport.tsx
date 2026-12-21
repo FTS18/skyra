@@ -2,13 +2,15 @@ import {
   projectEqToImagePixel,
   raDecToUnitCartesian,
   reconstructCameraProjectionModel,
-  type CameraProjectionModel
+  type CameraProjectionModel,
+  type UnmatchedTransient
 } from "@skyra/astro-core";
 import { Layers, Maximize2, Minimize2, Pause, Play, RotateCcw, ZoomIn, ZoomOut } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { GalleryPlateView } from "../../lib/galleryClient.ts";
 import {
   buildWcsAlignedBlinkPair,
+  extractFallbackTransientsFromCanvas,
   loadGalleryPlateImage,
   loadImageFromUrl,
   type WcsBlinkReprojection,
@@ -50,6 +52,12 @@ export interface VisualBlinkViewportProps {
   readonly sourceA: BlinkVisualSource | null;
   readonly sourceB: BlinkVisualSource | null;
   readonly selectedCoord?: BlinkSelectedCoord | null;
+  readonly needsFallbackA?: boolean;
+  readonly needsFallbackB?: boolean;
+  readonly onExtractedFallback?: (
+    extractedA: readonly UnmatchedTransient[] | null,
+    extractedB: readonly UnmatchedTransient[] | null
+  ) => void;
 }
 
 type BlinkViewMode = "flicker" | "wipe" | "blend" | "a" | "b" | "diff";
@@ -107,7 +115,14 @@ async function resolveBlinkSource(
 }
 
 export function VisualBlinkViewport(props: VisualBlinkViewportProps) {
-  const { sourceA, sourceB, selectedCoord = null } = props;
+  const {
+    sourceA,
+    sourceB,
+    selectedCoord = null,
+    needsFallbackA = false,
+    needsFallbackB = false,
+    onExtractedFallback
+  } = props;
   const [mode, setMode] = useState<BlinkViewMode>("flicker");
   const [paused, setPaused] = useState(false);
   const [showA, setShowA] = useState(true);
@@ -130,11 +145,17 @@ export function VisualBlinkViewport(props: VisualBlinkViewportProps) {
     sourceA && sourceB
       ? `${sourceA.kind}:${sourceA.label}:${sourceA.kind === "plate" ? sourceA.plate.id : sourceA.kind === "local" ? sourceA.imageUrl : sourceA.image.src}|${sourceB.kind}:${sourceB.label}:${sourceB.kind === "plate" ? sourceB.plate.id : sourceB.kind === "local" ? sourceB.imageUrl : sourceB.image.src}`
       : "";
-  const sourcesRef = useRef({ sourceA, sourceB });
-  sourcesRef.current = { sourceA, sourceB };
+  const sourcesRef = useRef({ sourceA, sourceB, needsFallbackA, needsFallbackB, onExtractedFallback });
+  sourcesRef.current = { sourceA, sourceB, needsFallbackA, needsFallbackB, onExtractedFallback };
 
   useEffect(() => {
-    const { sourceA: curA, sourceB: curB } = sourcesRef.current;
+    const {
+      sourceA: curA,
+      sourceB: curB,
+      needsFallbackA: fbA,
+      needsFallbackB: fbB,
+      onExtractedFallback: notifyFallback
+    } = sourcesRef.current;
     if (!curA || !curB || !sourcePairKey) {
       setAlignedState(null);
       setError(null);
@@ -161,6 +182,11 @@ export function VisualBlinkViewport(props: VisualBlinkViewportProps) {
 
         const reproj = buildWcsAlignedBlinkPair(resolvedA.frame, resolvedB.frame);
         setAlignedState({ reproj, modelA: resolvedA.frame.model });
+        if ((fbA || fbB) && notifyFallback) {
+          const extA = fbA ? extractFallbackTransientsFromCanvas(reproj.canvasA, resolvedA.frame.model) : null;
+          const extB = fbB ? extractFallbackTransientsFromCanvas(reproj.canvasB, resolvedA.frame.model) : null;
+          notifyFallback(extA, extB);
+        }
       } catch (err: unknown) {
         if (!ac.signal.aborted) {
           setError(err instanceof Error ? err.message : "Could not align blink frames.");
@@ -521,7 +547,7 @@ export function VisualBlinkViewport(props: VisualBlinkViewportProps) {
             onPointerCancel={() => {
               dragRef.current = null;
             }}
-            className={`flex items-center justify-center overflow-hidden ${expanded ? "max-h-[60dvh]" : "max-h-60"} ${zoom > 1 ? "cursor-grab active:cursor-grabbing" : ""}`}
+            className={`flex items-center justify-center overflow-hidden ${expanded ? "h-[58dvh]" : "h-60"} ${zoom > 1 ? "cursor-grab active:cursor-grabbing" : ""}`}
           >
             <canvas
               ref={canvasRef}

@@ -2,7 +2,8 @@ import {
   compareTwoSolveCatalogs,
   type BlinkFrameRecord,
   type BlinkMatchEntry,
-  type PlateSolveSolution
+  type PlateSolveSolution,
+  type UnmatchedTransient
 } from "@skyra/astro-core";
 import { Crosshair, Download, ExternalLink, GitCompareArrows, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -115,6 +116,7 @@ export function CatalogBlinkModal({
   const [idB, setIdB] = useState<string>("");
   const [matchRadius, setMatchRadius] = useState(15);
   const [selectedIdx, setSelectedIdx] = useState<number | null>(null);
+  const [fallbackStars, setFallbackStars] = useState<Record<string, readonly UnmatchedTransient[]>>({});
 
   useDialogFocus(open, dialogRef, onClose);
 
@@ -175,9 +177,27 @@ export function CatalogBlinkModal({
   const sourceB = useMemo(() => resolveVisualSource(frameBId), [resolveVisualSource, frameBId]);
   const hasCommunityFrame = Boolean(frameA?.id.startsWith("community:") || frameB?.id.startsWith("community:"));
 
+  const effectiveFrameA = useMemo(
+    () =>
+      frameA && frameA.transients.length < 3 && fallbackStars[frameA.id]
+        ? { ...frameA, transients: fallbackStars[frameA.id] ?? [] }
+        : frameA,
+    [fallbackStars, frameA]
+  );
+  const effectiveFrameB = useMemo(
+    () =>
+      frameB && frameB.transients.length < 3 && fallbackStars[frameB.id]
+        ? { ...frameB, transients: fallbackStars[frameB.id] ?? [] }
+        : frameB,
+    [fallbackStars, frameB]
+  );
+
   const result = useMemo(
-    () => (frameA && frameB && frameA.id !== frameB.id ? compareTwoSolveCatalogs(frameA, frameB, matchRadius, 300) : null),
-    [frameA, frameB, matchRadius]
+    () =>
+      effectiveFrameA && effectiveFrameB && effectiveFrameA.id !== effectiveFrameB.id
+        ? compareTwoSolveCatalogs(effectiveFrameA, effectiveFrameB, matchRadius, 300)
+        : null,
+    [effectiveFrameA, effectiveFrameB, matchRadius]
   );
 
   const selectedCoord = useMemo<BlinkSelectedCoord | null>(() => {
@@ -312,6 +332,16 @@ export function CatalogBlinkModal({
                 sourceA={sourceA}
                 sourceB={sourceB}
                 selectedCoord={selectedCoord}
+                needsFallbackA={Boolean(frameA && frameA.transients.length < 3)}
+                needsFallbackB={Boolean(frameB && frameB.transients.length < 3)}
+                onExtractedFallback={(extA, extB) => {
+                  setFallbackStars((prev) => {
+                    const next = { ...prev };
+                    if (frameA && extA) next[frameA.id] = extA;
+                    if (frameB && extB) next[frameB.id] = extB;
+                    return next;
+                  });
+                }}
               />
             )}
 
