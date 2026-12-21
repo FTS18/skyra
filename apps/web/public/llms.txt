@@ -1,10 +1,11 @@
-# Skyra — 3D Interactive Planetarium & Astrophotography Planner
+# Skyra — 3D Interactive Planetarium, Plate Solver & Astrophotography Planner
 
-> Free open-source browser and Android 3D WebGL planetarium rendering 119,600+ real stars, deep-sky HiPS surveys, Solar System ephemerides, live LEO satellites, Vedic Panchang, and GOTO telescope framing offline-first.
+> Free open-source browser and Android 3D WebGL planetarium rendering 119,600+ real stars, 3,038 OpenNGC deep-sky objects, HiPS surveys, offline/cloud astrometric plate solving, a 3D community Live Atlas, Solar System ephemerides, live LEO satellites, Vedic Panchang, and GOTO telescope control.
 
 ## Official Links
 
 - **Live Web App:** https://skyra.pages.dev/
+- **Star Pack CDN:** https://skyra-packs.pages.dev/manifest.json
 - **GitHub Repository:** https://github.com/FTS18/skyra
 - **Android APK Releases:** https://github.com/FTS18/skyra/releases/latest
 - **GitHub Pages Mirror:** https://fts18.github.io/skyra/
@@ -13,9 +14,17 @@
 ## Core Astronomical Data & Precision
 
 - **Star Catalog:** 119,600+ stars compiled from the Astronexus HYG v4.1 database across an offline base catalog (`stars_base.bin`) plus 648 HEALPix LOD tiles, including stellar proper motion, B-V spectral color indices, atmospheric scintillation, and Bennett atmospheric refraction.
-- **Deep-Sky Objects & Multi-Band Imagery:** OpenNGC deep-sky catalog (Messier, NGC, IC, Collinder, VdB nebulae, galaxies, and clusters) with progressive all-sky HiPS streaming from CDS Alasky (`DSS2 Optical`, `Finkbeiner H-alpha`, `2MASS Near-IR`, `Mellinger Optical`), plus custom CSV/text target list import.
-- **Solar System & 3D Heliocentric Orrery:** Real-time ephemerides via `astronomy-engine` for the Sun (plus 1-year Solar Analemma figure-8 curve), Moon (live phase illumination, libration, Earth umbra/penumbra eclipse shader, selenographic lunar features), Mercury through Neptune, Saturn's Cassini ring, Galilean moons (`Io`, `Europa`, `Ganymede`, `Callisto`), active MPC comets, meteor shower radiants, target sky paths, and a switchable outer-space 3D Orrery mode.
+- **Deep-Sky Objects & Multi-Band Imagery:** 3,038 OpenNGC deep-sky objects (`V <= 12.8`: Messier, NGC, IC, Collinder, VdB nebulae, galaxies, and clusters) with progressive all-sky HiPS streaming from CDS Alasky (`DSS2 Optical`, `Finkbeiner H-alpha`, `2MASS Near-IR`, `Mellinger Optical`), plus custom CSV/text target list import.
+- **Bortle 8–9 Atmospheric Realism:** Physically inspired Rayleigh/Mie sky dome with LED-slate/sodium urban light-pollution domes, low-altitude extinction, bright-star smog halos, and horizon constellation fade.
+- **Solar System & 3D Heliocentric Orrery:** Real-time ephemerides via `astronomy-engine` for the Sun (plus 1-year Solar Analemma figure-8 curve), Moon (live phase illumination, libration, Earth umbra/penumbra eclipse shader, selenographic lunar features), Mercury through Neptune, Saturn's Cassini ring, Galilean moons (`Io`, `Europa`, `Ganymede`, `Callisto`), active MPC comets, meteor shower radiants, target sky paths, `M`-key angular distance ruler, and a switchable outer-space 3D Orrery mode.
 - **Live Satellite & ISS Tracker:** Web Worker SGP4 propagation (`satellite.js`) using live CelesTrak TLE feeds with sunlit vs. Earth-shadow orbital path coloring, 72-hour night-visible overhead pass predictions (deduplicated by station family), and `ISRO` spacecraft highlights.
+
+## Plate Solving, 2-Epoch Blink & Skyra Live Atlas
+
+- **Hybrid Online-First & Offline WASM Plate Solver:** Extracts star centroids locally on-device (photos stay local) and defaults to `~20 KB` source-list cloud solving (`POST /api/solve-sources` with Rust/WASM on Azure Container Apps) with automatic offline Web Worker fallback. Supports `wide`/`mid`/`deep` bundled uniformized indices (`<= 16 MiB` chunks) and optional `Tycho-2` (`0.22°–2.10°`) and `Gaia DR3` (`0.14°–0.55°`) packs.
+- **Distortion, Photometry & Exports:** EXIF/TIFF/PNG/WebP and 16-bit FITS parsing, dark-silhouette/urban foreground auto-masking, TAN-SIP order-2/3 and fisheye projections, batch auto-tagger, median-zeropoint transient magnitude calibration (`~Vmag ± err`), 1-click AAVSO VSX / SIMBAD / MPC lookups, and `WCS` / `FITS` / `JSON` / `SVG` / `objs` / `rdls` exports.
+- **2-Epoch WCS Visual Flicker & Nearby Plates:** Pixel-aligned `Flicker`, `Show A`, `Show B`, and `Diff |A-B|` comparison across active solves, local IndexedDB history, and overlapping community plates with clickable transient crosshairs.
+- **Skyra Gallery, Cloud Vault & 3D Live Atlas:** Opt-in EXIF/ICCP/XMP-stripped WebP plate publishing stored in dual-bucket Cloudflare R2 + D1 with HMAC `publishTicket` verification, Firebase Auth Private/Unlisted/Public My Vault, full analysis reopening on click, shareable `?plate=` permalinks, 3D sky dome footprints, author filtering, likes, and community reporting.
 
 ## Astrophotography, Sky Cultures & Mount Control
 

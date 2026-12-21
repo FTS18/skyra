@@ -9,11 +9,11 @@
     <title>Skyra — Free 3D Interactive Planetarium, Star Map &amp; Astrophotography Planner</title>
     <meta
       name="description"
-      content="Explore 119,600+ real stars, Messier &amp; NGC deep-sky nebulae with live CDS Alasky HiPS imagery, Solar System planets, 3D Orrery, ISS satellite tracking, GOTO telescope control, and AR night sky pointing free online and on Android."
+      content="Explore 119,600+ real stars, 3,038 OpenNGC deep-sky objects with CDS Alasky HiPS imagery, offline/cloud astrometric plate solving with 2-epoch WCS blink, 3D community sky atlas, live satellites, GOTO control, and AR sky pointing free on web and Android."
     />
     <meta
       name="keywords"
-      content="3D planetarium online, interactive star map, virtual night sky viewer, free sky map web app, Stellarium web alternative, astrophotography mosaic planner, telescope FOV simulator, polar alignment reticle, HiPS DSS2 sky survey, live ISS satellite tracker, Indian Nakshatras star map, ASCOM Alpaca web control, astronomy PWA Android APK"
+      content="3D planetarium online, interactive star map, virtual night sky viewer, free sky map web app, Stellarium web alternative, astrometry plate solver online, offline WASM plate solver, FITS WCS annotator, 2-epoch transient blink comparator, astrophotography mosaic planner, telescope FOV simulator, polar alignment reticle, HiPS DSS2 sky survey, live ISS satellite tracker, Indian Nakshatras star map, ASCOM Alpaca web control, astronomy PWA Android APK"
     />
     <meta name="author" content="FTS18" />
     <meta name="application-name" content="Skyra" />
@@ -35,7 +35,7 @@
     />
     <meta
       property="og:description"
-      content="Explore 119,600+ HYG stars, real DSS2 HiPS nebulae, Solar System 3D Orrery, live LEO satellites, mosaic framing, and AR night sky pointing right in your browser or Android device."
+      content="Explore 119,600+ HYG stars, DSS2 HiPS nebulae, offline/cloud plate solving with Tycho-2 and Gaia DR3, 2-epoch WCS flicker blink, 3D Live Atlas, Solar System Orrery, and AR night sky pointing."
     />
     <meta property="og:image" content="https://skyra.pages.dev/icons/og-card.png" />
     <meta property="og:image:width" content="1200" />
@@ -51,7 +51,7 @@
     />
     <meta
       name="twitter:description"
-      content="Real-time 3D WebGL star map with 119,600+ stars, DSS2 HiPS deep-sky photography, live satellites, mosaic planner, and AR sky pointing."
+      content="Real-time 3D WebGL star map with 119,600+ stars, DSS2 HiPS deep-sky surveys, astrometric plate solving, 2-epoch WCS blink, live satellites, and AR sky pointing."
     />
     <meta name="twitter:image" content="https://skyra.pages.dev/icons/og-card.png" />
 
@@ -96,8 +96,11 @@
             "downloadUrl": "https://github.com/FTS18/skyra/releases/latest",
             "license": "https://opensource.org/licenses/MIT",
             "featureList": [
-              "119,600+ HYG v4.1 binary stars with HEALPix LOD streaming and proper motion",
+              "119,600+ HYG v4.1 binary stars with HEALPix LOD streaming, proper motion, and 3,038 OpenNGC DSOs",
               "Real-time CDS Alasky HiPS surveys (DSS2 Optical, Finkbeiner H-alpha, 2MASS Near-IR, Mellinger)",
+              "Hybrid offline Rust/WASM and cloud astrometric plate solver (0.14°-80° via HYG, Tycho-2, Gaia DR3) with TAN-SIP, FITS/EXIF, and photometric Vmag calibration",
+              "2-epoch WCS visual flicker comparator (Flicker / Diff |A-B|) with transient crosshairs and VSX/SIMBAD/MPC lookups",
+              "Opt-in Skyra Gallery, Private/Unlisted Firebase Auth Vault, dual-bucket R2 media storage, and 3D Live Atlas footprints",
               "Solar System planets, Galilean moons, Saturn Cassini rings, lunar surface craters, and 3D Heliocentric Orrery",
               "SGP4 live ISS and Starlink satellite tracking with sunlit vs Earth-shadow orbital arcs",
               "Astrophotography sensor framing, 2x2 and 3x2 mosaic planner with N.I.N.A JSON export, and Polaris hour-angle reticle",
@@ -116,7 +119,7 @@
             "@id": "https://skyra.pages.dev/#source",
             "name": "Skyra Planetarium Source Code",
             "codeRepository": "https://github.com/FTS18/skyra",
-            "programmingLanguage": ["TypeScript", "GLSL", "React"],
+            "programmingLanguage": ["TypeScript", "GLSL", "React", "Rust", "WebAssembly"],
             "runtimePlatform": "WebGL2, Node.js, Capacitor Android",
             "license": "https://opensource.org/licenses/MIT"
           },

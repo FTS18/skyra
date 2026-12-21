@@ -32,29 +32,31 @@ skyra/
 │   │   ├── android/             # Kotlin plugins (100Hz RotationVector, CameraX AR, SQLite)
 │   │   ├── ios/                 # Swift plugins (CMMotionManager, AVFoundation AR, SQLite)
 │   │   └── capacitor.config.ts
-│   └── api/                     # Edge/Backend API (Hono / Cloudflare Workers or Fastify)
+│   └── api/                     # Hono API (Cloudflare Worker + D1 + dual R2, Node/Docker cloud solver)
+│       ├── migrations/          # D1 SQLite migrations (gallery, auth vault, transients, community)
 │       └── src/
-│           ├── routes/          # /tle (CelesTrak cache), /weather (cloud cover), /alerts, /spots
-│           ├── jobs/            # Cron jobs for TLE refresh & ISS/eclipse pass notifications
-│           └── lib/             # Rate limiting, Zod validation, Redis/KV caching
+│           ├── routes/          # /tle, /comets, /weather, /space-weather, /alerts, /solve-sources, /gallery
+│           └── lib/             # D1/R2 store, worker-thread solver, streaming pack cache, JWT & WebP guards
 ├── packages/
 │   ├── sky-engine/              # Pure imperative Three.js (WebGL2/WebGPU) engine — ZERO React dep
 │   │   └── src/
 │   │       ├── core/            # Render loop, GPU resource pool, pre-allocated scratch buffers
 │   │       ├── camera/          # Float64 precision camera, log FOV zoom, SLERP fly-to
-│   │       ├── shaders/         # Custom GLSL (stars, atmosphere, Milky Way, twinkling, planets)
+│   │       ├── shaders/         # Custom GLSL (stars, atmosphere, Bortle 8-9 skyglow, Milky Way, planets)
 │   │       ├── labels/          # 2D canvas / MSDF text renderer + AABB overlap collision solver
 │   │       ├── lod/             # HEALPix tile streaming & LRU GPU BufferGeometry cache
 │   │       └── workers/         # Ephemeris, SGP4 satellite propagation, spatial cone picking
-│   ├── astro-core/              # Pure shared astronomy & sensor math (unit-tested against JPL)
+│   ├── astro-core/              # Pure shared astronomy, plate solver, photometry, blink & sensor math
 │   │   └── src/
+│   │       ├── astrometry/      # Quad indices, TAN-SIP/fisheye solver, autoSkyMask, WCS/blink/photometry
 │   │       ├── coords/          # RA/Dec <-> Alt/Az, Local Sidereal Time, precession, Float64 transforms
 │   │       ├── sensors/         # Quaternion orientation + Madgwick/Complementary gyro-compass filter
 │   │       └── catalogs/        # Binary .bin schema parser & typed-array decoders
+│   ├── wasm-astrometry/         # Optional Rust/WASM 4D KD-tree, quad verifier & centroid kernel
 │   ├── ui/                      # Shared accessible UI primitives & design-system components
 │   └── config/                  # Shared tsconfig, ESLint, Prettier, & Tailwind presets
 ├── tools/
-│   └── data-pipeline/           # Offline CLI compiler: HYG/Hipparcos/Gaia -> .bin + HEALPix + .ktx2
+│   └── data-pipeline/           # HYG/OpenNGC/Tycho-2/Gaia compilers, CF chunks, benchmark & smoke checks
 ├── docs/                        # Architecture, shader notes, & API documentation
 ├── .env.example                 # Environment variable contract (no secrets committed)
 ├── .gitignore
@@ -146,7 +148,11 @@ skyra/
 
 ### Phase 7 — Startup Differentiators, Backend & Performance Audit (`apps/api/`, `apps/web/`)
 **Goal:** Turn the engine into a complete observatory workbench and verify every bottleneck.
-- [x] **Astrophotography Planner & Sky Cultures:** Framing & Mosaic reticle, sub-exposure Bortle SNR estimator, Bortle 1–9 light-pollution control, Astronomical Darkness & Moonless Night timeline, Open-Meteo cloud forecast, NOAA SWPC space weather (`/api/space-weather`), custom CSV catalogs, Vedic Panchang & Nakshatras, and ASCOM Alpaca / WebSerial LX200 mount control.
+- [x] **Astrophotography Planner & Sky Cultures:** Framing & Mosaic reticle, sub-exposure Bortle SNR estimator, Bortle 1–9 light-pollution control (including Bortle 8–9 urban LED/sodium Mie domes & extinction), Astronomical Darkness & Moonless Night timeline, Open-Meteo cloud forecast, NOAA SWPC space weather (`/api/space-weather`), custom CSV catalogs, Vedic Panchang & Nakshatras, and ASCOM Alpaca / WebSerial LX200 mount control.
+- [x] **Offline/Cloud Plate Solver (`0.14°–80°`) & Rust/WASM Kernel:** Hybrid online-first `~20 KB` source-list cloud solver (`POST /api/solve-sources` on Azure Container Apps with `worker_threads`) + offline Web Worker solver, multi-pass HEALPix-uniformized `wide`/`mid`/`deep` + `Tycho-2` / `Gaia DR3` CDN packs (`<= 16 MiB` chunks), TAN-SIP/fisheye distortion, EXIF/FITS parsing, dark-silhouette/urban foreground masking, photometric `Vmag ± err` calibration with VSX/SIMBAD/MPC lookups, batch auto-tagger, and WCS/FITS/SVG/JSON exports.
+- [x] **Skyra Gallery, Cloud Vault, 3D Live Atlas & 2-Epoch Blink:** Opt-in EXIF/ICCP/XMP-stripped WebP publishing backed by HMAC `publishTicket`, Cloudflare D1 + dual-bucket R2 storage, Firebase Auth Private/Unlisted/Public Vault, `?plate=` permalinks, 3D dome Live Atlas footprints, Nearby Overlapping Plates, author filtering, likes, 3-report auto-hide + `X-Moderator-Key` moderation queue, and WCS pixel-reprojected visual flicker & crosshair blink.
+- [x] **Automated Multi-Cloud CI/CD & Verification:** GitHub Actions Rust caching + `cargo test`, synthetic golden plate-solver benchmark gate, 25 MiB chunk guard, shared `ephemeris-data-branch` concurrency lock, Cloudflare D1/Worker/Pages deploy hooks, Azure Container Apps passwordless OIDC rollout, and weekly live smoke checks (`live-smoke.yml`).
 - [ ] **Push Pass Alerts:** Background Web Push VAPID / FCM notifications for bright ISS flyovers and meteor shower peaks (currently uses `/api/alerts/subscribe` pass-window matching).
+- [ ] **Automated Image Classifier (`nsfw_score`):** Async image moderation worker queue/cron once public Gallery submission volume grows (moderation queue UI/API + `nsfw_score` column already live).
 - [ ] **Profiling Pass:** Audit in Chrome DevTools Performance, Memory Heap Snapshot (zero leaks), and Spector.js (minimize draw calls & shader switches).
   - **Final Targets:** Cold start `< 1.2s`, Frame time `< 8ms`, JS Heap `< 120MB`.
