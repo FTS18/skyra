@@ -23,7 +23,8 @@ function readUint32Le(bytes: Uint8Array, offset: number): number {
 
 /**
  * Verifies WebP RIFF magic bytes and walks chunk headers to reject any payload
- * carrying EXIF, XMP, or ICCP metadata (defense-in-depth behind Canvas re-encode).
+ * carrying EXIF or XMP metadata (defense-in-depth behind Canvas re-encode).
+ * sRGB ICCP color profiles emitted by browser Canvas encoders are permitted.
  */
 export function validateCleanWebp(
   bytes: Uint8Array,

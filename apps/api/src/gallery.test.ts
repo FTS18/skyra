@@ -500,9 +500,35 @@ void test("2-Epoch Transients: persists unmatchedTransients on publish and retur
   assert.equal(found.unmatchedTransients?.length, 1);
 });
 
-void test("Community Features: author filter, likes toggle, and moderation queue resolve", async () => {
+void test("Community Features: author filter, signed-in-only likes toggle, CORS allowlist, and moderation queue resolve", async () => {
   const store = new MemoryGalleryStore();
-  const app = createApiApp({ ...TEST_ENV, GALLERY_MODERATOR_KEY: "mod-secret-key-123456" }, { galleryStore: store });
+  const app = createApiApp(TEST_ENV);
+  app.route(
+    "/api/comm-test",
+    createGalleryRouter({
+      store,
+      publishSecret: TEST_SECRET,
+      moderatorKey: "mod-secret-key-123456",
+      firebaseProjectId: "skyra-2c428",
+      verifyIdToken: (tok) =>
+        tok === "voter-jwt"
+          ? Promise.resolve({ uid: "uid-voter", name: "Voter", email: "voter@skyra.test" })
+          : Promise.resolve(null)
+    })
+  );
+
+  // CORS allowlist & nosniff verification
+  const allowedCors = await app.request("http://localhost/health", {
+    headers: { Origin: "https://skyra.pages.dev" }
+  });
+  assert.equal(allowedCors.headers.get("access-control-allow-origin"), "https://skyra.pages.dev");
+  assert.equal(allowedCors.headers.get("x-content-type-options"), "nosniff");
+
+  const blockedCors = await app.request("http://localhost/health", {
+    headers: { Origin: "https://evil.example" }
+  });
+  assert.equal(blockedCors.headers.get("access-control-allow-origin"), null);
+
   const ticket = await signPublishTicket(
     {
       raDeg: 210.5,
@@ -520,7 +546,7 @@ void test("Community Features: author filter, likes toggle, and moderation queue
     TEST_SECRET
   );
   const webpB64 = toBase64(makeMinimalWebp());
-  const pubRes = await app.request("http://localhost/api/gallery/publish", {
+  const pubRes = await app.request("http://localhost/api/comm-test/publish", {
     method: "POST",
     headers: { "Content-Type": "application/json", "CF-Connecting-IP": "8.8.8.8" },
     body: JSON.stringify({
@@ -538,39 +564,96 @@ void test("Community Features: author filter, likes toggle, and moderation queue
   const pubJson = (await pubRes.json()) as { readonly plate: { readonly id: string; readonly likesCount: number } };
   assert.equal(pubJson.plate.likesCount, 0);
 
-  // Like & unlike idempotency
-  const like1 = await app.request(`http://localhost/api/gallery/${pubJson.plate.id}/like`, {
+  // Anonymous like rejected (401); authenticated like & unlike toggle cleanly
+  const anonLike = await app.request(`http://localhost/api/comm-test/${pubJson.plate.id}/like`, {
     method: "POST",
     headers: { "CF-Connecting-IP": "5.5.5.5" }
+  });
+  assert.equal(anonLike.status, 401);
+
+  const like1 = await app.request(`http://localhost/api/comm-test/${pubJson.plate.id}/like`, {
+    method: "POST",
+    headers: { Authorization: "Bearer voter-jwt", "CF-Connecting-IP": "5.5.5.5" }
   });
   assert.equal(like1.status, 200);
   const like1Json = (await like1.json()) as { readonly liked: boolean; readonly likesCount: number };
   assert.equal(like1Json.liked, true);
   assert.equal(like1Json.likesCount, 1);
 
-  const sortedLikes = await app.request("http://localhost/api/gallery?sort=likes");
+  const sortedLikes = await app.request("http://localhost/api/comm-test?sort=likes");
   assert.equal(sortedLikes.status, 200);
   const sortedJson = (await sortedLikes.json()) as { readonly items: readonly { readonly likesCount: number }[] };
   assert.equal(sortedJson.items[0]?.likesCount, 1);
 
-  const unlike = await app.request(`http://localhost/api/gallery/${pubJson.plate.id}/like`, {
+  const unlike = await app.request(`http://localhost/api/comm-test/${pubJson.plate.id}/like`, {
     method: "POST",
-    headers: { "CF-Connecting-IP": "5.5.5.5" }
+    headers: { Authorization: "Bearer voter-jwt", "CF-Connecting-IP": "5.5.5.5" }
   });
   const unlikeJson = (await unlike.json()) as { readonly liked: boolean; readonly likesCount: number };
   assert.equal(unlikeJson.liked, false);
   assert.equal(unlikeJson.likesCount, 0);
 
-  // NSFW report enters moderation queue; non-moderator rejected (403); moderator restores cleanly
-  await app.request(`http://localhost/api/gallery/${pubJson.plate.id}/report`, {
+  // Private plate rejects likes & reports (404) so existence isn't leaked
+  const privTicket = await signPublishTicket(
+    {
+      raDeg: 211.5,
+      decDeg: 55.3,
+      fovWDeg: 2.0,
+      fovHDeg: 1.5,
+      rollDeg: 0,
+      parity: 1,
+      scaleArcsec: 3.4,
+      inliers: 28,
+      score: 98,
+      rmsPx: 0.42,
+      indexSource: "tycho_20"
+    },
+    TEST_SECRET
+  );
+  const privPub = await app.request("http://localhost/api/comm-test/publish", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: "Bearer voter-jwt" },
+    body: JSON.stringify({
+      publishTicket: privTicket,
+      visibility: "private",
+      title: "Private Check",
+      license: "cc0",
+      consentAccepted: true,
+      displayWebpBase64: webpB64,
+      thumbWebpBase64: webpB64
+    })
+  });
+  const privJson = (await privPub.json()) as { readonly plate: { readonly id: string } };
+  const privLike = await app.request(`http://localhost/api/comm-test/${privJson.plate.id}/like`, {
+    method: "POST",
+    headers: { Authorization: "Bearer voter-jwt" }
+  });
+  assert.equal(privLike.status, 404);
+  const privReport = await app.request(`http://localhost/api/comm-test/${privJson.plate.id}/report`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "CF-Connecting-IP": "6.6.6.6" },
+    body: JSON.stringify({ reason: "spam" })
+  });
+  assert.equal(privReport.status, 404);
+
+  // NSFW report enters moderation queue; duplicate report ignored; non-moderator rejected (403); moderator resolves
+  const rep1 = await app.request(`http://localhost/api/comm-test/${pubJson.plate.id}/report`, {
     method: "POST",
     headers: { "Content-Type": "application/json", "CF-Connecting-IP": "6.6.6.6" },
     body: JSON.stringify({ reason: "nsfw" })
   });
-  const badMod = await app.request("http://localhost/api/gallery/moderation/queue");
+  assert.equal(((await rep1.json()) as { readonly accepted: boolean }).accepted, true);
+  const repDup = await app.request(`http://localhost/api/comm-test/${pubJson.plate.id}/report`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "CF-Connecting-IP": "6.6.6.6" },
+    body: JSON.stringify({ reason: "nsfw" })
+  });
+  assert.equal(((await repDup.json()) as { readonly accepted: boolean }).accepted, false);
+
+  const badMod = await app.request("http://localhost/api/comm-test/moderation/queue");
   assert.equal(badMod.status, 403);
 
-  const modQueue = await app.request("http://localhost/api/gallery/moderation/queue", {
+  const modQueue = await app.request("http://localhost/api/comm-test/moderation/queue", {
     headers: { "X-Moderator-Key": "mod-secret-key-123456" }
   });
   assert.equal(modQueue.status, 200);
@@ -580,7 +663,7 @@ void test("Community Features: author filter, likes toggle, and moderation queue
   assert.equal(qJson.items.length, 1);
   assert.ok((qJson.items[0]?.nsfwScore ?? 0) >= 0.35);
 
-  const dismiss = await app.request(`http://localhost/api/gallery/moderation/${pubJson.plate.id}/resolve`, {
+  const dismiss = await app.request(`http://localhost/api/comm-test/moderation/${pubJson.plate.id}/resolve`, {
     method: "POST",
     headers: { "Content-Type": "application/json", "X-Moderator-Key": "mod-secret-key-123456" },
     body: JSON.stringify({ action: "dismiss_reports", nsfwScore: 0 })

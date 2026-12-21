@@ -221,6 +221,11 @@ export function GalleryModal({
   };
 
   const handleToggleLike = async (plate: GalleryPlateView) => {
+    if (!authUser) {
+      setAuthOpen(true);
+      setErrorMsg("Sign in to like public plates.");
+      return;
+    }
     const prevLikes = plate.likesCount ?? 0;
     const wasLiked = likedIds.has(plate.id);
     const optimisticCount = Math.max(0, prevLikes + (wasLiked ? -1 : 1));
@@ -239,9 +244,9 @@ export function GalleryModal({
     try {
       const res = await toggleGalleryPlateLike(plate.id);
       applyPatch(res.likesCount, res.liked);
-    } catch {
+    } catch (err: unknown) {
       applyPatch(prevLikes, wasLiked);
-      setErrorMsg("Could not update like right now. Please try again.");
+      setErrorMsg(err instanceof Error ? err.message : "Could not update like right now. Please try again.");
     }
   };
 

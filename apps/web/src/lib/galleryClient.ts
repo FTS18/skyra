@@ -266,7 +266,16 @@ export async function toggleGalleryPlateLike(
     headers: idToken ? { Authorization: `Bearer ${idToken}` } : {},
     signal: AbortSignal.timeout(10_000)
   });
-  if (!res.ok) throw new Error(`Like toggle failed (${String(res.status)}).`);
+  if (!res.ok) {
+    let msg = `Like toggle failed (${String(res.status)}).`;
+    try {
+      const err = (await res.json()) as { readonly error?: string };
+      if (err.error) msg = err.error;
+    } catch {
+      // Preserve HTTP status fallback.
+    }
+    throw new Error(msg);
+  }
   return (await res.json()) as { readonly liked: boolean; readonly likesCount: number };
 }
 

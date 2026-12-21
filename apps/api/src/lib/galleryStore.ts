@@ -302,7 +302,7 @@ export class MemoryGalleryStore implements GalleryStore {
     hideThreshold: number
   ): Promise<GalleryReportResult | null> {
     const p = this.plates.get(id);
-    if (!p || p.status === "removed") return Promise.resolve(null);
+    if (!p || p.status === "removed" || p.visibility !== "public") return Promise.resolve(null);
     const seen = this.reports.get(id) ?? new Set<string>();
     if (seen.has(ipHash)) {
       return Promise.resolve({ accepted: false, reportCount: p.reportCount, autoHidden: p.status === "hidden" });
@@ -323,7 +323,7 @@ export class MemoryGalleryStore implements GalleryStore {
 
   toggleLike(id: string, voterHash: string): Promise<GalleryLikeResult | null> {
     const p = this.plates.get(id);
-    if (!p || p.status !== "live") return Promise.resolve(null);
+    if (!p || p.status !== "live" || p.visibility !== "public") return Promise.resolve(null);
     const voters = this.likes.get(id) ?? new Set<string>();
     let liked: boolean;
     if (voters.has(voterHash)) {

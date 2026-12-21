@@ -24,6 +24,9 @@ const HEALPIX_ORDER = 5;
 const MAX_PUBLISH_BODY_BYTES = 1_150 * 1024;
 const DAILY_ANON_PUBLISH_LIMIT = 5;
 const DAILY_AUTH_PUBLISH_LIMIT = 30;
+const DAILY_ANON_REPORT_LIMIT = 10;
+const DAILY_AUTH_REPORT_LIMIT = 30;
+const MINUTE_LIKE_LIMIT = 30;
 const REPORT_HIDE_THRESHOLD = 3;
 const CONSENT_VERSION = "v1";
 
@@ -461,7 +464,9 @@ export function createGalleryRouter(options: GalleryRouterOptions): Hono {
   });
 
   router.post("/:id/report", async (c) => {
-    if (!store) return c.json({ ok: false, error: "Gallery unavailable." }, 503);
+    if (!store || !publishSecret) {
+      return c.json({ ok: false, error: "Gallery reporting is unavailable." }, 503);
+    }
     let body: unknown;
     try {
       body = await c.req.json();
@@ -472,26 +477,47 @@ export function createGalleryRouter(options: GalleryRouterOptions): Hono {
     if (!parsed.success) {
       return c.json({ ok: false, error: "Invalid report payload." }, 400);
     }
-    const day = new Date().toISOString().slice(0, 10);
-    const ipHash = await sha256Hex(`${day}:${publishSecret ?? "skyra-report"}:${getClientIp(c.req.raw.headers)}`);
+    const nowMs = Date.now();
+    const day = new Date(nowMs).toISOString().slice(0, 10);
+    const authUser = await resolveAuthUser(c.req.raw.headers);
+    const clientIp = getClientIp(c.req.raw.headers);
+    const reportLimitKey = authUser
+      ? `report:${day}:u:${authUser.uid}`
+      : `report:${day}:ip:${await sha256Hex(`${day}:${publishSecret}:${clientIp}`)}`;
+    const maxReportsPerDay = authUser ? DAILY_AUTH_REPORT_LIMIT : DAILY_ANON_REPORT_LIMIT;
+    if (!(await store.incrementRateLimit(reportLimitKey, maxReportsPerDay, nowMs))) {
+      return c.json({ ok: false, error: "Daily report limit reached. Please try again tomorrow." }, 429);
+    }
+    // Persistent salted hash prevents one reporter from re-triggering auto-hide on consecutive days.
+    const reporterSeed = authUser ? `uid:${authUser.uid}` : `ip:${clientIp}`;
+    const reporterHash = await sha256Hex(`${publishSecret}:report:${reporterSeed}`);
     const result = await store.recordReport(
       c.req.param("id"),
       parsed.data.reason,
       parsed.data.details ?? null,
-      ipHash,
+      reporterHash,
       REPORT_HIDE_THRESHOLD,
-      Date.now()
+      nowMs
     );
     if (!result) return c.json({ ok: false, error: "Plate not found." }, 404);
     return c.json({ ok: true, ...result });
   });
 
   router.post("/:id/like", async (c) => {
-    if (!store?.toggleLike) return c.json({ ok: false, error: "Gallery likes unavailable." }, 503);
+    if (!store?.toggleLike || !publishSecret) {
+      return c.json({ ok: false, error: "Gallery likes unavailable." }, 503);
+    }
     const authUser = await resolveAuthUser(c.req.raw.headers);
-    const voterSeed = authUser ? `uid:${authUser.uid}` : `ip:${getClientIp(c.req.raw.headers)}`;
-    const voterHash = await sha256Hex(`${publishSecret ?? "skyra-like"}:${voterSeed}`);
-    const result = await store.toggleLike(c.req.param("id"), voterHash, Date.now());
+    if (!authUser) {
+      return c.json({ ok: false, error: "Sign in required to like plates." }, 401);
+    }
+    const nowMs = Date.now();
+    const minuteBucket = Math.floor(nowMs / 60_000);
+    if (!(await store.incrementRateLimit(`like:${String(minuteBucket)}:u:${authUser.uid}`, MINUTE_LIKE_LIMIT, nowMs))) {
+      return c.json({ ok: false, error: "Too many like requests; please slow down." }, 429);
+    }
+    const voterHash = await sha256Hex(`${publishSecret}:like:uid:${authUser.uid}`);
+    const result = await store.toggleLike(c.req.param("id"), voterHash, nowMs);
     if (!result) return c.json({ ok: false, error: "Plate not found." }, 404);
     return c.json({ ok: true, ...result });
   });

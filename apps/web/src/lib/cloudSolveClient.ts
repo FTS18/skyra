@@ -48,11 +48,12 @@ export interface CloudSolveResult {
   readonly outcome: PlateSolveOutcome;
 }
 
-const CLOUD_SOLVE_TIMEOUT_MS = 45_000;
+const CLOUD_SOLVE_TIMEOUT_MS = 75_000;
+const CLOUD_DEEP_SOLVE_TIMEOUT_MS = 95_000;
 const CLOUD_STATUS_TIMEOUT_MS = 6_000;
 const CLOUD_PREWARM_TIMEOUT_MS = 15_000;
 const CLOUD_PREWARM_COOLDOWN_MS = 90_000;
-const MAX_UPLOADED_STARS = 640;
+const MAX_UPLOADED_STARS = 960;
 
 let lastPrewarmAtMs = 0;
 
@@ -128,7 +129,8 @@ export async function requestCloudPlateSolve(params: CloudSolveRequestParams): P
       : {})
   });
   const payloadBytes = new TextEncoder().encode(body).byteLength;
-  const timeoutSignal = AbortSignal.timeout(CLOUD_SOLVE_TIMEOUT_MS);
+  const timeoutMs = params.deepSearch ? CLOUD_DEEP_SOLVE_TIMEOUT_MS : CLOUD_SOLVE_TIMEOUT_MS;
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
   const signal = params.signal ? AbortSignal.any([params.signal, timeoutSignal]) : timeoutSignal;
 
   const res = await fetch(resolveEndpoint(base, "/api/solve-sources"), {

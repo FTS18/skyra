@@ -17,10 +17,43 @@ export interface ApiAppOptions {
   readonly galleryStore?: GalleryStore | null;
 }
 
+const ALLOWED_EXACT_ORIGINS = new Set([
+  "https://skyra.pages.dev",
+  "https://fts18.github.io",
+  "https://localhost",
+  "capacitor://localhost",
+  "http://localhost:5173",
+  "http://localhost:4173",
+  "http://127.0.0.1:5173"
+]);
+
+const CF_PAGES_PREVIEW_RE = /^https:\/\/[a-z0-9-]+\.skyra\.pages\.dev$/;
+
+function resolveCorsOrigin(origin: string): string | null {
+  if (!origin) return null;
+  if (ALLOWED_EXACT_ORIGINS.has(origin) || CF_PAGES_PREVIEW_RE.test(origin)) {
+    return origin;
+  }
+  return null;
+}
+
 export function createApiApp(env: ApiEnv, options: ApiAppOptions = {}): Hono {
   const app = new Hono();
 
-  app.use("*", cors());
+  app.use("*", async (c, next) => {
+    await next();
+    c.header("X-Content-Type-Options", "nosniff");
+  });
+
+  app.use(
+    "*",
+    cors({
+      origin: (origin) => resolveCorsOrigin(origin),
+      allowMethods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+      allowHeaders: ["Content-Type", "Authorization", "X-Delete-Token", "X-Moderator-Key"],
+      maxAge: 86400
+    })
+  );
 
   app.onError((err, c) => {
     console.error("[skyra-api] unhandled route error", { message: err.message });

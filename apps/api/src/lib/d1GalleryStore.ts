@@ -505,29 +505,34 @@ export class D1GalleryStore implements GalleryStore {
     nowMs: number
   ): Promise<GalleryReportResult | null> {
     const plate = await this.getPlateById(id);
-    if (!plate) return null;
-    const existing = await this.db
-      .prepare("SELECT 1 AS found FROM plate_reports WHERE plate_id = ? AND reporter_ip_hash = ? LIMIT 1")
-      .bind(id, ipHash)
-      .first();
-    if (existing) {
+    if (!plate || plate.visibility !== "public") return null;
+
+    const insertRes = await this.db
+      .prepare(
+        "INSERT OR IGNORE INTO plate_reports (id, plate_id, reason, details, reporter_ip_hash, status, created_at) VALUES (?, ?, ?, ?, ?, 'open', ?)"
+      )
+      .bind(crypto.randomUUID(), id, reason, details, ipHash, nowMs)
+      .run();
+    const inserted = Boolean(insertRes.meta?.changes && insertRes.meta.changes > 0);
+    if (!inserted) {
       return { accepted: false, reportCount: plate.reportCount, autoHidden: plate.status === "hidden" };
     }
-    const nextCount = plate.reportCount + 1;
+
+    const countRow = (await this.db
+      .prepare("SELECT COUNT(*) AS cnt FROM plate_reports WHERE plate_id = ? AND status = 'open'")
+      .bind(id)
+      .first()) as { readonly cnt?: number } | null;
+    const nextCount = countRow?.cnt ?? plate.reportCount + 1;
     const autoHidden = nextCount >= hideThreshold;
     const nextNsfw =
       reason === "nsfw"
         ? Math.min(1, Number(((plate.nsfwScore ?? 0) + 0.35).toFixed(2)))
         : (plate.nsfwScore ?? null);
-    await this.db.batch([
-      this.db
-        .prepare("INSERT INTO plate_reports (id, plate_id, reason, details, reporter_ip_hash, status, created_at) VALUES (?, ?, ?, ?, ?, 'open', ?)")
-        .bind(crypto.randomUUID(), id, reason, details, ipHash, nowMs),
-      this.db
-        .prepare("UPDATE gallery_plates SET report_count = ?, nsfw_score = ?, status = ? WHERE id = ?")
-        .bind(nextCount, nextNsfw, autoHidden ? "hidden" : plate.status, id)
-    ]);
-    if (autoHidden && plate.visibility === "public") {
+    await this.db
+      .prepare("UPDATE gallery_plates SET report_count = ?, nsfw_score = ?, status = ? WHERE id = ?")
+      .bind(nextCount, nextNsfw, autoHidden ? "hidden" : plate.status, id)
+      .run();
+    if (autoHidden) {
       await this.movePlateObjects(id, this.r2Public, this.r2Private, "private");
     }
     return { accepted: true, reportCount: nextCount, autoHidden };
@@ -535,37 +540,32 @@ export class D1GalleryStore implements GalleryStore {
 
   async toggleLike(id: string, voterHash: string, nowMs: number): Promise<GalleryLikeResult | null> {
     const plate = (await this.db
-      .prepare("SELECT status FROM gallery_plates WHERE id = ? AND status = 'live' LIMIT 1")
+      .prepare("SELECT status FROM gallery_plates WHERE id = ? AND visibility = 'public' AND status = 'live' LIMIT 1")
       .bind(id)
       .first()) as { readonly status?: string } | null;
     if (!plate?.status) return null;
 
-    const existing = await this.db
-      .prepare("SELECT 1 AS liked FROM plate_likes WHERE plate_id = ? AND voter_hash = ? LIMIT 1")
-      .bind(id, voterHash)
-      .first();
-    const liked = !existing;
-    if (existing) {
+    // Atomic INSERT OR IGNORE avoids UNIQUE constraint 500s on rapid double-clicks.
+    const ins = await this.db
+      .prepare("INSERT OR IGNORE INTO plate_likes (plate_id, voter_hash, created_at) VALUES (?, ?, ?)")
+      .bind(id, voterHash, nowMs)
+      .run();
+    const liked = Boolean(ins.meta?.changes && ins.meta.changes > 0);
+    if (!liked) {
       await this.db
         .prepare("DELETE FROM plate_likes WHERE plate_id = ? AND voter_hash = ?")
         .bind(id, voterHash)
         .run();
-    } else {
-      await this.db
-        .prepare("INSERT INTO plate_likes (plate_id, voter_hash, created_at) VALUES (?, ?, ?)")
-        .bind(id, voterHash, nowMs)
-        .run();
     }
-    const countRow = (await this.db
-      .prepare("SELECT COUNT(*) AS cnt FROM plate_likes WHERE plate_id = ?")
+    await this.db
+      .prepare("UPDATE gallery_plates SET likes_count = (SELECT COUNT(*) FROM plate_likes WHERE plate_id = ?) WHERE id = ?")
+      .bind(id, id)
+      .run();
+    const row = (await this.db
+      .prepare("SELECT likes_count AS cnt FROM gallery_plates WHERE id = ? LIMIT 1")
       .bind(id)
       .first()) as { readonly cnt?: number } | null;
-    const likesCount = countRow?.cnt ?? 0;
-    await this.db
-      .prepare("UPDATE gallery_plates SET likes_count = ? WHERE id = ?")
-      .bind(likesCount, id)
-      .run();
-    return { liked, likesCount };
+    return { liked, likesCount: row?.cnt ?? 0 };
   }
 
   async listModerationQueue(limit: number): Promise<readonly GalleryPlateRecord[]> {

@@ -220,7 +220,17 @@ export class CloudPlateSolver implements CloudSolverService {
 
     const timeoutFor = (id: CloudPackId): number => {
       if (isDeepSearch) {
-        return id === "gaia_03" || id === "tycho_05" ? 30_000 : 22_000;
+        return id === "gaia_03" || id === "tycho_05" ? 30_000 : 20_000;
+      }
+      if (isAutoCascade) {
+        // Keep full 7-pack auto cascade under the client 75s budget so gaia_03 still runs on dense nebulae.
+        if (id === "gaia_03") return 20_000;
+        if (id === "tycho_05") return 9_500;
+        if (id === "tycho_10") return 8_500;
+        if (id === "tycho_20") return 6_500;
+        if (id === "deep") return 6_000;
+        if (id === "mid") return 5_000;
+        return 4_500;
       }
       if (id === "gaia_03") return 20_000;
       if (id === "tycho_05") return 12_000;

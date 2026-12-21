@@ -5,6 +5,46 @@ import { CloudSolverBusyError, type CloudSolverService } from "../lib/cloudSolve
 import { isEligibleForGalleryPublish, signPublishTicket } from "../lib/publishTicket.ts";
 
 const MAX_BODY_BYTES = 256 * 1024;
+const SOLVE_RATE_WINDOW_MS = 60_000;
+const MAX_SOLVES_PER_MIN = 20;
+const DEEP_RATE_WINDOW_MS = 5 * 60_000;
+const MAX_DEEP_SOLVES_PER_WINDOW = 8;
+const MAX_TRACKED_IPS = 1024;
+
+interface RateBucket {
+  count: number;
+  resetAtMs: number;
+}
+
+function getClientIp(headers: Headers): string {
+  return (
+    headers.get("cf-connecting-ip") ??
+    headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??
+    "local"
+  );
+}
+
+function consumeRateBucket(
+  map: Map<string, RateBucket>,
+  key: string,
+  limit: number,
+  windowMs: number,
+  nowMs: number
+): boolean {
+  if (map.size > MAX_TRACKED_IPS) {
+    for (const [k, v] of map) {
+      if (v.resetAtMs <= nowMs) map.delete(k);
+    }
+  }
+  const existing = map.get(key);
+  if (!existing || existing.resetAtMs <= nowMs) {
+    map.set(key, { count: 1, resetAtMs: nowMs + windowMs });
+    return true;
+  }
+  if (existing.count >= limit) return false;
+  existing.count += 1;
+  return true;
+}
 
 const starBlobSchema = z.object({
   x: z.number(),
@@ -49,6 +89,8 @@ export function createSolveSourcesRouter(
   publishSecret?: string
 ): Hono {
   const router = new Hono();
+  const solveBuckets = new Map<string, RateBucket>();
+  const deepBuckets = new Map<string, RateBucket>();
 
   router.get("/status", (c) => {
     if (!solver) {
@@ -85,6 +127,20 @@ export function createSolveSourcesRouter(
       return c.json({ ok: false, error: "Invalid source-list solve request.", details: parsed.error.issues[0]?.message }, 400);
     }
 
+    const clientIp = getClientIp(c.req.raw.headers);
+    const nowMs = Date.now();
+    if (!consumeRateBucket(solveBuckets, clientIp, MAX_SOLVES_PER_MIN, SOLVE_RATE_WINDOW_MS, nowMs)) {
+      c.header("Retry-After", "60");
+      return c.json({ ok: false, error: "Rate limit exceeded for cloud solver; retry shortly." }, 429);
+    }
+    if (
+      parsed.data.deepSearch &&
+      !consumeRateBucket(deepBuckets, clientIp, MAX_DEEP_SOLVES_PER_WINDOW, DEEP_RATE_WINDOW_MS, nowMs)
+    ) {
+      c.header("Retry-After", "300");
+      return c.json({ ok: false, error: "Deep search rate limit exceeded; retry in a few minutes." }, 429);
+    }
+
     try {
       const result = await solver.solve(parsed.data);
       let publishTicket: string | undefined;
@@ -119,8 +175,10 @@ export function createSolveSourcesRouter(
       if (err instanceof CloudSolverBusyError) {
         return c.json({ ok: false, error: err.message }, 429);
       }
-      const message = err instanceof Error ? err.message : "Cloud plate solve failed.";
-      return c.json({ ok: false, error: message }, 500);
+      console.error("[skyra-api] cloud plate solve error", {
+        message: err instanceof Error ? err.message : "unknown"
+      });
+      return c.json({ ok: false, error: "Cloud plate solve failed." }, 500);
     }
   });
 

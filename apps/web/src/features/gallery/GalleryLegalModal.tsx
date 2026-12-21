@@ -55,17 +55,17 @@ export function GalleryLegalModal({ open, onClose }: GalleryLegalModalProps) {
           <h3 className="font-semibold text-(--skyra-text-primary)">2. Opt-In Uploads &amp; Metadata Stripping</h3>
           <p className="leading-relaxed">
             Gallery &amp; Vault uploads occur only when you explicitly submit a plate. Images are re-encoded in your
-            browser to WebP and stripped of EXIF, GPS, XMP, MakerNote, and ICCP chunks both client-side and by the
-            API validator before storage in Cloudflare R2.
+            browser to WebP and stripped of EXIF, GPS, XMP, and MakerNote metadata both client-side and validated by
+            the API before storage in Cloudflare R2 (standard sRGB color profiles may be preserved).
           </p>
         </section>
 
         <section className="space-y-1">
           <h3 className="font-semibold text-(--skyra-text-primary)">3. User Data, Vault Access &amp; Deletion</h3>
           <p className="leading-relaxed">
-            Rate limits and abuse reports store only daily salted SHA-256 IP hashes—never raw IP addresses.
-            Authenticated Vault plates require Firebase ID token verification for Private/Unlisted access, and you
-            can delete any owned or token-held upload immediately from Gallery or My Vault.
+            Rate limits store only salted SHA-256 IP hashes—never raw IP addresses. Duplicate report prevention uses a
+            persistent salted hash per plate. Likes and Vault access require verified Firebase ID token sign-in, and
+            you can delete any owned or token-held upload immediately from Gallery or My Vault.
           </p>
         </section>
 
