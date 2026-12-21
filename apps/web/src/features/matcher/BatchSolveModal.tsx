@@ -8,6 +8,7 @@ import {
 } from "@skyra/astro-core";
 import { Check, Cloud, Download, Files, Loader2, Upload, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { useDialogFocus } from "../../hooks/useDialogFocus.ts";
 import { decodeSourcePhoto, DEFAULT_DECODE_DIMENSION_PX } from "../../hooks/platePhotoDecode.ts";
 import { hasCloudSolverConfigured, type SolveExecutionMode } from "../../lib/apiClient.ts";
 import { prewarmCloudSolver, requestCloudPlateSolve } from "../../lib/cloudSolveClient.ts";
@@ -61,7 +62,7 @@ function resolveUrls() {
   return {
     wideIndexUrl: new URL("./data/astrometry/plate_index_wide.bin", base).href,
     midIndexUrl: new URL("./data/astrometry/plate_index_mid.bin.chunks.json", base).href,
-    deepIndexUrl: new URL("./data/astrometry/plate_index_deep.bin", base).href,
+    deepIndexUrl: new URL("./data/astrometry/plate_index_deep.bin.chunks.json", base).href,
     starsBinUrl: new URL("./data/stars_base.bin", base).href,
     starNamesUrl: new URL("./data/stars_names.json", base).href,
     wasmUrl: new URL("./wasm/skyra_wasm_astrometry_bg.wasm", base).href
@@ -81,8 +82,11 @@ export function BatchSolveModal({
     initialSolveMode === "online" && hasCloudSolverConfigured() ? "online" : "offline"
   );
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const cancelRef = useRef(false);
   const workerRef = useRef<Worker | null>(null);
+
+  useDialogFocus(open, dialogRef, onClose);
 
   useEffect(() => {
     if (open) {
@@ -352,12 +356,16 @@ export function BatchSolveModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="batch-solve-title"
-      className="fixed inset-0 z-60 flex items-center justify-center bg-[#020617]/80 p-3 backdrop-blur-sm"
+      className="fixed inset-0 z-60 flex items-center justify-center bg-(--skyra-overlay-backdrop) p-3 backdrop-blur-sm"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-(--skyra-border) bg-(--skyra-bg-surface) p-3 shadow-2xl sm:max-h-[82dvh] sm:p-4">
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        className="flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-(--skyra-border) bg-(--skyra-bg-surface) p-3 shadow-2xl focus:outline-none sm:max-h-[82dvh] sm:p-4"
+      >
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 pb-3">
           <div className="order-1 flex min-w-0 flex-1 items-center gap-2">
             <Files size={16} strokeWidth={1.6} className="shrink-0 text-(--skyra-accent)" aria-hidden="true" />
@@ -365,7 +373,7 @@ export function BatchSolveModal({
               <h3 id="batch-solve-title" className="truncate text-sm font-semibold text-(--skyra-text-primary)">
                 Batch Auto-Tagger (FITS / JPEG)
               </h3>
-              <p className="truncate text-[10.5px] text-(--skyra-text-muted)">
+              <p className="truncate text-[11px] text-(--skyra-text-muted)">
                 {rows.length > 0
                   ? `${String(solvedCount)}/${String(rows.length)} solved (${batchMode === "online" ? "Cloud" : "Offline"})`
                   : batchMode === "online"
@@ -378,11 +386,11 @@ export function BatchSolveModal({
             type="button"
             onClick={onClose}
             aria-label="Close Batch Auto-Tagger"
-            className="order-2 shrink-0 rounded-lg p-1.5 text-(--skyra-text-muted) hover:bg-(--skyra-surface-hover) hover:text-(--skyra-text-primary) sm:order-3"
+            className="skyra-touch-btn order-2 shrink-0 rounded-lg p-1.5 text-(--skyra-text-muted) hover:bg-(--skyra-surface-hover) hover:text-(--skyra-text-primary) sm:order-3"
           >
             <X size={15} aria-hidden="true" />
           </button>
-          <div className="order-3 flex w-full items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:order-2 sm:w-auto sm:pb-0">
+          <div className="skyra-scroll-x order-3 flex w-full items-center gap-1.5 overflow-x-auto pb-0.5 sm:order-2 sm:w-auto sm:pb-0">
             {hasCloudSolverConfigured() && (
               <div className="flex shrink-0 gap-0.5 rounded-lg bg-(--skyra-bg-canvas)/60 p-0.5">
                 {(["online", "offline"] as const).map((m) => (
@@ -394,7 +402,7 @@ export function BatchSolveModal({
                     onClick={() => {
                       setBatchMode(m);
                     }}
-                    className={`rounded-md px-2 py-1 text-[10px] font-medium whitespace-nowrap transition-colors disabled:opacity-50 ${
+                    className={`skyra-touch-btn rounded-md px-2 py-1 text-[11px] font-medium whitespace-nowrap transition-colors disabled:opacity-50 ${
                       batchMode === m
                         ? "bg-(--skyra-accent)/20 text-(--skyra-accent)"
                         : "text-(--skyra-text-muted) hover:text-(--skyra-text-primary)"
@@ -422,7 +430,7 @@ export function BatchSolveModal({
               onClick={() => {
                 inputRef.current?.click();
               }}
-              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-(--skyra-accent)/20 px-2.5 py-1.5 text-[11px] font-medium text-(--skyra-accent) hover:bg-(--skyra-accent)/30 disabled:opacity-50"
+              className="skyra-touch-btn inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-(--skyra-accent)/20 px-2.5 py-1.5 text-[11px] font-medium text-(--skyra-accent) hover:bg-(--skyra-accent)/30 disabled:opacity-50"
             >
               <Upload size={12} aria-hidden="true" />
               Add Files
@@ -431,7 +439,7 @@ export function BatchSolveModal({
               <button
                 type="button"
                 onClick={handleExportCsv}
-                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-(--skyra-surface-hover)/50 px-2.5 py-1.5 text-[11px] font-medium text-(--skyra-text-primary) hover:bg-(--skyra-surface-hover)"
+                className="skyra-touch-btn inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-(--skyra-surface-hover)/50 px-2.5 py-1.5 text-[11px] font-medium text-(--skyra-text-primary) hover:bg-(--skyra-surface-hover)"
               >
                 <Download size={12} aria-hidden="true" />
                 Summary CSV
@@ -457,17 +465,17 @@ export function BatchSolveModal({
                       {row.status === "solving" ? (
                         <Loader2 size={12} className="shrink-0 animate-spin text-(--skyra-accent)" aria-hidden="true" />
                       ) : row.status === "solved" ? (
-                        <Check size={12} className="shrink-0 text-emerald-300" aria-hidden="true" />
+                        <Check size={12} className="shrink-0 text-(--skyra-success-text)" aria-hidden="true" />
                       ) : null}
                       <span className="truncate font-medium text-(--skyra-text-primary)">{row.file.name}</span>
                       {row.solvedOn === "cloud" && (
-                        <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-sky-400/18 px-1 py-0.5 text-[9px] font-medium text-sky-200">
-                          <Cloud size={9} strokeWidth={1.7} aria-hidden="true" />
+                        <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-(--skyra-accent)/18 px-1.5 py-0.5 text-[11px] font-medium text-(--skyra-accent)">
+                          <Cloud size={10} strokeWidth={1.7} aria-hidden="true" />
                           Cloud
                         </span>
                       )}
                     </div>
-                    <div className="mt-0.5 text-[10px] tabular-nums text-(--skyra-text-muted)">
+                    <div className="mt-0.5 text-[11px] tabular-nums text-(--skyra-text-muted)">
                       {row.solution
                         ? `${formatRaHms(row.solution.centerRaHours)} ${formatDecDms(row.solution.centerDecDeg)} · ${row.solution.fovWidthDeg.toFixed(2)}°×${row.solution.fovHeightDeg.toFixed(2)}° · ${computePixelScaleArcsec(row.solution).toFixed(1)}"/px · RMS ${row.solution.residualRmsPx.toFixed(2)}px`
                         : row.message ?? row.status}
@@ -482,7 +490,7 @@ export function BatchSolveModal({
                           const stem = row.file.name.replace(/\.[^.]+$/, "") || "skyra";
                           triggerTextDownload(`${stem}.wcs`, formatFitsWcsHeader(row.solution, row.file.name), "text/plain;charset=utf-8");
                         }}
-                        className="rounded bg-(--skyra-bg-canvas)/60 px-2 py-1 text-[10px] text-(--skyra-text-secondary) hover:text-(--skyra-accent)"
+                        className="skyra-touch-btn rounded bg-(--skyra-bg-canvas)/60 px-2.5 py-1 text-[11px] text-(--skyra-text-secondary) hover:text-(--skyra-accent)"
                       >
                         .wcs
                       </button>
@@ -492,7 +500,7 @@ export function BatchSolveModal({
                           onClick={() => {
                             handleDownloadFitsWcs(row);
                           }}
-                          className="rounded bg-(--skyra-accent)/20 px-2 py-1 text-[10px] text-(--skyra-accent) hover:bg-(--skyra-accent)/30"
+                          className="skyra-touch-btn rounded bg-(--skyra-accent)/20 px-2.5 py-1 text-[11px] text-(--skyra-accent) hover:bg-(--skyra-accent)/30"
                         >
                           .wcs.fits
                         </button>

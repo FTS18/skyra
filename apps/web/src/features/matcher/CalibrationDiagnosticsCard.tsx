@@ -62,10 +62,10 @@ export function CalibrationDiagnosticsCard({
   );
 
   return (
-    <div className="mt-2.5 flex flex-col gap-2 rounded-lg bg-(--skyra-bg-canvas)/45 p-2.5 text-[10.5px]">
+    <div className="mt-2.5 flex flex-col gap-2 rounded-lg bg-(--skyra-bg-canvas)/45 p-2.5 text-[11px]">
       {distortion && (
         <div>
-          <div className="mb-1 flex items-center justify-between gap-2 text-[9.5px] font-semibold uppercase tracking-[0.06em] text-(--skyra-text-muted)">
+          <div className="mb-1 flex items-center justify-between gap-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-(--skyra-text-muted)">
             <span className="flex items-center gap-1">
               <Activity size={11} strokeWidth={1.6} aria-hidden="true" />
               TAN vs {distortion.modelLabel}
@@ -76,16 +76,16 @@ export function CalibrationDiagnosticsCard({
           </div>
           <div className="grid grid-cols-3 gap-1.5 text-center tabular-nums">
             <div className="rounded-md bg-(--skyra-surface-hover)/25 px-1.5 py-1">
-              <div className="text-[9px] text-(--skyra-text-muted)">TAN RMS</div>
-              <div className="font-semibold text-amber-200">{distortion.tanRmsPx.toFixed(2)}px</div>
+              <div className="text-[11px] text-(--skyra-text-muted)">TAN RMS</div>
+              <div className="font-semibold text-(--skyra-warning-text)">{distortion.tanRmsPx.toFixed(2)}px</div>
             </div>
             <div className="rounded-md bg-(--skyra-surface-hover)/25 px-1.5 py-1">
-              <div className="text-[9px] text-(--skyra-text-muted)">Fit RMS</div>
-              <div className="font-semibold text-emerald-300">{distortion.modelRmsPx.toFixed(2)}px</div>
+              <div className="text-[11px] text-(--skyra-text-muted)">Fit RMS</div>
+              <div className="font-semibold text-(--skyra-success-text)">{distortion.modelRmsPx.toFixed(2)}px</div>
             </div>
             <div className="rounded-md bg-(--skyra-surface-hover)/25 px-1.5 py-1">
-              <div className="text-[9px] text-(--skyra-text-muted)">Improved</div>
-              <div className="font-semibold text-sky-200">
+              <div className="text-[11px] text-(--skyra-text-muted)">Improved</div>
+              <div className="font-semibold text-(--skyra-accent)">
                 {distortion.improvementPct >= 0.5 ? `-${distortion.improvementPct.toFixed(0)}%` : "0%"}
               </div>
             </div>
@@ -96,7 +96,7 @@ export function CalibrationDiagnosticsCard({
       <div>
         <label
           htmlFor="skyra-sensor-preset"
-          className="mb-1 flex items-center gap-1 text-[9.5px] font-semibold uppercase tracking-[0.06em] text-(--skyra-text-muted)"
+          className="mb-1 flex items-center gap-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-(--skyra-text-muted)"
         >
           <Aperture size={11} strokeWidth={1.6} aria-hidden="true" />
           Real Focal Length (Sensor)
@@ -108,10 +108,10 @@ export function CalibrationDiagnosticsCard({
             onChange={(e) => {
               setSensorId(e.target.value);
             }}
-            className="min-w-0 flex-1 rounded-md bg-(--skyra-surface-hover)/45 px-2 py-1 text-[10.5px] text-(--skyra-text-primary) outline-none focus-visible:ring-1 focus-visible:ring-(--skyra-focus-ring)"
+            className="min-w-0 flex-1 rounded-md bg-(--skyra-surface-hover)/45 px-2 py-1 text-[11px] text-(--skyra-text-primary) outline-none focus-visible:ring-1 focus-visible:ring-(--skyra-focus-ring)"
           >
             {SENSOR_OPTIONS.map((opt) => (
-              <option key={opt.id} value={opt.id} className="bg-[#0f172a] text-[#e2e8f0]">
+              <option key={opt.id} value={opt.id} className="bg-(--skyra-bg-surface) text-(--skyra-text-primary)">
                 {opt.label}
               </option>
             ))}
@@ -127,12 +127,12 @@ export function CalibrationDiagnosticsCard({
               onChange={(e) => {
                 setCustomWidthMm(e.target.value);
               }}
-              className="w-16 rounded-md bg-(--skyra-surface-hover)/45 px-1.5 py-1 text-right text-[10.5px] tabular-nums text-(--skyra-text-primary) outline-none focus-visible:ring-1 focus-visible:ring-(--skyra-focus-ring)"
+              className="w-16 rounded-md bg-(--skyra-surface-hover)/45 px-1.5 py-1 text-right text-[11px] tabular-nums text-(--skyra-text-primary) outline-none focus-visible:ring-1 focus-visible:ring-(--skyra-focus-ring)"
             />
           )}
         </div>
         {focalInfo && (
-          <div className="mt-1 flex items-center justify-between text-[10px] tabular-nums text-(--skyra-text-secondary)">
+          <div className="mt-1 flex items-center justify-between text-[11px] tabular-nums text-(--skyra-text-secondary)">
             <span>Lens: {focalInfo.focalLengthMm.toFixed(1)} mm</span>
             <span>Pitch: {focalInfo.pixelPitchUm.toFixed(2)} µm/px</span>
           </div>

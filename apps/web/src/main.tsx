@@ -1,6 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./app/App.tsx";
+import { SplashScreen } from "./app/SplashScreen.tsx";
 import { registerServiceWorker } from "./lib/pwa.ts";
 import "./styles/app.css";
 
@@ -14,5 +15,6 @@ if (!rootEl) {
 createRoot(rootEl).render(
   <StrictMode>
     <App />
+    <SplashScreen />
   </StrictMode>
 );

@@ -31,7 +31,6 @@ import {
   type PointerEvent as ReactPointerEvent,
   type WheelEvent
 } from "react";
-import { useIsMobile } from "../../hooks/useIsMobile.ts";
 import { triggerHaptic } from "../../lib/haptics.ts";
 import { DateTimePopover } from "./DateTimePopover.tsx";
 import { MobileToolsPopover } from "./MobileToolsPopover.tsx";
@@ -199,9 +198,6 @@ export function ObservatoryDock({
     }
   };
 
-  const isMobile = useIsMobile();
-  const dockShape = isMobile ? "control" : "pill";
-
   const cycleSpeed = () => {
     triggerHaptic("light");
     const nextIdx = (scaleIdx + 1) % TIME_SCALES.length;
@@ -301,8 +297,8 @@ export function ObservatoryDock({
       <HudPanel
         role="toolbar"
         aria-label="Observatory sky and time controls"
-        variant={isMobile ? "panel" : "pill"}
-        className="w-full overflow-hidden p-1.5 md:w-auto md:px-2.5 md:py-1.5"
+        variant="panel"
+        className="w-full overflow-hidden p-1.5 md:w-auto md:rounded-(--skyra-radius-pill) md:px-2.5 md:py-1.5"
       >
         <div className="flex w-full flex-col items-center md:flex-row md:flex-nowrap md:gap-1.5">
         <div className="order-2 flex w-full min-w-0 items-center md:order-1 md:w-auto">
@@ -327,13 +323,13 @@ export function ObservatoryDock({
         >
           <HudButton
             variant="dock"
-            shape={dockShape}
+            shape="control"
             active={labelsEnabled}
             onClick={onToggleLabels}
             aria-pressed={labelsEnabled}
             aria-label="Toggle star and planet labels (L)"
             data-tip="Toggle star & object labels (L)"
-            className="min-h-12 w-full flex-col gap-1 px-1 py-1.5 transition-transform active:scale-[0.97] md:min-h-8 md:w-auto md:flex-row md:gap-1.5 md:px-2.5 md:py-1.5 xl:px-3"
+            className="min-h-12 w-full flex-col gap-1 px-1 py-1.5 transition-transform active:scale-[0.97] md:min-h-8 md:w-auto md:flex-row md:gap-1.5 md:rounded-(--skyra-radius-pill) md:px-2.5 md:py-1.5 xl:px-3"
           >
             <Tag size={15} strokeWidth={1.5} aria-hidden="true" />
             <span className="text-[10px] font-medium leading-none md:hidden">Labels</span>
@@ -342,13 +338,13 @@ export function ObservatoryDock({
 
           <HudButton
             variant="dock"
-            shape={dockShape}
+            shape="control"
             active={constellationsEnabled}
             onClick={onToggleConstellations}
             aria-pressed={constellationsEnabled}
             aria-label="Toggle constellation lines (C)"
             data-tip="Toggle constellation & culture lines (C)"
-            className="min-h-12 w-full flex-col gap-1 px-1 py-1.5 transition-transform active:scale-[0.97] md:min-h-8 md:w-auto md:flex-row md:gap-1.5 md:px-2.5 md:py-1.5 xl:px-3"
+            className="min-h-12 w-full flex-col gap-1 px-1 py-1.5 transition-transform active:scale-[0.97] md:min-h-8 md:w-auto md:flex-row md:gap-1.5 md:rounded-(--skyra-radius-pill) md:px-2.5 md:py-1.5 xl:px-3"
           >
             <Orbit size={15} strokeWidth={1.5} aria-hidden="true" />
             <span className="text-[10px] font-medium leading-none md:hidden">Lines</span>
@@ -432,13 +428,13 @@ export function ObservatoryDock({
 
           <HudButton
             variant="dock"
-            shape={dockShape}
+            shape="control"
             active={gyroEnabled}
             onClick={onToggleGyro}
             aria-pressed={gyroEnabled}
             aria-label="Toggle gyroscope sky pointing (Y)"
             data-tip="Toggle gyroscope pointing (Y)"
-            className="min-h-12 w-full flex-col gap-1 px-1 py-1.5 transition-transform active:scale-[0.97] md:min-h-8 md:w-auto md:flex-row md:gap-1.5 md:px-2.5 md:py-1.5 lg:hidden"
+            className="min-h-12 w-full flex-col gap-1 px-1 py-1.5 transition-transform active:scale-[0.97] md:min-h-8 md:w-auto md:flex-row md:gap-1.5 md:rounded-(--skyra-radius-pill) md:px-2.5 md:py-1.5 lg:hidden"
           >
             <Navigation size={15} strokeWidth={1.5} aria-hidden="true" />
             <span className="text-[10px] font-medium leading-none md:hidden">Gyro</span>
@@ -458,13 +454,13 @@ export function ObservatoryDock({
 
           <HudButton
             variant="dock"
-            shape={dockShape}
+            shape="control"
             active={plannerOpen}
             onClick={onTogglePlanner}
             aria-pressed={plannerOpen}
             aria-label="Toggle astrophotography and seeing planner (P)"
             data-tip="Open Astro Planner, Optics, Mount & Sky Layers (P)"
-            className="min-h-12 w-full flex-col gap-1 px-1 py-1.5 transition-transform active:scale-[0.97] md:min-h-8 md:w-auto md:flex-row md:gap-1.5 md:px-2.5 md:py-1.5 xl:px-3"
+            className="min-h-12 w-full flex-col gap-1 px-1 py-1.5 transition-transform active:scale-[0.97] md:min-h-8 md:w-auto md:flex-row md:gap-1.5 md:rounded-(--skyra-radius-pill) md:px-2.5 md:py-1.5 xl:px-3"
           >
             <Aperture size={15} strokeWidth={1.5} aria-hidden="true" />
             <span className="text-[10px] font-medium leading-none md:hidden">Plan</span>
@@ -499,7 +495,7 @@ export function ObservatoryDock({
           <HudButton
             ref={toolsTriggerRef}
             variant="dock"
-            shape={dockShape}
+            shape="control"
             active={mobileToolsOpen || arEnabled || (isDaylight && nightMode)}
             onClick={() => {
               setMobileToolsOpen((prev) => !prev);
@@ -531,7 +527,7 @@ export function ObservatoryDock({
           <div className="flex min-w-0 flex-1 items-center gap-1 md:flex-none">
             <HudButton
               variant="dock"
-              shape={dockShape}
+              shape="control"
               active={paused}
               onClick={() => {
                 triggerHaptic("light");
@@ -540,7 +536,7 @@ export function ObservatoryDock({
               aria-pressed={paused}
               aria-label={paused ? "Resume simulation time" : "Pause simulation time"}
               data-tip={paused ? "Resume sky time (Space)" : "Pause sky time (Space)"}
-              className="h-9 min-h-0 min-w-9 shrink-0 border border-(--skyra-border) bg-(--skyra-surface-hover)/45 px-0 transition-transform active:scale-95 md:h-auto md:min-h-8 md:min-w-0 md:border-transparent md:bg-transparent md:px-3"
+              className="h-9 min-h-0 min-w-9 shrink-0 border border-(--skyra-border) bg-(--skyra-surface-hover)/45 px-0 transition-transform active:scale-95 md:h-auto md:min-h-8 md:min-w-0 md:rounded-(--skyra-radius-pill) md:border-transparent md:bg-transparent md:px-3"
             >
               {paused ? (
                 <Play size={14} strokeWidth={1.5} aria-hidden="true" />
@@ -597,19 +593,19 @@ export function ObservatoryDock({
           <div className="flex shrink-0 items-center gap-1">
             <HudButton
               variant="dock"
-              shape={dockShape}
+              shape="control"
               active={currentScale > 1}
               onClick={cycleSpeed}
               aria-label={`Simulation speed ${formatScale(currentScale)}, click to cycle`}
               data-tip="Cycle simulation speed (1×, 60×, 1kx, 10kx)"
-              className="h-9 min-h-0 min-w-10 shrink-0 border border-(--skyra-border) bg-(--skyra-surface-hover)/45 px-2 text-[11px] tabular-nums transition-transform active:scale-95 md:h-auto md:min-h-8 md:min-w-0 md:border-transparent md:bg-transparent md:px-3 md:text-xs"
+              className="h-9 min-h-0 min-w-10 shrink-0 border border-(--skyra-border) bg-(--skyra-surface-hover)/45 px-2 text-[11px] tabular-nums transition-transform active:scale-95 md:h-auto md:min-h-8 md:min-w-0 md:rounded-(--skyra-radius-pill) md:border-transparent md:bg-transparent md:px-3 md:text-xs"
             >
               {formatScale(currentScale)}
             </HudButton>
 
             <HudButton
               variant="dock"
-              shape={dockShape}
+              shape="control"
               onClick={() => {
                 triggerHaptic("medium");
                 onUpdateTime({ simulationTimeMs: Date.now(), timeScale: 1, paused: false });
@@ -617,7 +613,7 @@ export function ObservatoryDock({
               }}
               aria-label="Reset to current time"
               data-tip="Reset clock to live time"
-              className="h-9 min-h-0 min-w-9 shrink-0 border border-(--skyra-border) bg-(--skyra-surface-hover)/45 px-0 transition-transform active:scale-95 md:h-auto md:min-h-8 md:min-w-0 md:border-transparent md:bg-transparent md:px-3"
+              className="h-9 min-h-0 min-w-9 shrink-0 border border-(--skyra-border) bg-(--skyra-surface-hover)/45 px-0 transition-transform active:scale-95 md:h-auto md:min-h-8 md:min-w-0 md:rounded-(--skyra-radius-pill) md:border-transparent md:bg-transparent md:px-3"
             >
               <RotateCcw size={14} strokeWidth={1.5} aria-hidden="true" />
             </HudButton>
@@ -625,7 +621,7 @@ export function ObservatoryDock({
             {onOpenSearch && (
               <HudButton
                 variant="dock"
-                shape={dockShape}
+                shape="control"
                 onClick={onOpenSearch}
                 aria-label="Search celestial objects"
                 data-tip="Search stars, planets, DSOs & satellites"

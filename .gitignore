@@ -23,6 +23,7 @@ apps/mobile/ios/DerivedData/
 *.keystore
 *.jks
 signing.properties
+apps/mobile/android/app/google-services.json
 
 # Large raw astronomy source dumps (keep compiled chunks tracked or on CDN)
 tools/data-pipeline/raw/

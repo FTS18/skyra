@@ -53,7 +53,7 @@ export function GalleryNearbyPlatesStrip({ plate, onSelectPlate, onBlinkPair }: 
 
   return (
     <div className="rounded-xl bg-(--skyra-surface-hover)/25 p-3">
-      <div className="flex items-center justify-between gap-2 text-[10.5px] font-semibold uppercase tracking-[0.06em] text-(--skyra-text-secondary)">
+      <div className="flex items-center justify-between gap-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-(--skyra-text-secondary)">
         <span className="flex items-center gap-1.5">
           <Globe size={11} aria-hidden="true" />
           Nearby Overlapping Plates ({loading ? "..." : String(ranked.length)})
@@ -75,7 +75,7 @@ export function GalleryNearbyPlatesStrip({ plate, onSelectPlate, onBlinkPair }: 
                 onClick={() => {
                   onSelectPlate(candidate);
                 }}
-                className="shrink-0 overflow-hidden rounded bg-[#050810]"
+                className="shrink-0 overflow-hidden rounded bg-(--skyra-media-bg)"
               >
                 <img
                   src={resolveGalleryMediaUrl(candidate.thumbUrl)}
@@ -94,7 +94,7 @@ export function GalleryNearbyPlatesStrip({ plate, onSelectPlate, onBlinkPair }: 
                 >
                   {candidate.title}
                 </button>
-                <div className="text-[10px] tabular-nums text-(--skyra-text-muted)">
+                <div className="text-[11px] tabular-nums text-(--skyra-text-muted)">
                   {sep.toFixed(1)}° · {candidate.fovWDeg.toFixed(1)}°×{candidate.fovHDeg.toFixed(1)}°
                 </div>
               </div>
@@ -104,7 +104,7 @@ export function GalleryNearbyPlatesStrip({ plate, onSelectPlate, onBlinkPair }: 
                   onClick={() => {
                     onBlinkPair(plate, candidate, [plate, ...nearby]);
                   }}
-                  className="inline-flex shrink-0 items-center gap-1 rounded bg-(--skyra-accent)/20 px-2 py-1 text-[10px] font-medium text-(--skyra-accent) hover:bg-(--skyra-accent)/30"
+                  className="skyra-touch-btn inline-flex shrink-0 items-center gap-1 rounded bg-(--skyra-accent)/20 px-2.5 py-1 text-[11px] font-medium text-(--skyra-accent) hover:bg-(--skyra-accent)/30"
                 >
                   <GitCompareArrows size={10} aria-hidden="true" />
                   Blink

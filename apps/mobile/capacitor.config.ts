@@ -16,6 +16,10 @@ export interface SkyraCapacitorConfig {
       readonly backgroundColor: string;
       readonly showSpinner: boolean;
     };
+    readonly FirebaseAuthentication: {
+      readonly skipNativeAuth: boolean;
+      readonly providers: readonly string[];
+    };
   };
 }
 
@@ -36,6 +40,10 @@ const config: SkyraCapacitorConfig = {
     SplashScreen: {
       backgroundColor: "#050811",
       showSpinner: false
+    },
+    FirebaseAuthentication: {
+      skipNativeAuth: true,
+      providers: ["google.com"]
     }
   }
 };

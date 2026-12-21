@@ -181,7 +181,7 @@ function resolveCatalogUrls(): {
   return {
     wideIndexUrl: new URL("./data/astrometry/plate_index_wide.bin", baseUri).href,
     midIndexUrl: new URL("./data/astrometry/plate_index_mid.bin.chunks.json", baseUri).href,
-    deepIndexUrl: new URL("./data/astrometry/plate_index_deep.bin", baseUri).href,
+    deepIndexUrl: new URL("./data/astrometry/plate_index_deep.bin.chunks.json", baseUri).href,
     starsBinUrl: new URL("./data/stars_base.bin", baseUri).href,
     starNamesUrl: new URL("./data/stars_names.json", baseUri).href,
     wasmUrl: new URL("./wasm/skyra_wasm_astrometry_bg.wasm", baseUri).href
@@ -409,6 +409,7 @@ export function usePlateSolver(options: UsePlateSolverOptions) {
         const cached = cachedPhotoRef.current;
         const curr = stateRef.current;
         if (!forceLocalOnceRef.current && cached && curr.solveMode === "online") {
+          console.warn("[plate-solver] Cloud solve unavailable, falling back locally:", err);
           dispatchSolveRef.current?.(
             cached,
             {

@@ -180,13 +180,17 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON_BASE64 }}
           VERSION_CODE: ${{ steps.app_version.outputs.version_code }}
           VERSION_NAME: ${{ steps.app_version.outputs.version_name }}
         working-directory: apps/mobile/android
         run: |
           chmod +x ./gradlew
+          trap 'rm -f app/release.keystore app/google-services.json' EXIT
+          if [ -n "$ANDROID_GOOGLE_SERVICES_JSON_BASE64" ]; then
+            echo "$ANDROID_GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > app/google-services.json
+          fi
           if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
-            trap 'rm -f app/release.keystore' EXIT
             echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > app/release.keystore
             ./gradlew assembleRelease --no-daemon \
               -PSKYRA_VERSION_CODE="$VERSION_CODE" \

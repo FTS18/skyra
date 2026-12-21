@@ -43,7 +43,7 @@ export function VaultImage({ mediaPath, visibility, alt, className }: VaultImage
 
   const src = visibility === "private" ? blobUrl : directUrl;
   if (!src) {
-    return <div className={`animate-pulse bg-[#0b1220] ${className ?? ""}`} aria-label={alt} />;
+    return <div className={`skyra-skeleton bg-(--skyra-media-bg) ${className ?? ""}`} aria-label={alt} />;
   }
   return <img src={src} alt={alt} loading="lazy" className={className} />;
 }

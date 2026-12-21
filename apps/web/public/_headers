@@ -1,7 +1,15 @@
 /data/astrometry/*
   Access-Control-Allow-Origin: *
+
+/data/astrometry/*.chunks.json
+  Cache-Control: public, max-age=300
+
+/data/astrometry/*.bin
+  Cache-Control: public, max-age=300
+
+/data/astrometry/*.part*
   Cache-Control: public, max-age=31536000, immutable
 
 /wasm/*
   Access-Control-Allow-Origin: *
-  Cache-Control: public, max-age=31536000, immutable
+  Cache-Control: public, max-age=86400

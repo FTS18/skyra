@@ -1,4 +1,6 @@
 import { ShieldCheck, X } from "lucide-react";
+import { useRef } from "react";
+import { useDialogFocus } from "../../hooks/useDialogFocus.ts";
 
 export interface GalleryLegalModalProps {
   readonly open: boolean;
@@ -6,6 +8,8 @@ export interface GalleryLegalModalProps {
 }
 
 export function GalleryLegalModal({ open, onClose }: GalleryLegalModalProps) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useDialogFocus(open, dialogRef, onClose);
   if (!open) return null;
 
   return (
@@ -13,19 +17,26 @@ export function GalleryLegalModal({ open, onClose }: GalleryLegalModalProps) {
       role="dialog"
       aria-modal="true"
       aria-label="Skyra Gallery Privacy, Terms, and Takedown Notice"
-      className="fixed inset-0 z-140 flex items-center justify-center bg-black/75 p-3 backdrop-blur-sm"
+      className="fixed inset-0 z-140 flex items-center justify-center bg-(--skyra-overlay-backdrop) p-3 backdrop-blur-sm"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
-      <div className="flex max-h-[86dvh] w-full max-w-lg flex-col gap-3 overflow-y-auto rounded-2xl border border-(--skyra-border) bg-(--skyra-surface-elevated) p-4 text-xs text-(--skyra-text-secondary) shadow-2xl">
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        className="flex max-h-[86dvh] w-full max-w-lg flex-col gap-3 overflow-y-auto rounded-2xl border border-(--skyra-border) bg-(--skyra-surface-elevated) p-4 text-xs text-(--skyra-text-secondary) shadow-2xl focus:outline-none"
+      >
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-sm font-semibold text-(--skyra-text-primary)">
-            <ShieldCheck size={16} className="text-emerald-300" aria-hidden="true" />
+            <ShieldCheck size={16} className="text-(--skyra-success-text)" aria-hidden="true" />
             Privacy, Terms &amp; Content Policy
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close legal notice"
-            className="rounded-md p-1 text-(--skyra-text-muted) hover:text-(--skyra-text-primary)"
+            className="skyra-touch-btn rounded-md p-1.5 text-(--skyra-text-muted) hover:text-(--skyra-text-primary)"
           >
             <X size={16} aria-hidden="true" />
           </button>

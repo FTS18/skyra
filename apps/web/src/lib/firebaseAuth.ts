@@ -4,6 +4,7 @@ import {
   getAuth,
   GoogleAuthProvider,
   onAuthStateChanged,
+  signInWithCredential,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
@@ -16,6 +17,43 @@ export interface SkyraAuthUser {
   readonly uid: string;
   readonly displayName: string | null;
   readonly email: string | null;
+}
+
+interface NativeGoogleSignInResult {
+  readonly credential?: {
+    readonly idToken?: string | null;
+    readonly accessToken?: string | null;
+  } | null;
+}
+
+interface NativeFirebaseAuthPlugin {
+  signInWithGoogle(options?: {
+    readonly skipNativeAuth?: boolean;
+    readonly useCredentialManager?: boolean;
+  }): Promise<NativeGoogleSignInResult>;
+  signOut?(): Promise<void>;
+}
+
+interface CapacitorBridgeGlobal {
+  isNativePlatform?: () => boolean;
+  readonly Plugins?: {
+    readonly FirebaseAuthentication?: NativeFirebaseAuthPlugin;
+  };
+}
+
+function getCapacitorBridge(): CapacitorBridgeGlobal | null {
+  if (typeof window === "undefined") return null;
+  const candidate = (window as unknown as { readonly Capacitor?: CapacitorBridgeGlobal }).Capacitor;
+  return candidate ?? null;
+}
+
+function isNativeCapacitorRuntime(): boolean {
+  const cap = getCapacitorBridge();
+  return cap?.isNativePlatform?.() === true;
+}
+
+function getNativeFirebaseAuthPlugin(): NativeFirebaseAuthPlugin | null {
+  return getCapacitorBridge()?.Plugins?.FirebaseAuthentication ?? null;
 }
 
 function readFirebaseConfig() {
@@ -59,6 +97,57 @@ function toSkyraUser(user: User | null): SkyraAuthUser | null {
   };
 }
 
+function formatNativeGoogleError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  if (/WILL_BE_OVERRIDDEN|default_web_client_id|10:|DEVELOPER_ERROR/i.test(raw)) {
+    return "Google Sign-In is not configured for this APK build yet (missing google-services.json or SHA-1/SHA-256). Use Email Sign-In for now.";
+  }
+  if (/cancel/i.test(raw)) {
+    return "Google Sign-In was canceled.";
+  }
+  return raw || "Google sign-in failed.";
+}
+
+async function signInWithNativeGoogle(auth: Auth): Promise<SkyraAuthUser> {
+  const plugin = getNativeFirebaseAuthPlugin();
+  if (!plugin) {
+    throw new Error(
+      "This APK build does not include native Google Sign-In yet. Please update the app or use Email Sign-In."
+    );
+  }
+  let res: NativeGoogleSignInResult;
+  try {
+    res = await plugin.signInWithGoogle({
+      skipNativeAuth: true,
+      useCredentialManager: true
+    });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    // Retry with legacy GoogleSignInClient on devices missing Credential Manager provider support.
+    if (/no provider dependencies|GetCredentialProviderConfiguration|NoCredentialException/i.test(msg)) {
+      try {
+        res = await plugin.signInWithGoogle({
+          skipNativeAuth: true,
+          useCredentialManager: false
+        });
+      } catch (fallbackErr: unknown) {
+        throw new Error(formatNativeGoogleError(fallbackErr));
+      }
+    } else {
+      throw new Error(formatNativeGoogleError(err));
+    }
+  }
+  const idToken = res.credential?.idToken;
+  if (!idToken) {
+    throw new Error("Google sign-in did not return an ID token.");
+  }
+  const firebaseCred = GoogleAuthProvider.credential(idToken, res.credential?.accessToken ?? undefined);
+  const cred = await signInWithCredential(auth, firebaseCred);
+  const mapped = toSkyraUser(cred.user);
+  if (!mapped) throw new Error("Google sign-in did not return a user.");
+  return mapped;
+}
+
 export function isFirebaseAuthConfigured(): boolean {
   return readFirebaseConfig() !== null;
 }
@@ -84,6 +173,9 @@ export async function getFirebaseIdToken(): Promise<string | null> {
 export async function signInWithGoogle(): Promise<SkyraAuthUser> {
   const auth = ensureFirebaseAuth();
   if (!auth) throw new Error("Firebase Auth is not configured.");
+  if (isNativeCapacitorRuntime()) {
+    return signInWithNativeGoogle(auth);
+  }
   const provider = new GoogleAuthProvider();
   const cred = await signInWithPopup(auth, provider);
   const mapped = toSkyraUser(cred.user);
@@ -120,5 +212,8 @@ export async function signUpWithEmail(
 export async function signOutSkyra(): Promise<void> {
   const auth = ensureFirebaseAuth();
   if (!auth) return;
+  if (isNativeCapacitorRuntime()) {
+    await getNativeFirebaseAuthPlugin()?.signOut?.().catch(() => undefined);
+  }
   await signOut(auth);
 }

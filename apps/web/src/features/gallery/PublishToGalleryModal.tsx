@@ -1,6 +1,7 @@
 import type { PhotoOverlayAnnotations, PlateSolveSolution, StarExtractionResult } from "@skyra/astro-core";
 import { Check, EyeOff, Globe, Loader2, Lock, ShieldCheck, Upload, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useDialogFocus } from "../../hooks/useDialogFocus.ts";
 import { requestCloudPlateSolve } from "../../lib/cloudSolveClient.ts";
 import { subscribeAuthState, type SkyraAuthUser } from "../../lib/firebaseAuth.ts";
 import {
@@ -40,6 +41,7 @@ export function PublishToGalleryModal({
   onClose,
   onPublished
 }: PublishToGalleryModalProps) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const [title, setTitle] = useState("");
   const [notes, setNotes] = useState("");
   const [captureMonth, setCaptureMonth] = useState("");
@@ -54,6 +56,8 @@ export function PublishToGalleryModal({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [publishedPlate, setPublishedPlate] = useState<GalleryPlateView | null>(null);
   const [legalOpen, setLegalOpen] = useState(false);
+
+  useDialogFocus(open, dialogRef, onClose);
 
   useEffect(() => subscribeAuthState(setAuthUser), []);
 
@@ -152,26 +156,30 @@ export function PublishToGalleryModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="publish-gallery-title"
-      className="fixed inset-0 z-60 flex items-center justify-center bg-[#020617]/80 p-3 backdrop-blur-sm"
+      className="fixed inset-0 z-60 flex items-center justify-center bg-(--skyra-overlay-backdrop) p-3 backdrop-blur-sm"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-(--skyra-border) bg-(--skyra-bg-surface) p-4 shadow-2xl">
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        className="flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-(--skyra-border) bg-(--skyra-bg-surface) p-4 shadow-2xl focus:outline-none"
+      >
         <div className="flex items-start justify-between gap-2 pb-3">
           <div className="min-w-0 flex-1">
             <h3 id="publish-gallery-title" className="truncate text-sm font-semibold text-(--skyra-text-primary)">
               Publish to Skyra Gallery
             </h3>
-            <p className="text-[10.5px] text-(--skyra-text-muted)">
-              Opt-in public showcase · EXIF & GPS automatically stripped.
+            <p className="text-[11px] text-(--skyra-text-muted)">
+              Opt-in public showcase · EXIF &amp; GPS automatically stripped.
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close Publish to Gallery"
-            className="shrink-0 rounded-lg p-1.5 text-(--skyra-text-muted) hover:bg-(--skyra-surface-hover) hover:text-(--skyra-text-primary)"
+            className="skyra-touch-btn shrink-0 rounded-lg p-1.5 text-(--skyra-text-muted) hover:bg-(--skyra-surface-hover) hover:text-(--skyra-text-primary)"
           >
             <X size={15} aria-hidden="true" />
           </button>
@@ -179,8 +187,8 @@ export function PublishToGalleryModal({
 
         <div className="min-h-0 flex-1 overflow-y-auto">
           {publishedPlate ? (
-            <div className="flex flex-col items-center gap-2.5 rounded-xl bg-emerald-500/10 p-5 text-center">
-              <Check size={22} className="text-emerald-300" aria-hidden="true" />
+            <div className="flex flex-col items-center gap-2.5 rounded-xl bg-(--skyra-success-bg) p-5 text-center">
+              <Check size={22} className="text-(--skyra-success-text)" aria-hidden="true" />
               <div className="text-xs font-semibold text-(--skyra-text-primary)">Published to Skyra Gallery</div>
               <p className="text-[11px] text-(--skyra-text-muted)">
                 Delete access token saved in this browser so you can remove your plate anytime from the Gallery.
@@ -188,14 +196,14 @@ export function PublishToGalleryModal({
               <button
                 type="button"
                 onClick={onClose}
-                className="mt-1 rounded-lg bg-(--skyra-accent)/20 px-4 py-1.5 text-xs font-medium text-(--skyra-accent) hover:bg-(--skyra-accent)/30"
+                className="skyra-touch-btn mt-1 rounded-lg bg-(--skyra-accent)/20 px-4 py-1.5 text-xs font-medium text-(--skyra-accent) hover:bg-(--skyra-accent)/30"
               >
                 Done
               </button>
             </div>
           ) : (
             <div className="flex flex-col gap-3 text-xs">
-              <div className="flex items-center justify-between gap-2 rounded-lg bg-emerald-500/10 px-2.5 py-1.5 text-[10.5px] text-emerald-200">
+              <div className="flex items-center justify-between gap-2 rounded-lg bg-(--skyra-success-bg) px-2.5 py-1.5 text-[11px] text-(--skyra-success-text)">
                 <span className="flex items-center gap-1.5">
                   <ShieldCheck size={13} className="shrink-0" aria-hidden="true" />
                   {encoding
@@ -204,13 +212,13 @@ export function PublishToGalleryModal({
                       ? `EXIF stripped · ${String(Math.round(assets.displayBytes / 1024))} KB display + ${String(Math.round(assets.thumbBytes / 1024))} KB thumb`
                       : "Waiting for image..."}
                 </span>
-                <span className="shrink-0 tabular-nums text-emerald-300/90">
+                <span className="shrink-0 tabular-nums opacity-90">
                   {String(solution.matchedInliers)} stars
                 </span>
               </div>
 
               <label className="flex flex-col gap-1">
-                <span className="text-[10.5px] text-(--skyra-text-muted)">Title</span>
+                <span className="text-[11px] text-(--skyra-text-muted)">Title</span>
                 <input
                   type="text"
                   maxLength={80}
@@ -223,7 +231,7 @@ export function PublishToGalleryModal({
               </label>
 
               <label className="flex flex-col gap-1">
-                <span className="text-[10.5px] text-(--skyra-text-muted)">Equipment / Exposure Notes (Optional)</span>
+                <span className="text-[11px] text-(--skyra-text-muted)">Equipment / Exposure Notes (Optional)</span>
                 <textarea
                   rows={2}
                   maxLength={400}
@@ -238,7 +246,7 @@ export function PublishToGalleryModal({
 
               <div className="grid grid-cols-2 gap-2">
                 <label className="flex flex-col gap-1">
-                  <span className="text-[10.5px] text-(--skyra-text-muted)">Month (Optional)</span>
+                  <span className="text-[11px] text-(--skyra-text-muted)">Month (Optional)</span>
                   <input
                     type="month"
                     value={captureMonth}
@@ -249,7 +257,7 @@ export function PublishToGalleryModal({
                   />
                 </label>
                 <label className="flex flex-col gap-1">
-                  <span className="text-[10.5px] text-(--skyra-text-muted)">Region (Optional)</span>
+                  <span className="text-[11px] text-(--skyra-text-muted)">Region (Optional)</span>
                   <input
                     type="text"
                     maxLength={64}
@@ -263,7 +271,7 @@ export function PublishToGalleryModal({
                 </label>
               </div>
 
-              <div className="flex flex-col gap-1 text-[10.5px]">
+              <div className="flex flex-col gap-1 text-[11px]">
                 <span className="text-(--skyra-text-muted)">Visibility</span>
                 <div className="grid grid-cols-3 gap-1 rounded-lg bg-(--skyra-bg-canvas)/60 p-1">
                   {(
@@ -280,7 +288,7 @@ export function PublishToGalleryModal({
                       onClick={() => {
                         setVisibility(id);
                       }}
-                      className={`inline-flex items-center justify-center gap-1 rounded-md py-1 text-[10.5px] font-medium transition-colors ${
+                      className={`skyra-touch-btn inline-flex items-center justify-center gap-1 rounded-md py-1 text-[11px] font-medium transition-colors ${
                         visibility === id
                           ? "bg-(--skyra-accent)/20 text-(--skyra-accent)"
                           : "text-(--skyra-text-muted) hover:text-(--skyra-text-primary)"
@@ -295,7 +303,7 @@ export function PublishToGalleryModal({
 
               {needsAuth && (
                 <div className="flex flex-col gap-1.5">
-                  <p className="text-[10.5px] text-amber-200">
+                  <p className="text-[11px] text-(--skyra-warning-text)">
                     Sign in to save {visibility} plates to your personal Sky Vault:
                   </p>
                   <SignInPanel compact />
@@ -303,7 +311,7 @@ export function PublishToGalleryModal({
               )}
 
               {visibility === "public" && (
-                <div className="flex items-center justify-between gap-2 text-[10.5px]">
+                <div className="flex items-center justify-between gap-2 text-[11px]">
                   <span className="text-(--skyra-text-muted)">Public License</span>
                   <div className="flex gap-1 rounded-md bg-(--skyra-bg-canvas)/60 p-0.5">
                     {(["cc-by-4.0", "cc0"] as const).map((lic) => (
@@ -314,7 +322,7 @@ export function PublishToGalleryModal({
                         onClick={() => {
                           setLicense(lic);
                         }}
-                        className={`rounded px-2 py-0.5 text-[10px] font-medium uppercase ${
+                        className={`skyra-touch-btn rounded px-2 py-0.5 text-[11px] font-medium uppercase ${
                           license === lic
                             ? "bg-(--skyra-accent)/20 text-(--skyra-accent)"
                             : "text-(--skyra-text-muted)"
@@ -327,7 +335,7 @@ export function PublishToGalleryModal({
                 </div>
               )}
 
-              <label className="flex cursor-pointer items-start gap-2 rounded-lg bg-(--skyra-bg-canvas)/50 p-2.5 text-[10.5px] leading-relaxed text-(--skyra-text-secondary)">
+              <label className="flex cursor-pointer items-start gap-2 rounded-lg bg-(--skyra-bg-canvas)/50 p-2.5 text-[11px] leading-relaxed text-(--skyra-text-secondary)">
                 <input
                   type="checkbox"
                   checked={consentAccepted}
@@ -349,7 +357,7 @@ export function PublishToGalleryModal({
                   onClick={() => {
                     setLegalOpen(true);
                   }}
-                  className="text-[10.5px] text-(--skyra-text-muted) underline hover:text-(--skyra-text-primary)"
+                  className="text-[11px] text-(--skyra-text-muted) underline hover:text-(--skyra-text-primary)"
                 >
                   Privacy, EXIF Stripping &amp; Content Terms
                 </button>
@@ -363,7 +371,7 @@ export function PublishToGalleryModal({
                 onClick={() => {
                   void handleSubmit();
                 }}
-                className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-(--skyra-accent)/20 px-3 py-2 text-xs font-semibold text-(--skyra-accent) transition-colors hover:bg-(--skyra-accent)/30 disabled:opacity-45"
+                className="skyra-touch-btn inline-flex items-center justify-center gap-1.5 rounded-lg bg-(--skyra-accent)/20 px-3 py-2 text-xs font-semibold text-(--skyra-accent) transition-colors hover:bg-(--skyra-accent)/30 disabled:opacity-45"
               >
                 {submitting ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : <Upload size={13} aria-hidden="true" />}
                 {submitting

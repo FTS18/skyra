@@ -33,6 +33,7 @@ import {
   X
 } from "lucide-react";
 import { useEffect, useRef, useState, type DragEvent } from "react";
+import { useDialogFocus } from "../../hooks/useDialogFocus.ts";
 import { hasCloudSolverConfigured, type SolveExecutionMode } from "../../lib/apiClient.ts";
 import type { PlateIndexSource } from "../../workers/plateSolverProtocol.ts";
 import type { HorizonMaskMode, PlateFovHintMode, PlateSolveStatus } from "../../hooks/usePlateSolver.ts";
@@ -49,6 +50,7 @@ import { formatIndexSourceLabel } from "./matcherUtils.ts";
 import { PhotoAnnotationCanvas } from "./PhotoAnnotationCanvas.tsx";
 import type { SolveHistoryEntry } from "./solveHistory.ts";
 import { SolveHistoryStrip } from "./SolveHistoryStrip.tsx";
+import { generateSyntheticSkySampleFile, SKY_SAMPLES, type SkySampleSpec } from "./syntheticSkySamples.ts";
 
 export interface SkyPhotoMatcherModalProps {
   readonly open: boolean;
@@ -219,7 +221,10 @@ export function SkyPhotoMatcherModal(props: SkyPhotoMatcherModalProps) {
   } = props;
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const [dragActive, setDragActive] = useState(false);
+  const [sampleLoadingId, setSampleLoadingId] = useState<SkySampleSpec["id"] | null>(null);
+  const [sampleError, setSampleError] = useState<string | null>(null);
   const [layers, setLayers] = useState<AnnotationLayerVisibility>(DEFAULT_LAYERS);
   const [maskToolActive, setMaskToolActive] = useState(false);
   const [horizonToolActive, setHorizonToolActive] = useState(false);
@@ -295,18 +300,22 @@ export function SkyPhotoMatcherModal(props: SkyPhotoMatcherModalProps) {
     }
   }, [status]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [onClose, open]);
+  useDialogFocus(open, dialogRef, onClose);
 
   if (!open) return null;
+
+  const handleLoadSample = async (spec: SkySampleSpec) => {
+    setSampleError(null);
+    setSampleLoadingId(spec.id);
+    try {
+      const file = await generateSyntheticSkySampleFile(spec);
+      onUploadFile(file);
+    } catch (err: unknown) {
+      setSampleError(err instanceof Error ? err.message : "Could not generate sample sky image.");
+    } finally {
+      setSampleLoadingId(null);
+    }
+  };
 
   const handleFiles = (files: FileList | null) => {
     const file = files?.[0];
@@ -333,12 +342,13 @@ export function SkyPhotoMatcherModal(props: SkyPhotoMatcherModalProps) {
       role="dialog"
       aria-modal="true"
       aria-labelledby="sky-plate-solver-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#020617]/75 p-1.5 backdrop-blur-sm sm:p-5"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-(--skyra-overlay-backdrop) p-1.5 backdrop-blur-sm sm:p-5"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <HudPanel className="flex h-[94dvh] max-h-[94dvh] w-full max-w-5xl flex-col overflow-hidden p-0 sm:h-auto sm:max-h-[92dvh]">
+      <div ref={dialogRef} tabIndex={-1} className="flex h-[94dvh] max-h-[94dvh] w-full max-w-5xl sm:h-auto sm:max-h-[92dvh] focus:outline-none">
+      <HudPanel className="flex h-full max-h-full w-full flex-col overflow-hidden p-0">
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-2 border-b border-(--skyra-border) px-3 py-2.5 sm:px-4 sm:py-3">
           <div className="order-1 flex min-w-0 flex-1 items-center gap-2.5">
             <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-(--skyra-accent)/15 text-(--skyra-accent)">
@@ -357,7 +367,7 @@ export function SkyPhotoMatcherModal(props: SkyPhotoMatcherModalProps) {
                     ? "Cloud Astrometry Engine"
                     : "Offline Astrometry Engine"}
                 </span>
-                <span aria-hidden="true">·</span>
+                <span className="hidden sm:inline" aria-hidden="true">·</span>
                 <span className="truncate tabular-nums">
                   {status === "solved" && solution
                     ? `${formatIndexSourceLabel(solution.indexSource ?? indexSource)} KD-tree${indexQuadCount ? ` · ${indexQuadCount.toLocaleString()} quads` : ""}`
@@ -385,12 +395,12 @@ export function SkyPhotoMatcherModal(props: SkyPhotoMatcherModalProps) {
             type="button"
             onClick={onClose}
             aria-label="Close Sky Plate Solver"
-            className="order-2 shrink-0 rounded-lg p-1.5 text-(--skyra-text-muted) transition-colors hover:bg-(--skyra-surface-hover) hover:text-(--skyra-text-primary) focus-visible:outline-2 focus-visible:outline-(--skyra-focus-ring) lg:order-3 lg:ml-1"
+            className="skyra-touch-btn order-2 shrink-0 rounded-lg p-1.5 text-(--skyra-text-muted) transition-colors hover:bg-(--skyra-surface-hover) hover:text-(--skyra-text-primary) focus-visible:outline-2 focus-visible:outline-(--skyra-focus-ring) lg:order-3 lg:ml-1"
           >
             <X size={16} strokeWidth={1.6} aria-hidden="true" />
           </button>
 
-          <div className="order-3 flex w-full items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:order-2 lg:w-auto lg:overflow-visible lg:pb-0">
+          <div className="skyra-scroll-x order-3 flex w-full items-center gap-1.5 overflow-x-auto pb-0.5 lg:order-2 lg:w-auto lg:overflow-visible lg:pb-0">
             <input
               ref={fileInputRef}
               type="file"
@@ -492,8 +502,8 @@ export function SkyPhotoMatcherModal(props: SkyPhotoMatcherModalProps) {
               <h3 className="mt-4 text-base font-semibold text-(--skyra-text-primary)">
                 Identify Stars, Constellations & Deep Sky in Any Photo
               </h3>
-              <p className="mt-1.5 max-w-lg text-xs leading-relaxed text-(--skyra-text-muted)">
-                Drop a phone night shot, urban rooftop photo, DSLR widefield frame, or telescope view. Runs 100% locally with horizon masking, soft EXIF priors, skyglow blending, and time/site recovery.
+              <p className="mt-1.5 max-w-xl text-xs leading-relaxed text-(--skyra-text-muted)">
+                Drop a phone night shot, rooftop photo, DSLR widefield frame, or telescope view. Runs locally with horizon masking, EXIF priors, skyglow blending, and time/site recovery.
               </p>
 
               <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
@@ -517,6 +527,42 @@ export function SkyPhotoMatcherModal(props: SkyPhotoMatcherModalProps) {
                   Test Current Sky
                 </HudButton>
               </div>
+
+              <div className="mt-4 flex flex-col items-center gap-2">
+                <span className="text-[11px] uppercase tracking-[0.06em] text-(--skyra-text-muted)">
+                  Or try an instant sample shot
+                </span>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  {SKY_SAMPLES.map((sample) => {
+                    const busy = sampleLoadingId === sample.id;
+                    return (
+                      <button
+                        key={sample.id}
+                        type="button"
+                        disabled={sampleLoadingId !== null}
+                        onClick={() => {
+                          void handleLoadSample(sample);
+                        }}
+                        className="skyra-touch-btn inline-flex items-center gap-2 rounded-lg border border-(--skyra-border) bg-(--skyra-bg-canvas)/60 px-3 py-1.5 text-left text-[11px] transition-colors hover:border-(--skyra-accent)/50 hover:bg-(--skyra-surface-hover)/45 disabled:opacity-50"
+                      >
+                        <Sparkles size={12} className="shrink-0 text-(--skyra-accent)" aria-hidden="true" />
+                        <span>
+                          <span className="block font-medium text-(--skyra-text-primary)">
+                            {busy ? "Generating..." : sample.label}
+                          </span>
+                          <span className="block text-[11px] text-(--skyra-text-muted)">{sample.subtitle}</span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+                {sampleError && (
+                  <p role="alert" className="text-[11px] text-(--skyra-danger-text)">
+                    {sampleError}
+                  </p>
+                )}
+              </div>
+
               <SolveHistoryStrip
                 entries={solveHistory}
                 {...(onOpenHistoryEntry ? { onOpenEntry: onOpenHistoryEntry } : {})}
@@ -535,7 +581,7 @@ export function SkyPhotoMatcherModal(props: SkyPhotoMatcherModalProps) {
                     {decodeMaxDimPx >= 2048 && !sourceListInfo && (
                       <span
                         data-tip="Adaptive high-resolution 2048px pass used to recover fainter stars"
-                        className="shrink-0 rounded bg-sky-400/18 px-1.5 py-0.5 text-[9.5px] font-semibold tabular-nums text-sky-200"
+                        className="shrink-0 rounded bg-(--skyra-accent)/18 px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-(--skyra-accent)"
                       >
                         2048px
                       </span>
@@ -543,13 +589,13 @@ export function SkyPhotoMatcherModal(props: SkyPhotoMatcherModalProps) {
                     {sourceListInfo && (
                       <span
                         data-tip="Solved directly from pre-extracted (x, y, flux) coordinates without pixel extraction"
-                        className="shrink-0 rounded bg-emerald-500/18 px-1.5 py-0.5 text-[9.5px] font-semibold tabular-nums text-emerald-200"
+                        className="shrink-0 rounded bg-(--skyra-success-bg) px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-(--skyra-success-text)"
                       >
                         {sourceListInfo.format.toUpperCase()} · {(sourceListInfo.payloadBytes / 1024).toFixed(1)} KB
                       </span>
                     )}
                   </div>
-                  <div className="flex w-full items-center gap-1 overflow-x-auto rounded-lg bg-(--skyra-bg-canvas)/60 p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:w-auto sm:flex-wrap">
+                  <div className="skyra-scroll-x flex w-full items-center gap-1 overflow-x-auto rounded-lg bg-(--skyra-bg-canvas)/60 p-1 sm:w-auto sm:flex-wrap">
                     {(
                       [
                         { key: "stars", label: "Stars", Icon: Star },
@@ -575,7 +621,7 @@ export function SkyPhotoMatcherModal(props: SkyPhotoMatcherModalProps) {
                           onClick={() => {
                             toggleLayer(key);
                           }}
-                          className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 py-1 text-[11px] font-medium transition-colors disabled:opacity-40 ${
+                          className={`skyra-touch-btn flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 py-1 text-[11px] font-medium transition-colors disabled:opacity-40 ${
                             active
                               ? "bg-(--skyra-accent)/20 text-(--skyra-accent)"
                               : "text-(--skyra-text-muted) hover:bg-(--skyra-surface-hover)/45 hover:text-(--skyra-text-primary)"
@@ -720,6 +766,7 @@ export function SkyPhotoMatcherModal(props: SkyPhotoMatcherModalProps) {
           )}
         </div>
       </HudPanel>
+      </div>
       <BatchSolveModal
         open={batchOpen}
         solveMode={solveMode}

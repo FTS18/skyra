@@ -27,8 +27,28 @@ body,
   }
 }
 
+@keyframes skyra-shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
 .skyra-sheet-enter {
   animation: skyra-sheet-up 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.skyra-skeleton {
+  background: linear-gradient(
+    90deg,
+    rgba(226, 232, 240, 0.06) 25%,
+    rgba(226, 232, 240, 0.13) 50%,
+    rgba(226, 232, 240, 0.06) 75%
+  );
+  background-size: 200% 100%;
+  animation: skyra-shimmer 1.4s ease-in-out infinite;
 }
 
 .skyra-no-scrollbar {
@@ -38,6 +58,42 @@ body,
 
 .skyra-no-scrollbar::-webkit-scrollbar {
   display: none;
+}
+
+/* Subtle right-edge fade hints overflow on narrow mobile toolbars without showing bulky scrollbars. */
+.skyra-scroll-x {
+  overflow-x: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  mask-image: linear-gradient(to right, black 0, black calc(100% - 22px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, black 0, black calc(100% - 22px), transparent 100%);
+}
+
+.skyra-scroll-x::-webkit-scrollbar {
+  display: none;
+}
+
+@media (min-width: 1024px) {
+  .skyra-scroll-x {
+    mask-image: none;
+    -webkit-mask-image: none;
+  }
+}
+
+@media (pointer: coarse) {
+  .skyra-touch-btn {
+    min-height: 36px;
+    min-width: 36px;
+  }
+}
+
+[role="dialog"] button:focus-visible,
+[role="dialog"] a:focus-visible,
+[role="dialog"] input:focus-visible,
+[role="dialog"] select:focus-visible,
+[role="dialog"] textarea:focus-visible {
+  outline: 2px solid var(--skyra-focus-ring);
+  outline-offset: 2px;
 }
 
 ::selection {

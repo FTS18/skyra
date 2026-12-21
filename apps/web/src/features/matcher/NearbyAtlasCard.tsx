@@ -53,8 +53,8 @@ export function NearbyAtlasCard(props: NearbyAtlasCardProps) {
   return (
     <div className="rounded-xl bg-(--skyra-bg-canvas)/60 p-3">
       <div className="flex items-center justify-between gap-2">
-        <span className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.06em] text-(--skyra-text-secondary)">
-          <Globe size={11} strokeWidth={1.6} aria-hidden="true" />
+        <span className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-(--skyra-text-secondary)">
+          <Globe size={12} strokeWidth={1.6} aria-hidden="true" />
           Nearby Sky Plates ({loading ? "…" : String(ranked.length)})
         </span>
         <button
@@ -62,19 +62,19 @@ export function NearbyAtlasCard(props: NearbyAtlasCardProps) {
           onClick={onRefresh}
           disabled={loading}
           aria-label="Refresh nearby community plates"
-          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-(--skyra-text-muted) transition-colors hover:bg-(--skyra-surface-hover)/45 hover:text-(--skyra-text-primary) disabled:opacity-45"
+          className="skyra-touch-btn inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-(--skyra-text-muted) transition-colors hover:bg-(--skyra-surface-hover)/45 hover:text-(--skyra-text-primary) disabled:opacity-45"
         >
-          <RefreshCw size={10} strokeWidth={1.6} className={loading ? "animate-spin" : ""} aria-hidden="true" />
+          <RefreshCw size={11} strokeWidth={1.6} className={loading ? "animate-spin" : ""} aria-hidden="true" />
           Refresh
         </button>
       </div>
 
       {error && (
-        <div className="mt-2 text-[10.5px] text-rose-300/90">{error}</div>
+        <div className="mt-2 rounded-lg bg-(--skyra-danger-bg) px-2.5 py-1.5 text-[11px] text-(--skyra-danger-text)">{error}</div>
       )}
 
       {!loading && !error && ranked.length === 0 && (
-        <div className="mt-2 text-[10.5px] leading-relaxed text-(--skyra-text-muted)">
+        <div className="mt-2 text-[11px] leading-relaxed text-(--skyra-text-muted)">
           No community plates recorded near this sky region yet. Publish this frame to start 2-epoch history here.
         </div>
       )}
@@ -84,44 +84,44 @@ export function NearbyAtlasCard(props: NearbyAtlasCardProps) {
           {ranked.map(({ plate, sepDeg, overlapping }) => (
             <div
               key={plate.id}
-              className="flex items-center gap-2.5 rounded-lg bg-(--skyra-surface-hover)/25 p-1.5"
+              className="flex items-center gap-2.5 rounded-lg bg-(--skyra-surface-hover)/25 p-2"
             >
               <img
                 src={resolveGalleryMediaUrl(plate.thumbUrl)}
                 alt={plate.title}
                 loading="lazy"
-                className="h-12 w-16 shrink-0 rounded-md object-cover bg-[#0b1224]"
+                className="h-14 w-18 shrink-0 rounded-md bg-(--skyra-media-bg) object-cover"
               />
               <div className="min-w-0 flex-1">
-                <div className="flex items-center justify-between gap-1">
-                  <span className="truncate text-[11px] font-semibold text-(--skyra-text-primary)">
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="truncate text-xs font-semibold text-(--skyra-text-primary)">
                     {plate.title}
                   </span>
                   <span
-                    className={`shrink-0 rounded px-1.5 py-0.5 text-[9.5px] tabular-nums ${
+                    className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] tabular-nums ${
                       overlapping
-                        ? "bg-emerald-500/15 text-emerald-300"
-                        : "bg-slate-500/20 text-(--skyra-text-muted)"
+                        ? "bg-(--skyra-success-bg) text-(--skyra-success-text)"
+                        : "bg-(--skyra-surface-hover)/40 text-(--skyra-text-muted)"
                     }`}
                   >
-                    {overlapping ? `Overlap · ${sepDeg.toFixed(1)}°` : `${sepDeg.toFixed(1)}° away`}
+                    {overlapping ? `${sepDeg.toFixed(1)}°` : `${sepDeg.toFixed(1)}° away`}
                   </span>
                 </div>
-                <div className="mt-0.5 truncate text-[10px] tabular-nums text-(--skyra-text-muted)">
+                <div className="mt-0.5 truncate text-[11px] tabular-nums text-(--skyra-text-muted)">
                   {plate.fovWDeg.toFixed(1)}°×{plate.fovHDeg.toFixed(1)}° · {String(plate.matchedInliers)} stars
                   {plate.unmatchedTransients && plate.unmatchedTransients.length > 0
-                    ? ` · ${String(plate.unmatchedTransients.length)} transients`
+                    ? ` · ${String(plate.unmatchedTransients.length)} tr`
                     : ""}
                 </div>
-                <div className="mt-1 flex flex-wrap items-center gap-1">
+                <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
                     onClick={() => {
                       onBlinkPlate(plate);
                     }}
-                    className="inline-flex items-center gap-1 rounded bg-(--skyra-accent)/15 px-1.5 py-0.5 text-[10px] font-medium text-(--skyra-accent) transition-colors hover:bg-(--skyra-accent)/25"
+                    className="skyra-touch-btn inline-flex items-center gap-1 rounded-md bg-(--skyra-accent)/15 px-2 py-1 text-[11px] font-medium text-(--skyra-accent) transition-colors hover:bg-(--skyra-accent)/25"
                   >
-                    <GitCompareArrows size={10} strokeWidth={1.6} aria-hidden="true" />
+                    <GitCompareArrows size={11} strokeWidth={1.6} aria-hidden="true" />
                     Blink
                   </button>
                   {onAnalyzePlate && (
@@ -130,9 +130,9 @@ export function NearbyAtlasCard(props: NearbyAtlasCardProps) {
                       onClick={() => {
                         onAnalyzePlate(plate);
                       }}
-                      className="inline-flex items-center gap-1 rounded bg-(--skyra-surface-hover)/45 px-1.5 py-0.5 text-[10px] text-(--skyra-text-secondary) transition-colors hover:text-(--skyra-text-primary)"
+                      className="skyra-touch-btn inline-flex items-center gap-1 rounded-md bg-(--skyra-surface-hover)/45 px-2 py-1 text-[11px] text-(--skyra-text-secondary) transition-colors hover:text-(--skyra-text-primary)"
                     >
-                      <ScanSearch size={10} strokeWidth={1.6} aria-hidden="true" />
+                      <ScanSearch size={11} strokeWidth={1.6} aria-hidden="true" />
                       Analyze
                     </button>
                   )}
@@ -141,9 +141,9 @@ export function NearbyAtlasCard(props: NearbyAtlasCardProps) {
                     onClick={() => {
                       onJumpToPlate(plate);
                     }}
-                    className="inline-flex items-center gap-1 rounded bg-(--skyra-surface-hover)/45 px-1.5 py-0.5 text-[10px] text-(--skyra-text-secondary) transition-colors hover:text-(--skyra-text-primary)"
+                    className="skyra-touch-btn inline-flex items-center gap-1 rounded-md bg-(--skyra-surface-hover)/45 px-2 py-1 text-[11px] text-(--skyra-text-secondary) transition-colors hover:text-(--skyra-text-primary)"
                   >
-                    <Compass size={10} strokeWidth={1.6} aria-hidden="true" />
+                    <Compass size={11} strokeWidth={1.6} aria-hidden="true" />
                     Jump
                   </button>
                 </div>

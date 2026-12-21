@@ -5,7 +5,8 @@ import {
   type PlateSolveSolution
 } from "@skyra/astro-core";
 import { Crosshair, Download, ExternalLink, GitCompareArrows, X } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useDialogFocus } from "../../hooks/useDialogFocus.ts";
 import type { GalleryPlateView } from "../../lib/galleryClient.ts";
 import { formatDecDms, formatRaHms, triggerTextDownload } from "./matcherUtils.ts";
 import type { SolveHistoryEntry } from "./solveHistory.ts";
@@ -67,6 +68,7 @@ export function CatalogBlinkModal({
   initialPlateBId = null,
   onClose
 }: CatalogBlinkModalProps) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const frames = useMemo<readonly BlinkFrameRecord[]>(() => {
     const out: BlinkFrameRecord[] = [];
     if (currentSolution) {
@@ -113,6 +115,8 @@ export function CatalogBlinkModal({
   const [idB, setIdB] = useState<string>("");
   const [matchRadius, setMatchRadius] = useState(15);
   const [selectedIdx, setSelectedIdx] = useState<number | null>(null);
+
+  useDialogFocus(open, dialogRef, onClose);
 
   useEffect(() => {
     if (!open) return;
@@ -218,20 +222,24 @@ export function CatalogBlinkModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="catalog-blink-title"
-      className="fixed inset-0 z-60 flex items-center justify-center bg-[#020617]/80 p-3 backdrop-blur-sm"
+      className="fixed inset-0 z-60 flex items-center justify-center bg-(--skyra-overlay-backdrop) p-3 backdrop-blur-sm"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-(--skyra-border) bg-(--skyra-bg-surface) p-3 shadow-2xl sm:max-h-[85dvh] sm:p-4">
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        className="flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-(--skyra-border) bg-(--skyra-bg-surface) p-3 shadow-2xl focus:outline-none sm:max-h-[85dvh] sm:p-4"
+      >
         <div className="flex shrink-0 items-start justify-between gap-2 pb-3">
           <div className="flex min-w-0 flex-1 items-center gap-2">
             <GitCompareArrows size={16} strokeWidth={1.6} className="shrink-0 text-(--skyra-accent)" aria-hidden="true" />
             <div className="min-w-0 flex-1">
               <h3 id="catalog-blink-title" className="truncate text-sm font-semibold text-(--skyra-text-primary)">
-                2-Frame Catalog & WCS Visual Blink
+                2-Frame Catalog &amp; WCS Visual Blink
               </h3>
-              <p className="text-[10.5px] leading-snug text-(--skyra-text-muted)">
+              <p className="text-[11px] leading-snug text-(--skyra-text-muted)">
                 Cross-match unmatched detections, flicker aligned pixels, and verify candidates in VSX / SIMBAD / MPC.
               </p>
             </div>
@@ -240,7 +248,7 @@ export function CatalogBlinkModal({
             type="button"
             onClick={onClose}
             aria-label="Close 2-Frame Catalog Blink"
-            className="shrink-0 rounded-lg p-1.5 text-(--skyra-text-muted) hover:bg-(--skyra-surface-hover) hover:text-(--skyra-text-primary)"
+            className="skyra-touch-btn shrink-0 rounded-lg p-1.5 text-(--skyra-text-muted) hover:bg-(--skyra-surface-hover) hover:text-(--skyra-text-primary)"
           >
             <X size={15} aria-hidden="true" />
           </button>
@@ -263,7 +271,7 @@ export function CatalogBlinkModal({
                 className="min-w-0 w-full rounded-lg bg-(--skyra-bg-canvas)/60 px-2 py-1.5 text-[11px] text-(--skyra-text-primary)"
               >
                 {frames.map((f) => (
-                  <option key={f.id} value={f.id} className="bg-[#0f172a] text-[#e2e8f0]">
+                  <option key={f.id} value={f.id} className="bg-(--skyra-bg-surface) text-(--skyra-text-primary)">
                     A: {f.label} ({String(f.transients.length)})
                   </option>
                 ))}
@@ -278,7 +286,7 @@ export function CatalogBlinkModal({
                 className="min-w-0 w-full rounded-lg bg-(--skyra-bg-canvas)/60 px-2 py-1.5 text-[11px] text-(--skyra-text-primary)"
               >
                 {frames.map((f) => (
-                  <option key={f.id} value={f.id} className="bg-[#0f172a] text-[#e2e8f0]">
+                  <option key={f.id} value={f.id} className="bg-(--skyra-bg-surface) text-(--skyra-text-primary)">
                     B: {f.label} ({String(f.transients.length)})
                   </option>
                 ))}
@@ -291,9 +299,9 @@ export function CatalogBlinkModal({
                 }}
                 className="w-full rounded-lg bg-(--skyra-bg-canvas)/60 px-2 py-1.5 text-[11px] tabular-nums text-(--skyra-text-primary) sm:w-auto"
               >
-                <option value="5" className="bg-[#0f172a] text-[#e2e8f0]">≤ 5&quot;</option>
-                <option value="15" className="bg-[#0f172a] text-[#e2e8f0]">≤ 15&quot;</option>
-                <option value="30" className="bg-[#0f172a] text-[#e2e8f0]">≤ 30&quot;</option>
+                <option value="5" className="bg-(--skyra-bg-surface) text-(--skyra-text-primary)">≤ 5&quot;</option>
+                <option value="15" className="bg-(--skyra-bg-surface) text-(--skyra-text-primary)">≤ 15&quot;</option>
+                <option value="30" className="bg-(--skyra-bg-surface) text-(--skyra-text-primary)">≤ 30&quot;</option>
               </select>
             </div>
 
@@ -307,21 +315,21 @@ export function CatalogBlinkModal({
 
             {result && (
               <>
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px] tabular-nums">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] tabular-nums">
                   <div className="flex flex-wrap gap-1.5">
-                    <span className={`rounded px-2 py-0.5 ${result.overlapping ? "bg-emerald-500/15 text-emerald-300" : "bg-amber-500/15 text-amber-200"}`}>
+                    <span className={`rounded px-2 py-0.5 ${result.overlapping ? "bg-(--skyra-success-bg) text-(--skyra-success-text)" : "bg-(--skyra-warning-bg) text-(--skyra-warning-text)"}`}>
                       {result.overlapping ? "Overlapping" : "Separate"} ({result.centerSeparationDeg.toFixed(2)}°)
                     </span>
-                    <span className="rounded bg-amber-500/15 px-2 py-0.5 text-amber-200">
+                    <span className="rounded bg-(--skyra-warning-bg) px-2 py-0.5 text-(--skyra-warning-text)">
                       Moved {String(result.movedCount)}
                     </span>
-                    <span className="rounded bg-sky-500/15 px-2 py-0.5 text-sky-200">
+                    <span className="rounded bg-(--skyra-accent)/15 px-2 py-0.5 text-(--skyra-accent)">
                       New B {String(result.onlyBCount)}
                     </span>
-                    <span className="rounded bg-rose-500/15 px-2 py-0.5 text-rose-200">
+                    <span className="rounded bg-(--skyra-danger-bg) px-2 py-0.5 text-(--skyra-danger-text)">
                       Only A {String(result.onlyACount)}
                     </span>
-                    <span className="rounded bg-slate-500/20 px-2 py-0.5 text-(--skyra-text-muted)">
+                    <span className="rounded bg-(--skyra-surface-hover)/40 px-2 py-0.5 text-(--skyra-text-muted)">
                       Stationary {String(result.stationaryCount)}
                     </span>
                   </div>
@@ -329,9 +337,9 @@ export function CatalogBlinkModal({
                     <button
                       type="button"
                       onClick={handleExport}
-                      className="inline-flex items-center gap-1 rounded bg-(--skyra-surface-hover)/45 px-2 py-0.5 text-[10px] text-(--skyra-text-secondary) hover:text-(--skyra-accent)"
+                      className="skyra-touch-btn inline-flex items-center gap-1 rounded bg-(--skyra-surface-hover)/45 px-2.5 py-1 text-[11px] text-(--skyra-text-secondary) hover:text-(--skyra-accent)"
                     >
-                      <Download size={10} aria-hidden="true" />
+                      <Download size={11} aria-hidden="true" />
                       CSV
                     </button>
                   )}
@@ -345,7 +353,7 @@ export function CatalogBlinkModal({
                         : "Both frames have 0 unmatched transient detections."}
                     </div>
                   ) : (
-                    <div className="flex flex-col gap-1 text-[10.5px] tabular-nums">
+                    <div className="flex flex-col gap-1 text-[11px] tabular-nums">
                       {result.entries.map((entry, idx) => {
                         const ra = entry.raHoursB ?? entry.raHoursA ?? 0;
                         const dec = entry.decDegB ?? entry.decDegA ?? 0;
@@ -364,9 +372,9 @@ export function CatalogBlinkModal({
                               onClick={() => {
                                 setSelectedIdx(activeRow ? null : idx);
                               }}
-                              className="inline-flex items-center gap-1.5 text-left font-medium uppercase tracking-[0.04em] text-(--skyra-text-primary)"
+                              className="skyra-touch-btn inline-flex items-center gap-1.5 text-left font-medium uppercase tracking-[0.04em] text-(--skyra-text-primary)"
                             >
-                              <Crosshair size={11} className={activeRow ? "text-(--skyra-accent)" : "text-(--skyra-text-muted)"} aria-hidden="true" />
+                              <Crosshair size={12} className={activeRow ? "text-(--skyra-accent)" : "text-(--skyra-text-muted)"} aria-hidden="true" />
                               {entry.kind.replace("_", " ")}
                             </button>
                             <span className="text-(--skyra-text-secondary)">
@@ -385,26 +393,26 @@ export function CatalogBlinkModal({
                                 href={buildVsxUrl(ra, dec)}
                                 target="_blank"
                                 rel="noreferrer noopener"
-                                className="inline-flex items-center gap-0.5 rounded bg-(--skyra-bg-canvas)/60 px-1.5 py-0.5 text-[9.5px] text-sky-200 hover:text-sky-100"
+                                className="skyra-touch-btn inline-flex items-center gap-0.5 rounded bg-(--skyra-bg-canvas)/60 px-2 py-1 text-[11px] text-(--skyra-accent) hover:brightness-110"
                               >
-                                VSX <ExternalLink size={9} aria-hidden="true" />
+                                VSX <ExternalLink size={10} aria-hidden="true" />
                               </a>
                               <a
                                 href={buildSimbadUrl(ra, dec)}
                                 target="_blank"
                                 rel="noreferrer noopener"
-                                className="inline-flex items-center gap-0.5 rounded bg-(--skyra-bg-canvas)/60 px-1.5 py-0.5 text-[9.5px] text-sky-200 hover:text-sky-100"
+                                className="skyra-touch-btn inline-flex items-center gap-0.5 rounded bg-(--skyra-bg-canvas)/60 px-2 py-1 text-[11px] text-(--skyra-accent) hover:brightness-110"
                               >
-                                SIMBAD <ExternalLink size={9} aria-hidden="true" />
+                                SIMBAD <ExternalLink size={10} aria-hidden="true" />
                               </a>
                               <a
                                 href="https://minorplanetcenter.net/cgi-bin/checkmp.cgi"
                                 target="_blank"
                                 rel="noreferrer noopener"
                                 title="Open Minor Planet Center MPChecker"
-                                className="inline-flex items-center gap-0.5 rounded bg-(--skyra-bg-canvas)/60 px-1.5 py-0.5 text-[9.5px] text-amber-200 hover:text-amber-100"
+                                className="skyra-touch-btn inline-flex items-center gap-0.5 rounded bg-(--skyra-bg-canvas)/60 px-2 py-1 text-[11px] text-(--skyra-warning-text) hover:brightness-110"
                               >
-                                MPC <ExternalLink size={9} aria-hidden="true" />
+                                MPC <ExternalLink size={10} aria-hidden="true" />
                               </a>
                             </div>
                           </div>

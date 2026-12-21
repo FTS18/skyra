@@ -18,6 +18,21 @@ export function resolveRelativeAssetUrl(filename: string, baseOrManifestUrl: str
   return new URL(filename, resolvedBase).href;
 }
 
+function appendVersionQuery(urlStr: string, sha256?: string): string {
+  if (!sha256 || sha256.length < 8) return urlStr;
+  const u = new URL(urlStr);
+  if (!u.searchParams.has("v")) {
+    u.searchParams.set("v", sha256.slice(0, 12));
+  }
+  return u.href;
+}
+
+async function computeSha256Hex(buffer: ArrayBuffer): Promise<string | null> {
+  if (!("crypto" in globalThis) || !("subtle" in globalThis.crypto)) return null;
+  const digest = await globalThis.crypto.subtle.digest("SHA-256", buffer);
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 export function isChunkedManifest(value: unknown): value is ChunkedBinaryManifest {
   if (typeof value !== "object" || value === null) return false;
   const rec = value as Record<string, unknown>;
@@ -39,7 +54,11 @@ export async function fetchChunkedBinaryBuffer(
   manifestUrl: string,
   signal?: AbortSignal
 ): Promise<ArrayBuffer> {
-  const res = await fetch(manifestUrl, signal ? { signal } : undefined);
+  // Always revalidate tiny chunk manifests so rebuilt indices cannot mix with stale immutable parts.
+  const res = await fetch(manifestUrl, {
+    cache: "no-cache",
+    ...(signal ? { signal } : {})
+  });
   if (!res.ok) {
     throw new Error(`Chunk manifest fetch failed (${String(res.status)}) for ${manifestUrl}`);
   }
@@ -50,6 +69,34 @@ export async function fetchChunkedBinaryBuffer(
   return fetchAndAssembleParts(manifestUrl, parsed.parts, parsed.byteSize, signal);
 }
 
+async function fetchVerifiedPart(
+  partUrl: string,
+  part: ChunkedBinaryPart,
+  signal?: AbortSignal,
+  cacheMode?: RequestCache
+): Promise<ArrayBuffer> {
+  const partRes = await fetch(partUrl, {
+    ...(cacheMode ? { cache: cacheMode } : {}),
+    ...(signal ? { signal } : {})
+  });
+  if (!partRes.ok) {
+    throw new Error(`Chunk fetch failed (${String(partRes.status)}) for ${part.filename}`);
+  }
+  const buf = await partRes.arrayBuffer();
+  if (part.byteSize > 0 && buf.byteLength !== part.byteSize) {
+    throw new Error(
+      `Chunk size mismatch for ${part.filename} (${String(buf.byteLength)} vs ${String(part.byteSize)})`
+    );
+  }
+  if (part.sha256) {
+    const actual = await computeSha256Hex(buf);
+    if (actual && actual !== part.sha256.toLowerCase()) {
+      throw new Error(`Chunk checksum mismatch for ${part.filename}`);
+    }
+  }
+  return buf;
+}
+
 export async function fetchAndAssembleParts(
   baseOrManifestUrl: string,
   parts: readonly ChunkedBinaryPart[],
@@ -58,18 +105,17 @@ export async function fetchAndAssembleParts(
 ): Promise<ArrayBuffer> {
   const buffers = await Promise.all(
     parts.map(async (part) => {
-      const partUrl = resolveRelativeAssetUrl(part.filename, baseOrManifestUrl);
-      const partRes = await fetch(partUrl, signal ? { signal } : undefined);
-      if (!partRes.ok) {
-        throw new Error(`Chunk fetch failed (${String(partRes.status)}) for ${part.filename}`);
+      const partUrl = appendVersionQuery(
+        resolveRelativeAssetUrl(part.filename, baseOrManifestUrl),
+        part.sha256
+      );
+      try {
+        return new Uint8Array(await fetchVerifiedPart(partUrl, part, signal));
+      } catch (err: unknown) {
+        if (signal?.aborted) throw err;
+        // Retry once bypassing HTTP cache in case an older immutable entry collided with a rebuilt pack.
+        return new Uint8Array(await fetchVerifiedPart(partUrl, part, signal, "reload"));
       }
-      const buf = await partRes.arrayBuffer();
-      if (part.byteSize > 0 && buf.byteLength !== part.byteSize) {
-        throw new Error(
-          `Chunk size mismatch for ${part.filename} (${String(buf.byteLength)} vs ${String(part.byteSize)})`
-        );
-      }
-      return new Uint8Array(buf);
     })
   );
 
