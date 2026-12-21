@@ -49,8 +49,8 @@ export interface CloudSolveResult {
   readonly outcome: PlateSolveOutcome;
 }
 
-const CLOUD_SOLVE_TIMEOUT_MS = 75_000;
-const CLOUD_DEEP_SOLVE_TIMEOUT_MS = 95_000;
+const CLOUD_SOLVE_TIMEOUT_MS = 95_000;
+const CLOUD_DEEP_SOLVE_TIMEOUT_MS = 120_000;
 const CLOUD_STATUS_TIMEOUT_MS = 6_000;
 const CLOUD_PREWARM_TIMEOUT_MS = 15_000;
 const CLOUD_PREWARM_COOLDOWN_MS = 90_000;

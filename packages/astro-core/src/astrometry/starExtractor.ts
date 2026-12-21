@@ -130,6 +130,9 @@ interface BackgroundMesh {
   readonly bgGrid: Float32Array;
   readonly rmsGrid: Float32Array;
   readonly warmGrid: Float32Array;
+  readonly bgRGrid: Float32Array;
+  readonly bgGGrid: Float32Array;
+  readonly bgBGrid: Float32Array;
   readonly medianGlobalBg: number;
   readonly medianGlobalRms: number;
   readonly topBandBg: number;
@@ -181,7 +184,10 @@ function blobRankScore(b: DetectedStarBlob): number {
         : 1;
   const ridgePenalty =
     b.areaPx >= 140 && b.fwhmPx >= 10 && b.eccentricity >= 0.58 ? 0.05 : 1;
-  return Math.max(1, b.flux) * snrTiebreak * (1 - 0.18 * b.eccentricity) * diffusePenalty * ridgePenalty;
+  // Demote elongated unsaturated blobs (nebula filament knots / diffraction lumps) behind crisp round stars.
+  const knotPenalty =
+    b.peak < 195 && b.eccentricity > 0.72 && b.areaPx >= 22 ? 0.22 : 1;
+  return Math.max(1, b.flux) * snrTiebreak * (1 - 0.18 * b.eccentricity) * diffusePenalty * ridgePenalty * knotPenalty;
 }
 
 function computeQuickGlobalBgStats(
@@ -248,9 +254,15 @@ function computeBackgroundMesh(
   const bgGrid = new Float32Array(cols * rows);
   const rmsGrid = new Float32Array(cols * rows);
   const warmGrid = new Float32Array(cols * rows);
+  const bgRGrid = new Float32Array(cols * rows);
+  const bgGGrid = new Float32Array(cols * rows);
+  const bgBGrid = new Float32Array(cols * rows);
   const populated = new Uint8Array(cols * rows);
   const scratch = new Float32Array(Math.ceil(cellW + 2) * Math.ceil(cellH + 2));
   const warmScratch = new Float32Array(scratch.length);
+  const rScratch = new Float32Array(scratch.length);
+  const gScratch = new Float32Array(scratch.length);
+  const bScratch = new Float32Array(scratch.length);
   const devs = new Float32Array(scratch.length);
 
   for (let r = 0; r < rows; r += 1) {
@@ -266,8 +278,14 @@ function computeBackgroundMesh(
           if (autoMaskGrid && isPointInAutoMaskGrid(x, y, width, skyHeight, autoMaskGrid)) continue;
           const pIdx = rowOff + x;
           const off = pIdx * 4;
+          const rv = rgba[off] ?? 0;
+          const gv = rgba[off + 1] ?? 0;
+          const bv = rgba[off + 2] ?? 0;
           scratch[n] = lum[pIdx] ?? 0;
-          warmScratch[n] = ((rgba[off] ?? 0) - (rgba[off + 2] ?? 0)) / 255;
+          warmScratch[n] = (rv - bv) / 255;
+          rScratch[n] = rv;
+          gScratch[n] = gv;
+          bScratch[n] = bv;
           n += 1;
         }
       }
@@ -299,6 +317,9 @@ function computeBackgroundMesh(
       bgGrid[idx] = clippedMed;
       rmsGrid[idx] = clippedRms;
       warmGrid[idx] = quickMedian(warmScratch, n);
+      bgRGrid[idx] = quickMedian(rScratch, n);
+      bgGGrid[idx] = quickMedian(gScratch, n);
+      bgBGrid[idx] = quickMedian(bScratch, n);
       populated[idx] = 1;
     }
   }
@@ -306,17 +327,26 @@ function computeBackgroundMesh(
   const validBg = new Float32Array(cols * rows);
   const validRms = new Float32Array(cols * rows);
   const validWarm = new Float32Array(cols * rows);
+  const validR = new Float32Array(cols * rows);
+  const validG = new Float32Array(cols * rows);
+  const validB = new Float32Array(cols * rows);
   let validCount = 0;
   for (let i = 0; i < cols * rows; i += 1) {
     if (populated[i] === 0) continue;
     validBg[validCount] = bgGrid[i] ?? 0;
     validRms[validCount] = rmsGrid[i] ?? 1;
     validWarm[validCount] = warmGrid[i] ?? 0;
+    validR[validCount] = bgRGrid[i] ?? 0;
+    validG[validCount] = bgGGrid[i] ?? 0;
+    validB[validCount] = bgBGrid[i] ?? 0;
     validCount += 1;
   }
   const medianGlobalBg = validCount > 0 ? quickMedian(validBg, validCount) : 0;
   const medianGlobalRms = validCount > 0 ? quickMedian(validRms, validCount) : 1;
   const medianGlobalWarm = validCount > 0 ? quickMedian(validWarm, validCount) : 0;
+  const medianGlobalR = validCount > 0 ? quickMedian(validR, validCount) : 0;
+  const medianGlobalG = validCount > 0 ? quickMedian(validG, validCount) : 0;
+  const medianGlobalB = validCount > 0 ? quickMedian(validB, validCount) : 0;
 
   // Fill fully masked foreground cells with unmasked sky medians so bilinear edges never bleed zeros or facades.
   for (let i = 0; i < cols * rows; i += 1) {
@@ -324,6 +354,9 @@ function computeBackgroundMesh(
     bgGrid[i] = medianGlobalBg;
     rmsGrid[i] = medianGlobalRms;
     warmGrid[i] = medianGlobalWarm;
+    bgRGrid[i] = medianGlobalR;
+    bgGGrid[i] = medianGlobalG;
+    bgBGrid[i] = medianGlobalB;
   }
 
   const topRowsEnd = Math.max(1, Math.floor(rows * 0.35));
@@ -352,6 +385,9 @@ function computeBackgroundMesh(
     bgGrid,
     rmsGrid,
     warmGrid,
+    bgRGrid,
+    bgGGrid,
+    bgBGrid,
     medianGlobalBg,
     medianGlobalRms,
     topBandBg: topCount > 0 ? quickMedian(topSamples, topCount) : medianGlobalBg,
@@ -440,6 +476,101 @@ function hasRoughFoliageSurround(
   return (edgeFrac >= 0.54 && darkFrac >= 0.32) || (localBg >= 36 && darkFrac >= 0.45 && edgeFrac >= 0.38);
 }
 
+// Rejects unsaturated emission-nebula knots, shock-ridge lumps, or gridline intersections where a continuous
+// bright band slices across the surrounding annulus (3+ contiguous/repeated elevated samples, never a single neighbor star).
+function hasFilamentRidgeSurround(
+  lum: Float32Array,
+  width: number,
+  height: number,
+  cx: number,
+  cy: number,
+  fwhmPx: number,
+  localBg: number,
+  peak: number
+): boolean {
+  const ringR = Math.max(7, Math.min(22, Math.round(fwhmPx * 2.6)));
+  const vals = new Float32Array(16);
+  let sampled = 0;
+  for (let i = 0; i < 16; i += 1) {
+    const ang = (i * Math.PI) / 8;
+    const sx = Math.round(cx + Math.cos(ang) * ringR);
+    const sy = Math.round(cy + Math.sin(ang) * ringR);
+    if (sx < 0 || sx >= width || sy < 0 || sy >= height) continue;
+    vals[sampled] = lum[sy * width + sx] ?? 0;
+    sampled += 1;
+  }
+  if (sampled < 10) return false;
+  const sorted = vals.subarray(0, sampled).slice().sort();
+  const ringMed = sorted[sampled >> 1] ?? 0;
+  const p80Idx = Math.min(sampled - 1, Math.floor(sampled * 0.78));
+  const ringP80 = sorted[p80Idx] ?? 0;
+  const elevFloor = Math.max(localBg + 40, ringMed + 36);
+  let elevatedCount = 0;
+  for (let i = 0; i < sampled; i += 1) {
+    if ((vals[i] ?? 0) >= elevFloor) elevatedCount += 1;
+  }
+  return (
+    elevatedCount >= 3 &&
+    ringP80 > localBg + 42 &&
+    ringP80 - ringMed > 36 &&
+    peak < (ringP80 - localBg) + 95
+  );
+}
+
+function sampleMeshRgb(mesh: BackgroundMesh, x: number, y: number): readonly [number, number, number] {
+  const gx = Math.max(0, Math.min(mesh.cols - 1.0001, x / mesh.cellW - 0.5));
+  const gy = Math.max(0, Math.min(mesh.rows - 1.0001, y / mesh.cellH - 0.5));
+  const c0 = Math.floor(gx);
+  const r0 = Math.floor(gy);
+  const c1 = Math.min(mesh.cols - 1, c0 + 1);
+  const r1 = Math.min(mesh.rows - 1, r0 + 1);
+  const tx = gx - c0;
+  const ty = gy - r0;
+  const i00 = r0 * mesh.cols + c0;
+  const i10 = r0 * mesh.cols + c1;
+  const i01 = r1 * mesh.cols + c0;
+  const i11 = r1 * mesh.cols + c1;
+  const w00 = (1 - tx) * (1 - ty);
+  const w10 = tx * (1 - ty);
+  const w01 = (1 - tx) * ty;
+  const w11 = tx * ty;
+  return [
+    (mesh.bgRGrid[i00] ?? 0) * w00 + (mesh.bgRGrid[i10] ?? 0) * w10 + (mesh.bgRGrid[i01] ?? 0) * w01 + (mesh.bgRGrid[i11] ?? 0) * w11,
+    (mesh.bgGGrid[i00] ?? 0) * w00 + (mesh.bgGGrid[i10] ?? 0) * w10 + (mesh.bgGGrid[i01] ?? 0) * w01 + (mesh.bgGGrid[i11] ?? 0) * w11,
+    (mesh.bgBGrid[i00] ?? 0) * w00 + (mesh.bgBGrid[i10] ?? 0) * w10 + (mesh.bgBGrid[i01] ?? 0) * w01 + (mesh.bgBGrid[i11] ?? 0) * w11
+  ];
+}
+
+// Rejects unsaturated narrowband emission knots (H-alpha crimson, OIII cyan/teal, SII magenta/green)
+// using background-subtracted net RGB excess so white stars on blue twilight or sodium skyglow stay intact.
+function isNarrowbandEmissionKnot(
+  dr: number,
+  dg: number,
+  db: number,
+  maxRaw: number,
+  peak: number,
+  eccentricity: number,
+  areaPx: number
+): boolean {
+  if (maxRaw >= 235 || peak >= 225) return false;
+  const nr = Math.max(0, dr);
+  const ng = Math.max(0, dg);
+  const nb = Math.max(0, db);
+  const maxN = Math.max(nr, ng, nb);
+  if (maxN < 24) return false;
+  const minN = Math.min(nr, ng, nb);
+  const netSat = (maxN - minN) / maxN;
+  if (netSat < 0.45) return false;
+  // Non-blackbody green/teal/OIII knots have virtually no real-star equivalent.
+  if (ng >= nr && (ng >= nb || nb >= nr) && netSat > 0.56) return true;
+  if (ng > nr && ng > nb && netSat > 0.46) return true;
+  // Pure narrowband blue/violet/magenta emission knots or elongated H-alpha clumps.
+  if (nb > nr && netSat > 0.62 && (eccentricity > 0.52 || areaPx >= 22)) return true;
+  if (nr > ng && nr > nb && netSat > 0.72 && peak < 210) return true;
+  if (nr > ng && nr > nb && netSat > 0.58 && (eccentricity > 0.60 || areaPx >= 30)) return true;
+  return false;
+}
+
 function isInsideExcludeRects(
   cx: number,
   cy: number,
@@ -474,7 +605,8 @@ function buildStarBlobFromPixels(
   autoMaskGrid: AutoMaskTileGrid | null,
   rejected: RejectedCollector,
   bypassFoliage = false,
-  fluxMultiplier = 1
+  fluxMultiplier = 1,
+  checkRgbChroma = false
 ): DetectedStarBlob | null {
   let flux = 0;
   let sumX = 0;
@@ -592,6 +724,33 @@ function buildStarBlobFromPixels(
 
   const warmth = Math.max(-1, Math.min(1, warmthSum / Math.max(1, flux * 255)));
   const [localBg, , localBgWarm] = sampleMesh(mesh, cx, cy);
+  if (checkRgbChroma) {
+    const rx = Math.max(0, Math.min(width - 1, Math.round(cx)));
+    const ry = Math.max(0, Math.min(height - 1, Math.round(cy)));
+    const pOff = (ry * width + rx) * 4;
+    const rawR = rgba[pOff] ?? 0;
+    const rawG = rgba[pOff + 1] ?? 0;
+    const rawB = rgba[pOff + 2] ?? 0;
+    const [bgR, bgG, bgB] = sampleMeshRgb(mesh, cx, cy);
+    if (
+      isNarrowbandEmissionKnot(
+        rawR - bgR,
+        rawG - bgG,
+        rawB - bgB,
+        Math.max(rawR, rawG, rawB),
+        peak,
+        eccentricity,
+        count
+      )
+    ) {
+      pushRejected(rejected, cx, cy, "artifact");
+      return null;
+    }
+  }
+  if (peak < 215 && snr < 90 && hasFilamentRidgeSurround(lum, width, height, cx, cy, fwhmPx, localBg, peak)) {
+    pushRejected(rejected, cx, cy, "artifact");
+    return null;
+  }
   const isCleanBrightAnchor = (snr >= 8.5 && eccentricity < 0.65 && count >= 3) || (peak >= 140 && eccentricity < 0.72 && count >= 4);
   // Dark low-background frames (e.g. telescope plates) do not have illuminated tree canopies.
   const checkFoliage = !bypassFoliage && (strictUrbanArtifacts || localBg >= 24) && !isCleanBrightAnchor;
@@ -642,7 +801,8 @@ function extractCandidatesAtSigma(
   canopyGrid: CanopyMaskGrid | null,
   autoMaskGrid: AutoMaskTileGrid | null,
   minSepPx: number,
-  rejected: RejectedCollector
+  rejected: RejectedCollector,
+  checkRgbChroma = false
 ): DetectedStarBlob[] {
   const minDim = Math.min(width, height);
   const maxBlobArea = Math.max(90, Math.round(minDim * 0.22));
@@ -752,7 +912,10 @@ function extractCandidatesAtSigma(
             glareMasks,
             canopyGrid,
             autoMaskGrid,
-            rejected
+            rejected,
+            false,
+            1,
+            checkRgbChroma
           );
           if (blob) results.push(blob);
         }
@@ -775,7 +938,10 @@ function extractCandidatesAtSigma(
         glareMasks,
         canopyGrid,
         autoMaskGrid,
-        rejected
+        rejected,
+        false,
+        1,
+        checkRgbChroma
       );
       if (blob) results.push(blob);
     }
@@ -817,7 +983,8 @@ function extractCandidatesAtSigma(
         autoMaskGrid,
         rejected,
         core.peakVal >= 135,
-        core.haloFluxBoost
+        core.haloFluxBoost,
+        checkRgbChroma
       );
       if (!blob || blob.eccentricity >= 0.78) continue;
       let existingIdx = -1;
@@ -1257,7 +1424,8 @@ export function extractStarsFromRgba(
       canopyGrid,
       maskGrid,
       minSepPx,
-      rejectedCollector
+      rejectedCollector,
+      !useGreenOnly && !hasLinearLum
     );
     // Do NOT feed crisp accepted star candidates into densityTracker — only uncapped rejected blobs refine non-sky tiles.
     const deduped = suppressCollinearStreaks(suppressCloseDuplicates(candidates, minSepPx));

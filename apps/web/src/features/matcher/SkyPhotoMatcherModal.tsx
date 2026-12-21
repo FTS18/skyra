@@ -362,8 +362,14 @@ export function SkyPhotoMatcherModal(props: SkyPhotoMatcherModalProps) {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div ref={dialogRef} tabIndex={-1} className="flex h-[94dvh] max-h-[94dvh] w-full max-w-5xl sm:h-auto sm:max-h-[92dvh] focus:outline-none">
-      <HudPanel className="flex h-full max-h-full w-full flex-col overflow-hidden p-0">
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        className={`flex w-full max-w-5xl min-h-0 focus:outline-none ${
+          previewUrl ? "h-[94dvh] max-h-[94dvh] sm:h-[92dvh] sm:max-h-[92dvh]" : "max-h-[94dvh] sm:max-h-[92dvh]"
+        }`}
+      >
+      <HudPanel className="flex min-h-0 max-h-full w-full flex-col overflow-hidden p-0">
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-2 border-b border-(--skyra-border) px-3 py-2.5 sm:px-4 sm:py-3">
           <div className="order-1 flex min-w-0 flex-1 items-center gap-2.5">
             <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-(--skyra-accent)/15 text-(--skyra-accent)">

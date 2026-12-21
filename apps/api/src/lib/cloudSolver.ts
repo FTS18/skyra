@@ -118,10 +118,12 @@ export class CloudPlateSolver implements CloudSolverService {
     const hint = input.hintedVerticalFovDeg;
     const pickDeepTiers = (fovDeg: number | null): CloudPackId[] => {
       const out: CloudPackId[] = [];
+      // Include Gaia DR3 up to 1.8 deg vertical hints because deep narrowband fields (e.g. 1.5x0.95 deg Veil) need G<=13 stars.
       if (fovDeg !== null && fovDeg <= 0.85 && enabled("gaia_03")) out.push("gaia_03");
       if (fovDeg !== null && fovDeg <= 2.2 && enabled("tycho_05")) out.push("tycho_05");
       if (fovDeg !== null && fovDeg <= 2.8 && enabled("tycho_10")) out.push("tycho_10");
       if (fovDeg !== null && fovDeg <= 3.8 && enabled("tycho_20")) out.push("tycho_20");
+      if (fovDeg !== null && fovDeg > 0.85 && fovDeg <= 1.8 && enabled("gaia_03")) out.push("gaia_03");
       if (out.length === 0) {
         for (const id of ["tycho_20", "tycho_10", "tycho_05", "gaia_03"] as const) {
           if (enabled(id)) out.push(id);
