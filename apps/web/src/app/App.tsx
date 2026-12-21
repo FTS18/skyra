@@ -328,6 +328,7 @@ export function App() {
   const [announcement, setAnnouncement] = useState("");
   const appliedDeepTargetRef = useRef(false);
   const [matcherOpen, setMatcherOpen] = useState(false);
+  const [openGalleryTrigger, setOpenGalleryTrigger] = useState(0);
   const [photoOverlayActive, setPhotoOverlayActive] = useState(false);
   const [photoFootprintActive, setPhotoFootprintActive] = useState(false);
   const [photoOverlayOptions, setPhotoOverlayOptions] = useState<PhotoOverlayRenderOptions>(
@@ -1933,7 +1934,9 @@ export function App() {
           <div className="mb-2 flex justify-start">
             <LiveAtlasStrip
               plates={communityAtlas.plates}
+              inViewCount={communityAtlas.inViewCount}
               loading={communityAtlas.loading}
+              error={communityAtlas.error}
               highlightedId={communityAtlas.highlightedId}
               projectedId={communityAtlas.projectedPlateId}
               onHoverPlate={communityAtlas.setHighlightedId}
@@ -1952,8 +1955,10 @@ export function App() {
                 void plateSolver.openGalleryPlate(plate);
               }}
               onOpenGallery={() => {
+                setOpenGalleryTrigger((n) => n + 1);
                 setMatcherOpen(true);
               }}
+              onRefresh={communityAtlas.refreshAtlas}
               onClose={communityAtlas.toggleAtlas}
             />
           </div>
@@ -2121,6 +2126,7 @@ export function App() {
         overlayOptions={photoOverlayOptions}
         framingApplied={matcherFramingApplied}
         solveHistory={solveHistory}
+        openGalleryTrigger={openGalleryTrigger}
         getRawSourceFile={plateSolver.getRawSourceFile}
         onClose={() => {
           setMatcherOpen(false);

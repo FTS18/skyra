@@ -1,9 +1,10 @@
 import { reconstructCameraProjectionModel, raDecToUnitCartesian, type CameraProjectionModel, type CartesianVec3 } from "@skyra/astro-core";
 import type { AtlasPlateFootprint, PhotoOverlayRenderOptions } from "@skyra/sky-engine";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getFirebaseIdToken } from "../lib/firebaseAuth.ts";
 import {
   fetchGalleryAtlas,
+  fetchGalleryFeed,
   resolveGalleryMediaUrl,
   type GalleryPlateView
 } from "../lib/galleryClient.ts";
@@ -31,7 +32,9 @@ export interface UseCommunityAtlasOptions {
 export function useCommunityAtlas(opts: UseCommunityAtlasOptions) {
   const [enabled, setEnabled] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [plates, setPlates] = useState<readonly GalleryPlateView[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [inViewPlates, setInViewPlates] = useState<readonly GalleryPlateView[]>([]);
+  const [allPlates, setAllPlates] = useState<readonly GalleryPlateView[]>([]);
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [projectedPlateId, setProjectedPlateId] = useState<string | null>(null);
   const lastQueryRef = useRef<{ raDeg: number; decDeg: number; radiusDeg: number } | null>(null);
@@ -39,52 +42,95 @@ export function useCommunityAtlas(opts: UseCommunityAtlasOptions) {
 
   const optsRef = useRef(opts);
   optsRef.current = opts;
+  const coordsRef = useRef({
+    raHours: opts.centerRaHours,
+    decDeg: opts.centerDecDeg,
+    fovDeg: opts.fovDeg
+  });
+  coordsRef.current = {
+    raHours: opts.centerRaHours,
+    decDeg: opts.centerDecDeg,
+    fovDeg: opts.fovDeg
+  };
+
+  const runAtlasFetch = useCallback(async (forceAll: boolean, signal?: AbortSignal) => {
+    const { raHours, decDeg, fovDeg } = coordsRef.current;
+    const raDeg = (((raHours * 15) % 360) + 360) % 360;
+    const radiusDeg = Math.max(8, Math.min(45, fovDeg * 0.85));
+
+    setLoading(true);
+    setError(null);
+    try {
+      const [atlasRes, feedRes] = await Promise.all([
+        fetchGalleryAtlas({ raDeg, decDeg, radiusDeg, ...(signal ? { signal } : {}) }),
+        forceAll
+          ? fetchGalleryFeed({ limit: 24, sort: "likes" }).catch(() => null)
+          : Promise.resolve(null)
+      ]);
+      if (signal?.aborted) return;
+      lastQueryRef.current = { raDeg, decDeg, radiusDeg };
+      setInViewPlates(atlasRes.items);
+      if (feedRes && Array.isArray(feedRes.items)) {
+        setAllPlates(feedRes.items);
+      }
+    } catch (err: unknown) {
+      if (!signal?.aborted) {
+        setError(err instanceof Error ? err.message : "Could not reach Skyra Atlas.");
+      }
+    } finally {
+      if (!signal?.aborted) setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     if (!enabled || opts.viewMode !== "sky") {
       optsRef.current.setCommunityAtlasFootprints([], null);
-      return;
-    }
-    const raDeg = (((opts.centerRaHours * 15) % 360) + 360) % 360;
-    const decDeg = opts.centerDecDeg;
-    const radiusDeg = Math.max(8, Math.min(45, opts.fovDeg * 0.85));
-    const prev = lastQueryRef.current;
-    if (
-      prev &&
-      Math.hypot(raDeg - prev.raDeg, decDeg - prev.decDeg) < Math.max(2, radiusDeg * 0.25) &&
-      Math.abs(radiusDeg - prev.radiusDeg) < 6
-    ) {
       return;
     }
 
     const ctrl = new AbortController();
-    const timer = window.setTimeout(() => {
-      setLoading(true);
-      void fetchGalleryAtlas({ raDeg, decDeg, radiusDeg, signal: ctrl.signal })
-        .then((res) => {
-          if (ctrl.signal.aborted) return;
-          lastQueryRef.current = { raDeg, decDeg, radiusDeg };
-          setPlates(res.items);
-        })
-        .catch(() => undefined)
-        .finally(() => {
-          if (!ctrl.signal.aborted) setLoading(false);
-        });
-    }, 380);
+    void runAtlasFetch(true, ctrl.signal);
+
+    // Poll camera movement at 1 Hz so continuous sidereal drift never cancels the fetch.
+    const intervalId = window.setInterval(() => {
+      const { raHours, decDeg, fovDeg } = coordsRef.current;
+      const raDeg = (((raHours * 15) % 360) + 360) % 360;
+      const radiusDeg = Math.max(8, Math.min(45, fovDeg * 0.85));
+      const prev = lastQueryRef.current;
+      if (
+        prev &&
+        Math.hypot(raDeg - prev.raDeg, decDeg - prev.decDeg) < Math.max(3, radiusDeg * 0.25) &&
+        Math.abs(radiusDeg - prev.radiusDeg) < 6
+      ) {
+        return;
+      }
+      void runAtlasFetch(false, ctrl.signal);
+    }, 1000);
 
     return () => {
       ctrl.abort();
-      window.clearTimeout(timer);
+      window.clearInterval(intervalId);
     };
-  }, [enabled, opts.centerDecDeg, opts.centerRaHours, opts.fovDeg, opts.viewMode]);
+  }, [enabled, opts.viewMode, runAtlasFetch]);
+
+  const combinedFootprints = useMemo(() => {
+    const byId = new Map<string, GalleryPlateView>();
+    for (const p of inViewPlates) byId.set(p.id, p);
+    for (const p of allPlates) {
+      if (!byId.has(p.id)) byId.set(p.id, p);
+    }
+    return [...byId.values()];
+  }, [allPlates, inViewPlates]);
+
+  const displayPlates = inViewPlates.length > 0 ? inViewPlates : allPlates;
 
   useEffect(() => {
     if (!enabled || opts.viewMode !== "sky") {
       optsRef.current.setCommunityAtlasFootprints([], null);
       return;
     }
-    optsRef.current.setCommunityAtlasFootprints(plates, highlightedId ?? projectedPlateId);
-  }, [enabled, highlightedId, opts.viewMode, plates, projectedPlateId]);
+    optsRef.current.setCommunityAtlasFootprints(combinedFootprints, highlightedId ?? projectedPlateId);
+  }, [combinedFootprints, enabled, highlightedId, opts.viewMode, projectedPlateId]);
 
   const toggleAtlas = useCallback(() => {
     setEnabled((prev) => {
@@ -93,11 +139,15 @@ export function useCommunityAtlas(opts: UseCommunityAtlasOptions) {
         lastQueryRef.current = null;
         setHighlightedId(null);
       } else {
-        optsRef.current.onToast?.("Skyra Live Atlas enabled — community sky footprints loaded");
+        optsRef.current.onToast?.("Skyra Live Atlas enabled — loading community sky footprints");
       }
       return next;
     });
   }, []);
+
+  const refreshAtlas = useCallback(() => {
+    void runAtlasFetch(true);
+  }, [runAtlasFetch]);
 
   const projectPlateOnSky = useCallback(async (plate: GalleryPlateView) => {
     const mediaUrl = resolveGalleryMediaUrl(plate.displayUrl);
@@ -156,12 +206,16 @@ export function useCommunityAtlas(opts: UseCommunityAtlasOptions) {
   return {
     enabled,
     loading,
-    plates,
+    error,
+    plates: displayPlates,
+    inViewCount: inViewPlates.length,
+    totalCount: combinedFootprints.length,
     highlightedId,
     projectedPlateId,
     setHighlightedId,
     setProjectedPlateId,
     toggleAtlas,
+    refreshAtlas,
     projectPlateOnSky
   };
 }

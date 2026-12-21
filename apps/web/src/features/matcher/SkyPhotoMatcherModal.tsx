@@ -97,6 +97,7 @@ export interface SkyPhotoMatcherModalProps {
   readonly overlayOptions: PhotoOverlayRenderOptions;
   readonly framingApplied: boolean;
   readonly solveHistory: readonly SolveHistoryEntry[];
+  readonly openGalleryTrigger?: number;
   readonly getRawSourceFile: () => File | null;
   readonly onClose: () => void;
   readonly onUploadFile: (file: File) => void;
@@ -189,6 +190,7 @@ export function SkyPhotoMatcherModal(props: SkyPhotoMatcherModalProps) {
     overlayOptions,
     framingApplied,
     solveHistory,
+    openGalleryTrigger = 0,
     getRawSourceFile,
     onClose,
     onUploadFile,
@@ -243,6 +245,12 @@ export function SkyPhotoMatcherModal(props: SkyPhotoMatcherModalProps) {
   const [nearbyLoading, setNearbyLoading] = useState(false);
   const [nearbyError, setNearbyError] = useState<string | null>(null);
   const [nearbyNonce, setNearbyNonce] = useState(0);
+
+  useEffect(() => {
+    if (open && openGalleryTrigger > 0) {
+      setGalleryOpen(true);
+    }
+  }, [open, openGalleryTrigger]);
 
   useEffect(() => {
     if (open && solveMode === "online") {

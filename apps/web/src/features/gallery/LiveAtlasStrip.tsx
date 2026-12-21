@@ -4,7 +4,9 @@ import { resolveGalleryMediaUrl, type GalleryPlateView } from "../../lib/gallery
 
 export interface LiveAtlasStripProps {
   readonly plates: readonly GalleryPlateView[];
+  readonly inViewCount?: number;
   readonly loading: boolean;
+  readonly error?: string | null;
   readonly highlightedId: string | null;
   readonly projectedId: string | null;
   readonly onHoverPlate: (id: string | null) => void;
@@ -12,12 +14,15 @@ export interface LiveAtlasStripProps {
   readonly onProjectPlate: (plate: GalleryPlateView) => void;
   readonly onAnalyzePlate: (plate: GalleryPlateView) => void;
   readonly onOpenGallery: () => void;
+  readonly onRefresh?: () => void;
   readonly onClose: () => void;
 }
 
 export function LiveAtlasStrip({
   plates,
+  inViewCount = 0,
   loading,
+  error = null,
   highlightedId,
   projectedId,
   onHoverPlate,
@@ -25,10 +30,14 @@ export function LiveAtlasStrip({
   onProjectPlate,
   onAnalyzePlate,
   onOpenGallery,
+  onRefresh,
   onClose
 }: LiveAtlasStripProps) {
+  const badgeText =
+    inViewCount > 0 ? `${String(inViewCount)} in view` : `${String(plates.length)} in Atlas`;
+
   return (
-    <div className="pointer-events-auto flex w-72 max-w-[calc(100vw-2rem)] flex-col gap-2 rounded-2xl border border-(--skyra-success-text)/25 bg-(--skyra-surface-elevated)/90 p-2.5 text-xs shadow-xl backdrop-blur-xl">
+    <div className="pointer-events-auto flex w-76 max-w-[calc(100vw-2rem)] flex-col gap-2 rounded-2xl border border-(--skyra-success-text)/25 bg-(--skyra-surface-elevated)/90 p-2.5 text-xs shadow-xl backdrop-blur-xl">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 text-[11px] font-semibold text-(--skyra-success-text)">
           <Globe size={13} aria-hidden="true" />
@@ -37,7 +46,7 @@ export function LiveAtlasStrip({
             <Loader2 size={11} className="animate-spin text-(--skyra-text-muted)" aria-hidden="true" />
           ) : (
             <span className="rounded bg-(--skyra-success-bg) px-1.5 py-0.5 text-[11px] tabular-nums text-(--skyra-success-text)">
-              {String(plates.length)} in sky
+              {badgeText}
             </span>
           )}
         </div>
@@ -60,13 +69,34 @@ export function LiveAtlasStrip({
         </div>
       </div>
 
-      {plates.length === 0 ? (
+      {error && (
+        <div className="flex items-center justify-between gap-2 rounded-lg bg-(--skyra-danger-bg) px-2 py-1.5 text-[11px] text-(--skyra-danger-text)">
+          <span className="truncate">{error}</span>
+          {onRefresh && (
+            <button
+              type="button"
+              onClick={onRefresh}
+              className="shrink-0 rounded bg-(--skyra-danger-text)/15 px-1.5 py-0.5 font-medium hover:bg-(--skyra-danger-text)/25"
+            >
+              Retry
+            </button>
+          )}
+        </div>
+      )}
+
+      {!error && plates.length === 0 ? (
         <p className="text-[11px] leading-relaxed text-(--skyra-text-muted)">
           {loading
-            ? "Scanning this sky region..."
-            : "No public community plates in this FOV yet. Pan around or publish your own solved frame."}
+            ? "Scanning community sky plates..."
+            : "No public community plates published yet. Solve and publish a frame to populate the Atlas."}
         </p>
       ) : (
+        <>
+          {inViewCount === 0 && plates.length > 0 && (
+            <p className="text-[11px] leading-snug text-(--skyra-text-muted)">
+              None in this camera cone — click the compass on any plate to fly to its sky footprint.
+            </p>
+          )}
         <div className="flex max-h-52 flex-col gap-1.5 overflow-y-auto pr-0.5">
           {plates.slice(0, 8).map((plate) => {
             const active = projectedId === plate.id || highlightedId === plate.id;
@@ -143,6 +173,7 @@ export function LiveAtlasStrip({
             );
           })}
         </div>
+        </>
       )}
     </div>
   );
