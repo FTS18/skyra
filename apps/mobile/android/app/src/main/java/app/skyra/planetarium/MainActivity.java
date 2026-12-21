@@ -269,13 +269,6 @@ public class MainActivity extends BridgeActivity {
       return (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
     }
 
-    @JavascriptInterface
-    public String consumePendingSharedImage() {
-      String out = pendingSharedImageJson;
-      pendingSharedImageJson = "";
-      return out != null ? out : "";
-    }
-
     @SuppressWarnings("deprecation")
     private void vibrateLegacy(Vibrator vibrator, long ms) {
       vibrator.vibrate(ms);
