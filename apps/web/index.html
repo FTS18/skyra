@@ -1,81 +1,58 @@
 <!doctype html>
 <html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta
-      name="viewport"
-      content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content"
-    />
-    <title>Skyra — Free 3D Interactive Planetarium, Star Map &amp; Astrophotography Planner</title>
-    <meta
-      name="description"
-      content="Explore 119,600+ real stars, 3,038 OpenNGC deep-sky objects with CDS Alasky HiPS imagery, offline/cloud astrometric plate solving with 2-epoch WCS blink, 3D community sky atlas, live satellites, GOTO control, and AR sky pointing free on web and Android."
-    />
-    <meta
-      name="keywords"
-      content="3D planetarium online, interactive star map, virtual night sky viewer, free sky map web app, Stellarium web alternative, astrometry plate solver online, offline WASM plate solver, FITS WCS annotator, 2-epoch transient blink comparator, astrophotography mosaic planner, telescope FOV simulator, polar alignment reticle, HiPS DSS2 sky survey, live ISS satellite tracker, Indian Nakshatras star map, ASCOM Alpaca web control, astronomy PWA Android APK"
-    />
-    <meta name="author" content="FTS18" />
-    <meta name="application-name" content="Skyra" />
-    <meta
-      name="robots"
-      content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1"
-    />
-    <link rel="canonical" href="https://skyra.pages.dev/" />
-    <link rel="alternate" type="text/plain" title="LLM Context" href="https://skyra.pages.dev/llms.txt" />
 
-    <meta name="theme-color" content="#050811" />
-    <meta name="color-scheme" content="dark" />
-    <meta property="og:site_name" content="Skyra" />
-    <meta property="og:type" content="website" />
-    <meta property="og:url" content="https://skyra.pages.dev/" />
-    <meta
-      property="og:title"
-      content="Skyra — 3D Interactive Planetarium &amp; Deep-Sky Astrophotography Planner"
-    />
-    <meta
-      property="og:description"
-      content="Explore 119,600+ HYG stars, DSS2 HiPS nebulae, offline/cloud plate solving with Tycho-2 and Gaia DR3, 2-epoch WCS flicker blink, 3D Live Atlas, Solar System Orrery, and AR night sky pointing."
-    />
-    <meta property="og:image" content="https://skyra.pages.dev/icons/og-card.png" />
-    <meta property="og:image:width" content="1200" />
-    <meta property="og:image:height" content="630" />
-    <meta
-      property="og:image:alt"
-      content="Skyra 3D WebGL night sky rendering Milky Way constellations, bright stars, comets, and mountain horizon"
-    />
-    <meta name="twitter:card" content="summary_large_image" />
-    <meta
-      name="twitter:title"
-      content="Skyra — 3D Interactive Planetarium &amp; Star Map"
-    />
-    <meta
-      name="twitter:description"
-      content="Real-time 3D WebGL star map with 119,600+ stars, DSS2 HiPS deep-sky surveys, astrometric plate solving, 2-epoch WCS blink, live satellites, and AR sky pointing."
-    />
-    <meta name="twitter:image" content="https://skyra.pages.dev/icons/og-card.png" />
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport"
+    content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
+  <title>Skyra — Free 3D Interactive Planetarium, Star Map &amp; Astrophotography Planner</title>
+  <meta name="description"
+    content="Explore 119,600+ real stars, 3,038 OpenNGC deep-sky objects with CDS Alasky HiPS imagery, offline/cloud astrometric plate solving with 2-epoch WCS blink, 3D community sky atlas, live satellites, GOTO control, and AR sky pointing free on web and Android." />
+  <meta name="keywords"
+    content="3D planetarium online, interactive star map, virtual night sky viewer, free sky map web app, Stellarium web alternative, astrometry plate solver online, offline WASM plate solver, FITS WCS annotator, 2-epoch transient blink comparator, astrophotography mosaic planner, telescope FOV simulator, polar alignment reticle, HiPS DSS2 sky survey, live ISS satellite tracker, Indian Nakshatras star map, ASCOM Alpaca web control, astronomy PWA Android APK" />
+  <meta name="author" content="FTS18" />
+  <meta name="application-name" content="Skyra" />
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
+  <link rel="canonical" href="https://skyra.pages.dev/" />
+  <link rel="alternate" type="text/plain" title="LLM Context" href="https://skyra.pages.dev/llms.txt" />
 
-    <meta name="mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-title" content="Skyra" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <link rel="manifest" href="./manifest.webmanifest" />
-    <link rel="icon" href="./icons/skyra-icon.svg" type="image/svg+xml" />
-    <link rel="icon" href="./icons/favicon-32.png" sizes="32x32" type="image/png" />
-    <link rel="icon" href="./icons/icon-192.png" sizes="192x192" type="image/png" />
-    <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" sizes="180x180" />
+  <meta name="theme-color" content="#050811" />
+  <meta name="color-scheme" content="dark" />
+  <meta property="og:site_name" content="Skyra" />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://skyra.pages.dev/" />
+  <meta property="og:title" content="Skyra — 3D Interactive Planetarium &amp; Deep-Sky Astrophotography Planner" />
+  <meta property="og:description"
+    content="Explore 119,600+ HYG stars, DSS2 HiPS nebulae, offline/cloud plate solving with Tycho-2 and Gaia DR3, 2-epoch WCS flicker blink, 3D Live Atlas, Solar System Orrery, and AR night sky pointing." />
+  <meta property="og:image" content="https://skyra.pages.dev/icons/og-card.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt"
+    content="Skyra 3D WebGL night sky rendering Milky Way constellations, bright stars, comets, and mountain horizon" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Skyra — 3D Interactive Planetarium &amp; Star Map" />
+  <meta name="twitter:description"
+    content="Real-time 3D WebGL star map with 119,600+ stars, DSS2 HiPS deep-sky surveys, astrometric plate solving, 2-epoch WCS blink, live satellites, and AR sky pointing." />
+  <meta name="twitter:image" content="https://skyra.pages.dev/icons/og-card.png" />
 
-    <link rel="preconnect" href="https://alasky.cds.unistra.fr" crossorigin />
-    <link rel="preconnect" href="https://en.wikipedia.org" crossorigin />
-    <link rel="preconnect" href="https://upload.wikimedia.org" crossorigin />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap"
-      rel="stylesheet"
-    />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Skyra" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" href="./icons/skyra-icon.svg" type="image/svg+xml" />
+  <link rel="icon" href="./icons/favicon-32.png" sizes="32x32" type="image/png" />
+  <link rel="icon" href="./icons/icon-192.png" sizes="192x192" type="image/png" />
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" sizes="180x180" />
 
-    <script type="application/ld+json">
+  <link rel="preconnect" href="https://alasky.cds.unistra.fr" crossorigin />
+  <link rel="preconnect" href="https://en.wikipedia.org" crossorigin />
+  <link rel="preconnect" href="https://upload.wikimedia.org" crossorigin />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
+
+  <script type="application/ld+json">
       {
         "@context": "https://schema.org",
         "@graph": [
@@ -163,19 +140,25 @@
         ]
       }
     </script>
-  </head>
-  <body class="bg-(--skyra-bg-canvas) text-(--skyra-text-primary) antialiased">
-    <div id="root">
-      <noscript>
-        <main>
-          <h1>Skyra — Free 3D Interactive Planetarium &amp; Star Map</h1>
-          <p>
-            Skyra is an interactive 3D WebGL planetarium and astrophotography planner featuring 119,600+ real stars from the HYG v4.1 catalog, OpenNGC nebulae and galaxies, CDS Alasky HiPS deep-sky imagery, Solar System planets and 3D Heliocentric Orrery, live SGP4 satellite tracking, Western IAU and Indian Nakshatra sky cultures, and ASCOM Alpaca / LX200 telescope control.
-          </p>
-          <p>Enable JavaScript to launch the interactive 3D sky viewer or download the Android APK from GitHub Releases.</p>
-        </main>
-      </noscript>
-    </div>
-    <script type="module" src="/src/main.tsx"></script>
-  </body>
+</head>
+
+<body class="bg-(--skyra-bg-canvas) text-(--skyra-text-primary) antialiased">
+  <div id="root">
+    <noscript>
+      <main>
+        <h1>Skyra — Free 3D Interactive Planetarium &amp; Star Map</h1>
+        <p>
+          Skyra is an interactive 3D WebGL planetarium and astrophotography planner featuring 119,600+ real stars from
+          the HYG v4.1 catalog, OpenNGC nebulae and galaxies, CDS Alasky HiPS deep-sky imagery, Solar System planets and
+          3D Heliocentric Orrery, live SGP4 satellite tracking, Western IAU and Indian Nakshatra sky cultures, and ASCOM
+          Alpaca / LX200 telescope control.
+        </p>
+        <p>Enable JavaScript to launch the interactive 3D sky viewer or download the Android APK from GitHub Releases.
+        </p>
+      </main>
+    </noscript>
+  </div>
+  <script type="module" src="/src/main.tsx"></script>
+</body>
+
 </html>

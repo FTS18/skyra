@@ -62,10 +62,28 @@ export interface PublishGalleryPayload {
 
 const DELETE_TOKENS_KEY = "skyra.gallery_delete_tokens.v1";
 
+const PUBLIC_GALLERY_FALLBACK = "https://skyra-api.dubeyananay.workers.dev";
+
 function galleryApiBase(): string {
   const custom = (import.meta.env.VITE_GALLERY_API_BASE_URL as string | undefined)?.trim();
   if (custom) return custom.replace(/\/+$/, "");
   return getCloudApiBaseUrl() ?? "";
+}
+
+async function fetchWithGalleryFallback(pathWithQuery: string, init: RequestInit): Promise<Response> {
+  const base = galleryApiBase();
+  try {
+    const res = await fetch(`${base}${pathWithQuery}`, init);
+    if (res.status === 503 && base === "") {
+      return await fetch(`${PUBLIC_GALLERY_FALLBACK}${pathWithQuery}`, init);
+    }
+    return res;
+  } catch (err) {
+    if (base === "") {
+      return await fetch(`${PUBLIC_GALLERY_FALLBACK}${pathWithQuery}`, init);
+    }
+    throw err;
+  }
 }
 
 export function resolveGalleryMediaUrl(relOrAbs: string): string {
@@ -129,7 +147,7 @@ export async function fetchGalleryFeed(params: {
   if (params.dso?.trim()) qs.set("dso", params.dso.trim());
   if (params.author?.trim()) qs.set("author", params.author.trim());
   if (params.sort) qs.set("sort", params.sort);
-  const res = await fetch(`${galleryApiBase()}/api/gallery?${qs.toString()}`, {
+  const res = await fetchWithGalleryFallback(`/api/gallery?${qs.toString()}`, {
     signal: AbortSignal.timeout(10_000)
   });
   if (!res.ok) throw new Error(`Gallery fetch failed (${String(res.status)}).`);
@@ -151,7 +169,7 @@ export async function fetchGalleryAtlas(params: {
     dec: params.decDeg.toFixed(3),
     radiusDeg: params.radiusDeg.toFixed(2)
   });
-  const res = await fetch(`${galleryApiBase()}/api/gallery/atlas?${qs.toString()}`, {
+  const res = await fetchWithGalleryFallback(`/api/gallery/atlas?${qs.toString()}`, {
     signal: params.signal ?? AbortSignal.timeout(10_000)
   });
   if (!res.ok) throw new Error(`Atlas fetch failed (${String(res.status)}).`);
@@ -167,7 +185,7 @@ export async function fetchGalleryPlateById(
 ): Promise<GalleryPlateView> {
   const qs = shareToken?.trim() ? `?token=${encodeURIComponent(shareToken.trim())}` : "";
   const idToken = await getFirebaseIdToken();
-  const res = await fetch(`${galleryApiBase()}/api/gallery/${encodeURIComponent(plateId)}${qs}`, {
+  const res = await fetchWithGalleryFallback(`/api/gallery/${encodeURIComponent(plateId)}${qs}`, {
     headers: idToken ? { Authorization: `Bearer ${idToken}` } : {},
     signal: AbortSignal.timeout(10_000)
   });
