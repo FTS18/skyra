@@ -111,14 +111,19 @@ async function checkPacksCdn(baseUrl: string, checkAllParts: boolean): Promise<v
 }
 
 async function checkAzureApi(baseUrl: string): Promise<void> {
+  const allowedOrigin = "https://skyra.pages.dev";
   const res = await fetch(`${baseUrl}/health`, {
+    headers: { Origin: allowedOrigin },
     signal: AbortSignal.timeout(AZURE_TIMEOUT_MS)
   });
   if (!res.ok) throw new Error(`Azure /health returned HTTP ${String(res.status)}`);
-  assertSingleCorsStar(res, "azure/health");
+  const acao = res.headers.get("access-control-allow-origin");
+  if (acao !== allowedOrigin) {
+    throw new Error(`azure/health: expected Access-Control-Allow-Origin "${allowedOrigin}", got "${String(acao)}"`);
+  }
   const json = (await res.json()) as { readonly status?: string };
   if (json.status !== "ok") throw new Error(`Azure /health returned status=${String(json.status)}`);
-  console.log(`[ok] azure-api: status=${json.status} (single CORS *)`);
+  console.log(`[ok] azure-api: status=${json.status} (allowlist CORS=${acao})`);
 }
 
 async function main(): Promise<void> {
