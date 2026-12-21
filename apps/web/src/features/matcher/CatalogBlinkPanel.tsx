@@ -169,8 +169,10 @@ export function CatalogBlinkModal({
     };
   }, [currentImageElement, currentPhotoName, currentSolution, history, nearbyPlates]);
 
-  const sourceA = resolveVisualSource(frameA?.id);
-  const sourceB = frameB && frameB.id !== frameA?.id ? resolveVisualSource(frameB.id) : null;
+  const frameAId = frameA?.id;
+  const frameBId = frameB && frameB.id !== frameA?.id ? frameB.id : undefined;
+  const sourceA = useMemo(() => resolveVisualSource(frameAId), [resolveVisualSource, frameAId]);
+  const sourceB = useMemo(() => resolveVisualSource(frameBId), [resolveVisualSource, frameBId]);
   const hasCommunityFrame = Boolean(frameA?.id.startsWith("community:") || frameB?.id.startsWith("community:"));
 
   const result = useMemo(

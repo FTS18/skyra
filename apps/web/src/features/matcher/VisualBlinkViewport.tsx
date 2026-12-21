@@ -111,7 +111,7 @@ export function VisualBlinkViewport(props: VisualBlinkViewportProps) {
   const [mode, setMode] = useState<BlinkViewMode>("flicker");
   const [paused, setPaused] = useState(false);
   const [showA, setShowA] = useState(true);
-  const [speedHz, setSpeedHz] = useState(2);
+  const [speedHz, setSpeedHz] = useState(1);
   const [wipePos, setWipePos] = useState(50);
   const [blendAlpha, setBlendAlpha] = useState(50);
   const [zoom, setZoom] = useState(1);
@@ -126,8 +126,16 @@ export function VisualBlinkViewport(props: VisualBlinkViewportProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const dragRef = useRef<{ readonly sx: number; readonly sy: number; readonly px: number; readonly py: number } | null>(null);
 
+  const sourcePairKey =
+    sourceA && sourceB
+      ? `${sourceA.kind}:${sourceA.label}:${sourceA.kind === "plate" ? sourceA.plate.id : sourceA.kind === "local" ? sourceA.imageUrl : sourceA.image.src}|${sourceB.kind}:${sourceB.label}:${sourceB.kind === "plate" ? sourceB.plate.id : sourceB.kind === "local" ? sourceB.imageUrl : sourceB.image.src}`
+      : "";
+  const sourcesRef = useRef({ sourceA, sourceB });
+  sourcesRef.current = { sourceA, sourceB };
+
   useEffect(() => {
-    if (!sourceA || !sourceB) {
+    const { sourceA: curA, sourceB: curB } = sourcesRef.current;
+    if (!curA || !curB || !sourcePairKey) {
       setAlignedState(null);
       setError(null);
       setLoading(false);
@@ -145,8 +153,8 @@ export function VisualBlinkViewport(props: VisualBlinkViewportProps) {
     void (async () => {
       try {
         const [resolvedA, resolvedB] = await Promise.all([
-          resolveBlinkSource(sourceA, ac.signal),
-          resolveBlinkSource(sourceB, ac.signal)
+          resolveBlinkSource(curA, ac.signal),
+          resolveBlinkSource(curB, ac.signal)
         ]);
         revokers.push(resolvedA.revoke, resolvedB.revoke);
         if (ac.signal.aborted) return;
@@ -168,11 +176,11 @@ export function VisualBlinkViewport(props: VisualBlinkViewportProps) {
       ac.abort();
       for (const r of revokers) r();
     };
-  }, [sourceA, sourceB]);
+  }, [sourcePairKey]);
 
   useEffect(() => {
     if (!alignedState || mode !== "flicker" || paused) return;
-    const intervalMs = Math.max(120, Math.round(500 / Math.max(0.5, speedHz)));
+    const intervalMs = Math.max(125, Math.round(500 / Math.max(0.25, speedHz)));
     const timer = window.setInterval(() => {
       setShowA((prev) => !prev);
     }, intervalMs);
@@ -369,9 +377,9 @@ export function VisualBlinkViewport(props: VisualBlinkViewportProps) {
               <span>Speed</span>
               <input
                 type="range"
-                min={0.5}
-                max={5}
-                step={0.5}
+                min={0.25}
+                max={4}
+                step={0.25}
                 value={speedHz}
                 onChange={(e) => {
                   setSpeedHz(Number(e.target.value));
@@ -379,7 +387,7 @@ export function VisualBlinkViewport(props: VisualBlinkViewportProps) {
                 aria-label="Flicker speed in Hz"
                 className="w-24 accent-(--skyra-accent)"
               />
-              <span className="tabular-nums text-(--skyra-text-secondary)">{speedHz.toFixed(1)} Hz</span>
+              <span className="tabular-nums text-(--skyra-text-secondary)">{speedHz.toFixed(2)} Hz</span>
             </label>
           )}
           {mode === "wipe" && (

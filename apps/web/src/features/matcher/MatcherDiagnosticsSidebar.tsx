@@ -115,7 +115,7 @@ export interface MatcherDiagnosticsSidebarProps {
   readonly onRefreshNearby?: () => void;
 }
 
-type SidebarTab = "result" | "controls" | "nearby";
+type SidebarTab = "result" | "controls";
 
 const QUALITY_BADGE_TONE = {
   sharp: "bg-(--skyra-success-bg) text-(--skyra-success-text)",
@@ -276,16 +276,15 @@ export function MatcherDiagnosticsSidebar(props: MatcherDiagnosticsSidebarProps)
       <div
         role="tablist"
         aria-label="Plate solver sidebar sections"
-        className="grid grid-cols-3 gap-1 rounded-xl bg-(--skyra-bg-canvas)/60 p-1"
+        className="grid grid-cols-2 gap-1 rounded-xl bg-(--skyra-bg-canvas)/60 p-1"
       >
         {(
           [
-            { id: "result", label: "Result" },
-            { id: "controls", label: "Controls" },
             {
-              id: "nearby",
-              label: nearbyPlates.length > 0 ? `Nearby (${String(nearbyPlates.length)})` : "Nearby & Packs"
-            }
+              id: "result",
+              label: nearbyPlates.length > 0 ? `Result · Nearby (${String(nearbyPlates.length)})` : "Result"
+            },
+            { id: "controls", label: "Controls" }
           ] as const
         ).map((item) => (
           <button
@@ -613,44 +612,40 @@ export function MatcherDiagnosticsSidebar(props: MatcherDiagnosticsSidebarProps)
                 constellations={constellations}
                 onSelectTarget={onSelectTarget}
               />
-            </>
-          )}
-        </>
-      )}
 
-      {tab === "nearby" && (
-        <>
-          {solution && onBlinkNearbyPlate && onRefreshNearby && (
-            <NearbyAtlasCard
-              centerRaHours={solution.centerRaHours}
-              centerDecDeg={solution.centerDecDeg}
-              fovHeightDeg={solution.fovHeightDeg}
-              plates={nearbyPlates}
-              loading={nearbyLoading}
-              error={nearbyError}
-              onBlinkPlate={onBlinkNearbyPlate}
-              {...(onAnalyzeGalleryPlate ? { onAnalyzePlate: onAnalyzeGalleryPlate } : {})}
-              onJumpToPlate={(plate) => {
-                onSelectTarget({
-                  id: `nearby-${plate.id}`,
-                  name: plate.title,
-                  kind: "dso",
-                  subtitle: `Community plate · ${plate.fovHDeg.toFixed(1)}°`,
-                  magnitude: 0,
-                  unitPosition: raDecToUnitCartesian((((plate.raDeg % 360) + 360) % 360) / 15, plate.decDeg)
-                });
-                onJumpAndClose();
-              }}
-              onRefresh={onRefreshNearby}
-            />
+              {onBlinkNearbyPlate && onRefreshNearby && (
+                <NearbyAtlasCard
+                  centerRaHours={solution.centerRaHours}
+                  centerDecDeg={solution.centerDecDeg}
+                  fovHeightDeg={solution.fovHeightDeg}
+                  plates={nearbyPlates}
+                  loading={nearbyLoading}
+                  error={nearbyError}
+                  onBlinkPlate={onBlinkNearbyPlate}
+                  {...(onAnalyzeGalleryPlate ? { onAnalyzePlate: onAnalyzeGalleryPlate } : {})}
+                  onJumpToPlate={(plate) => {
+                    onSelectTarget({
+                      id: `nearby-${plate.id}`,
+                      name: plate.title,
+                      kind: "dso",
+                      subtitle: `Community plate · ${plate.fovHDeg.toFixed(1)}°`,
+                      magnitude: 0,
+                      unitPosition: raDecToUnitCartesian((((plate.raDeg % 360) + 360) % 360) / 15, plate.decDeg)
+                    });
+                    onJumpAndClose();
+                  }}
+                  onRefresh={onRefreshNearby}
+                />
+              )}
+
+              <ExternalSurveyLinks solution={solution} />
+            </>
           )}
 
           <TelescopePacksSection
             solveMode={solveMode}
             {...(onPacksChanged ? { onPacksChanged } : {})}
           />
-
-          {solution && <ExternalSurveyLinks solution={solution} />}
         </>
       )}
     </div>
