@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { ProtectedImage } from "../../components/ProtectedImage.tsx";
 import { EnterMayflyButton } from "./EnterMayflyButton.tsx";
 import { FISHEYE_FILTER_ID, FisheyeFilterDef } from "./FisheyeFilterDef.tsx";
 import { MAIN_REEL_SCENES, type ReelScene } from "./homeReelConfig.ts";
@@ -23,7 +24,7 @@ function QuickLinksNav({ className = "" }: { readonly className?: string }) {
       className={`flex items-center justify-center font-semibold tracking-[0.06em] whitespace-nowrap ${className}`}
     >
       <a
-        href="https://github.com/FTS18/skyra/releases/latest"
+        href="https://github.com/FTS18/skyra/releases/latest/download/skyra-android.apk"
         target="_blank"
         rel="noopener noreferrer"
         className="text-inherit underline underline-offset-4 transition-opacity hover:opacity-75 focus-visible:outline-2 focus-visible:outline-(--skyra-focus-ring)"
@@ -255,16 +256,21 @@ export function CinematicStage({
                   poster={scene.poster}
                   muted
                   playsInline
+                  draggable={false}
+                  controlsList="nodownload noremoteplayback"
+                  disablePictureInPicture
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                  }}
                   preload={Math.abs(idx - activeIndex) <= 1 ? "auto" : "metadata"}
                   aria-label={`Scene ${scene.id}`}
                   className={`h-full w-full object-cover ${scene.clean ? "" : mediaFilter}`}
                 />
               ) : (
-                <img
+                <ProtectedImage
                   src={scene.src}
                   alt={`Scene ${scene.id}`}
-                  loading={idx === 0 ? "eager" : "lazy"}
-                  className={`h-full w-full object-cover ${scene.clean ? "" : mediaFilter}`}
+                  className={`h-full w-full ${scene.clean ? "" : mediaFilter}`}
                 />
               )}
             </div>

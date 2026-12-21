@@ -562,7 +562,11 @@ export function GalleryModal({
                               src={entry.thumbnailUrl}
                               alt={entry.photoName}
                               loading="lazy"
-                              className="h-32 w-full bg-(--skyra-media-bg) object-cover"
+                              draggable={false}
+                              onContextMenu={(e) => {
+                                e.preventDefault();
+                              }}
+                              className="h-32 w-full bg-(--skyra-media-bg) object-cover select-none"
                             />
                           ) : (
                             <div className="flex h-32 w-full items-center justify-center bg-(--skyra-media-bg) text-[11px] text-(--skyra-text-muted)">

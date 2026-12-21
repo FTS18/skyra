@@ -5,7 +5,7 @@ Interactive 3D WebGL planetarium, offline/cloud astrometric plate solver, commun
 - **Live Web App:** [https://skyra.pages.dev/](https://skyra.pages.dev/)
 - **Star Pack CDN:** [https://skyra-packs.pages.dev/manifest.json](https://skyra-packs.pages.dev/manifest.json)
 - **GitHub Pages Mirror:** [https://fts18.github.io/skyra/](https://fts18.github.io/skyra/)
-- **Latest Android APK:** [GitHub Releases](https://github.com/FTS18/skyra/releases/latest)
+- **Latest Android APK:** [Download skyra-android.apk](https://github.com/FTS18/skyra/releases/latest/download/skyra-android.apk)
 - **CI Status:** [![Skyra CI & Android Release](https://github.com/FTS18/skyra/actions/workflows/ci-release.yml/badge.svg)](https://github.com/FTS18/skyra/actions/workflows/ci-release.yml)
 - **API Status:** [![Deploy Skyra API Container](https://github.com/FTS18/skyra/actions/workflows/deploy-api.yml/badge.svg)](https://github.com/FTS18/skyra/actions/workflows/deploy-api.yml)
 - **License:** [![MIT License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)

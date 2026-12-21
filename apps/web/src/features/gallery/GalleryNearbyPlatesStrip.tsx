@@ -1,6 +1,7 @@
 import { raDecToUnitCartesian } from "@skyra/astro-core";
 import { GitCompareArrows, Globe } from "lucide-react";
 import { useEffect, useState } from "react";
+import { ProtectedImage } from "../../components/ProtectedImage.tsx";
 import { fetchGalleryAtlas, resolveGalleryMediaUrl, type GalleryPlateView } from "../../lib/galleryClient.ts";
 
 export interface GalleryNearbyPlatesStripProps {
@@ -77,11 +78,10 @@ export function GalleryNearbyPlatesStrip({ plate, onSelectPlate, onBlinkPair }: 
                 }}
                 className="shrink-0 overflow-hidden rounded bg-(--skyra-media-bg)"
               >
-                <img
+                <ProtectedImage
                   src={resolveGalleryMediaUrl(candidate.thumbUrl)}
                   alt={candidate.title}
-                  loading="lazy"
-                  className="h-11 w-14 object-cover"
+                  className="h-11 w-14"
                 />
               </button>
               <div className="min-w-0 flex-1">

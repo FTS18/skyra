@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { ProtectedImage } from "../../components/ProtectedImage.tsx";
 import { getFirebaseIdToken } from "../../lib/firebaseAuth.ts";
 import { resolveGalleryMediaUrl, type GalleryVisibility } from "../../lib/galleryClient.ts";
 
@@ -45,5 +46,5 @@ export function VaultImage({ mediaPath, visibility, alt, className }: VaultImage
   if (!src) {
     return <div className={`skyra-skeleton bg-(--skyra-media-bg) ${className ?? ""}`} aria-label={alt} />;
   }
-  return <img src={src} alt={alt} loading="lazy" className={className} />;
+  return <ProtectedImage src={src} alt={alt} className={className} />;
 }

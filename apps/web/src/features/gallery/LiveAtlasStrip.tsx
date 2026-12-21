@@ -1,5 +1,6 @@
 import { raDecToUnitCartesian, type CartesianVec3 } from "@skyra/astro-core";
 import { Compass, Eye, Globe, Loader2, ScanSearch, X } from "lucide-react";
+import { ProtectedImage } from "../../components/ProtectedImage.tsx";
 import { resolveGalleryMediaUrl, type GalleryPlateView } from "../../lib/galleryClient.ts";
 
 export interface LiveAtlasStripProps {
@@ -113,11 +114,10 @@ export function LiveAtlasStrip({
                   active ? "bg-(--skyra-success-bg)" : "bg-(--skyra-surface-hover)/30 hover:bg-(--skyra-surface-hover)/50"
                 }`}
               >
-                <img
+                <ProtectedImage
                   src={resolveGalleryMediaUrl(plate.thumbUrl)}
                   alt={plate.title}
-                  loading="lazy"
-                  className="h-10 w-12 shrink-0 rounded-lg bg-(--skyra-media-bg) object-cover"
+                  className="h-10 w-12 shrink-0 rounded-lg bg-(--skyra-media-bg)"
                 />
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-[11px] font-medium text-(--skyra-text-primary)">

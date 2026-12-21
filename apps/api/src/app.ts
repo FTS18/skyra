@@ -1,11 +1,13 @@
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import type { CloudSolverService } from "./lib/cloudSolver.ts";
+import type { R2BucketLike } from "./lib/d1GalleryStore.ts";
 import type { ApiEnv } from "./lib/env.ts";
 import type { GalleryStore } from "./lib/galleryStore.ts";
 import { createAlertsRouter } from "./routes/alerts.ts";
 import { createCometsRouter } from "./routes/comets.ts";
 import { createGalleryRouter } from "./routes/gallery.ts";
+import { createMediaRouter } from "./routes/media.ts";
 import { createSolveSourcesRouter } from "./routes/solveSources.ts";
 import { createSpaceWeatherRouter } from "./routes/spaceWeather.ts";
 import { createTleRouter } from "./routes/tle.ts";
@@ -15,6 +17,7 @@ import { createWikiRouter } from "./routes/wiki.ts";
 export interface ApiAppOptions {
   readonly cloudSolver?: CloudSolverService | null;
   readonly galleryStore?: GalleryStore | null;
+  readonly publicBucket?: R2BucketLike | null;
 }
 
 const ALLOWED_EXACT_ORIGINS = new Set([
@@ -75,6 +78,14 @@ export function createApiApp(env: ApiEnv, options: ApiAppOptions = {}): Hono {
   app.route("/api/space-weather", createSpaceWeatherRouter());
   app.route("/api/alerts", createAlertsRouter());
   app.route("/api/solve-sources", createSolveSourcesRouter(options.cloudSolver ?? null, env.SKYRA_PUBLISH_SECRET));
+  app.route(
+    "/api/media",
+    createMediaRouter({
+      publicBucket: options.publicBucket ?? null,
+      signingSecret: env.SKYRA_PUBLISH_SECRET,
+      isAllowedOrigin: (origin) => resolveCorsOrigin(origin) !== null
+    })
+  );
   app.route(
     "/api/gallery",
     createGalleryRouter({

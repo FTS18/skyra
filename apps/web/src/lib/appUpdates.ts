@@ -24,7 +24,7 @@ interface RawReleaseManifest {
 export const RAW_RELEASE_URL =
   "https://raw.githubusercontent.com/FTS18/skyra/ephemeris-data/latest_release.json";
 export const GITHUB_LATEST_URL = "https://api.github.com/repos/FTS18/skyra/releases/latest";
-const RELEASES_FALLBACK_URL = "https://github.com/FTS18/skyra/releases/latest";
+const RELEASES_FALLBACK_URL = "https://github.com/FTS18/skyra/releases/latest/download/skyra-android.apk";
 
 export function compareSemver(remoteTag: string, localVersion: string): number {
   const parse = (raw: string): [number, number, number] => {

@@ -52,7 +52,10 @@ export default {
           ...(bindings.GALLERY_PRIVATE_R2 ? { privateBucket: bindings.GALLERY_PRIVATE_R2 } : {})
         })
       : null;
-    const app = createApiApp(buildWorkerEnv(bindings), { galleryStore });
+    const app = createApiApp(buildWorkerEnv(bindings), {
+      galleryStore,
+      publicBucket: bindings.GALLERY_PUBLIC_R2 ?? null
+    });
     return app.fetch(request, bindings, ctx);
   },
 
