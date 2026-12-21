@@ -2,49 +2,14 @@ import { computePixelScaleArcsec } from "@skyra/astro-core";
 import { Hono } from "hono";
 import { z } from "zod";
 import { CloudSolverBusyError, type CloudSolverService } from "../lib/cloudSolver.ts";
-import { isEligibleForGalleryPublish, signPublishTicket } from "../lib/publishTicket.ts";
+import { isEligibleForGalleryPublish, signPublishTicket, timingSafeEqualStr } from "../lib/publishTicket.ts";
+import { consumeRateBucket, getTrustedClientIp, type RateBucket } from "../lib/rateLimit.ts";
 
 const MAX_BODY_BYTES = 256 * 1024;
 const SOLVE_RATE_WINDOW_MS = 60_000;
 const MAX_SOLVES_PER_MIN = 20;
 const DEEP_RATE_WINDOW_MS = 5 * 60_000;
 const MAX_DEEP_SOLVES_PER_WINDOW = 8;
-const MAX_TRACKED_IPS = 1024;
-
-interface RateBucket {
-  count: number;
-  resetAtMs: number;
-}
-
-function getClientIp(headers: Headers): string {
-  return (
-    headers.get("cf-connecting-ip") ??
-    headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??
-    "local"
-  );
-}
-
-function consumeRateBucket(
-  map: Map<string, RateBucket>,
-  key: string,
-  limit: number,
-  windowMs: number,
-  nowMs: number
-): boolean {
-  if (map.size > MAX_TRACKED_IPS) {
-    for (const [k, v] of map) {
-      if (v.resetAtMs <= nowMs) map.delete(k);
-    }
-  }
-  const existing = map.get(key);
-  if (!existing || existing.resetAtMs <= nowMs) {
-    map.set(key, { count: 1, resetAtMs: nowMs + windowMs });
-    return true;
-  }
-  if (existing.count >= limit) return false;
-  existing.count += 1;
-  return true;
-}
 
 const starBlobSchema = z.object({
   x: z.number(),
@@ -86,22 +51,44 @@ const solveSourcesSchema = z.object({
 
 export function createSolveSourcesRouter(
   solver: CloudSolverService | null,
-  publishSecret?: string
+  publishSecret?: string,
+  edgeKey?: string,
+  azureBaseUrl?: string
 ): Hono {
   const router = new Hono();
   const solveBuckets = new Map<string, RateBucket>();
   const deepBuckets = new Map<string, RateBucket>();
+  const cleanAzureBase = azureBaseUrl?.trim().replace(/\/+$/, "");
 
-  router.get("/status", (c) => {
-    if (!solver) {
+  router.get("/status", async (c) => {
+    c.header("Cache-Control", "no-store");
+    if (solver) {
+      return c.json(solver.getStatus());
+    }
+    if (!cleanAzureBase) {
       return c.json({ available: false, reason: "node_container_required" }, 503);
     }
-    c.header("Cache-Control", "no-store");
-    return c.json(solver.getStatus());
+    try {
+      const headers = new Headers();
+      if (edgeKey) headers.set("X-Skyra-Edge-Key", edgeKey);
+      const upstream = await fetch(`${cleanAzureBase}/api/solve-sources/status`, {
+        headers,
+        signal: AbortSignal.timeout(15_000)
+      });
+      return new Response(upstream.body, {
+        status: upstream.status,
+        headers: {
+          "Content-Type": upstream.headers.get("Content-Type") ?? "application/json",
+          "Cache-Control": "no-store"
+        }
+      });
+    } catch {
+      return c.json({ available: false, reason: "upstream_unavailable" }, 502);
+    }
   });
 
   router.post("/", async (c) => {
-    if (!solver) {
+    if (!solver && !cleanAzureBase) {
       return c.json({ ok: false, error: "Cloud plate solver is only active on Node container hosts." }, 503);
     }
 
@@ -111,7 +98,7 @@ export function createSolveSourcesRouter(
     }
 
     const rawText = await c.req.text();
-    if (Buffer.byteLength(rawText, "utf8") > MAX_BODY_BYTES) {
+    if (new TextEncoder().encode(rawText).byteLength > MAX_BODY_BYTES) {
       return c.json({ ok: false, error: "Source list payload exceeds 256 KB limit." }, 413);
     }
 
@@ -127,7 +114,15 @@ export function createSolveSourcesRouter(
       return c.json({ ok: false, error: "Invalid source-list solve request.", details: parsed.error.issues[0]?.message }, 400);
     }
 
-    const clientIp = getClientIp(c.req.raw.headers);
+    // Only enforce X-Skyra-Edge-Key on the Azure origin container, never on the public Worker edge.
+    if (solver && edgeKey) {
+      const suppliedEdgeKey = c.req.header("x-skyra-edge-key")?.trim() ?? "";
+      if (!suppliedEdgeKey || !timingSafeEqualStr(suppliedEdgeKey, edgeKey)) {
+        return c.json({ ok: false, error: "Forbidden direct origin request." }, 403);
+      }
+    }
+
+    const clientIp = getTrustedClientIp(c.req.raw.headers, solver ? edgeKey : undefined);
     const nowMs = Date.now();
     if (!consumeRateBucket(solveBuckets, clientIp, MAX_SOLVES_PER_MIN, SOLVE_RATE_WINDOW_MS, nowMs)) {
       c.header("Retry-After", "60");
@@ -139,6 +134,39 @@ export function createSolveSourcesRouter(
     ) {
       c.header("Retry-After", "300");
       return c.json({ ok: false, error: "Deep search rate limit exceeded; retry in a few minutes." }, 429);
+    }
+
+    // When running on the Cloudflare Worker edge, forward validated requests to Azure with edge-key auth.
+    if (!solver && cleanAzureBase) {
+      try {
+        const forwardHeaders = new Headers({
+          "Content-Type": "application/json",
+          "cf-connecting-ip": clientIp
+        });
+        if (edgeKey) forwardHeaders.set("X-Skyra-Edge-Key", edgeKey);
+        const upstream = await fetch(`${cleanAzureBase}/api/solve-sources`, {
+          method: "POST",
+          headers: forwardHeaders,
+          body: rawText,
+          signal: AbortSignal.timeout(55_000)
+        });
+        return new Response(upstream.body, {
+          status: upstream.status,
+          headers: {
+            "Content-Type": upstream.headers.get("Content-Type") ?? "application/json",
+            "Cache-Control": "no-store"
+          }
+        });
+      } catch (err: unknown) {
+        console.error("[skyra-api] proxy to Azure solver failed", {
+          message: err instanceof Error ? err.message : "unknown"
+        });
+        return c.json({ ok: false, error: "Cloud solver proxy failed." }, 502);
+      }
+    }
+
+    if (!solver) {
+      return c.json({ ok: false, error: "Cloud plate solver is unavailable." }, 503);
     }
 
     try {

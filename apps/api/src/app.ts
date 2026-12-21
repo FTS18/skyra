@@ -46,6 +46,8 @@ export function createApiApp(env: ApiEnv, options: ApiAppOptions = {}): Hono {
   app.use("*", async (c, next) => {
     await next();
     c.header("X-Content-Type-Options", "nosniff");
+    c.header("X-Frame-Options", "DENY");
+    c.header("Referrer-Policy", "no-referrer");
   });
 
   app.use(
@@ -53,7 +55,8 @@ export function createApiApp(env: ApiEnv, options: ApiAppOptions = {}): Hono {
     cors({
       origin: (origin) => resolveCorsOrigin(origin),
       allowMethods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
-      allowHeaders: ["Content-Type", "Authorization", "X-Delete-Token", "X-Moderator-Key"],
+      allowHeaders: ["Content-Type", "Authorization", "Range", "X-Delete-Token", "X-Moderator-Key", "X-Skyra-Edge-Key"],
+      exposeHeaders: ["Content-Range", "Accept-Ranges", "Content-Length"],
       maxAge: 86400
     })
   );
@@ -77,7 +80,15 @@ export function createApiApp(env: ApiEnv, options: ApiAppOptions = {}): Hono {
   app.route("/api/weather", createWeatherRouter());
   app.route("/api/space-weather", createSpaceWeatherRouter());
   app.route("/api/alerts", createAlertsRouter());
-  app.route("/api/solve-sources", createSolveSourcesRouter(options.cloudSolver ?? null, env.SKYRA_PUBLISH_SECRET));
+  app.route(
+    "/api/solve-sources",
+    createSolveSourcesRouter(
+      options.cloudSolver ?? null,
+      env.SKYRA_PUBLISH_SECRET,
+      env.SKYRA_EDGE_KEY,
+      env.AZURE_SOLVER_BASE_URL
+    )
+  );
   app.route(
     "/api/media",
     createMediaRouter({

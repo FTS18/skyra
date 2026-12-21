@@ -10,6 +10,40 @@ export interface MediaRouterOptions {
 const SAFE_KEY_RE = /^(home-media|plates)\/[a-zA-Z0-9._-]+$/;
 const SIGNED_URL_TTL_SECONDS = 300;
 
+const CONTENT_TYPE_BY_EXT: Record<string, string> = {
+  ".mp4": "video/mp4",
+  ".webp": "image/webp",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg"
+};
+
+function resolveContentType(key: string): string {
+  const dot = key.lastIndexOf(".");
+  const ext = dot >= 0 ? key.slice(dot).toLowerCase() : "";
+  return CONTENT_TYPE_BY_EXT[ext] ?? "application/octet-stream";
+}
+
+function parseByteRange(header: string | null, totalLength: number): { start: number; end: number } | "invalid" | null {
+  if (!header) return null;
+  const match = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
+  if (!match) return "invalid";
+  const [, rawStart, rawEnd] = match;
+  if (!rawStart && !rawEnd) return "invalid";
+
+  if (!rawStart && rawEnd) {
+    const suffix = Number(rawEnd);
+    if (!Number.isFinite(suffix) || suffix <= 0) return "invalid";
+    return { start: Math.max(0, totalLength - suffix), end: Math.max(0, totalLength - 1) };
+  }
+  const start = Number(rawStart);
+  const end = rawEnd ? Number(rawEnd) : totalLength - 1;
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start >= totalLength || end < start) {
+    return "invalid";
+  }
+  return { start, end: Math.min(end, totalLength - 1) };
+}
+
 async function hmacHex(secret: string, payload: string): Promise<string> {
   const enc = new TextEncoder();
   const key = await crypto.subtle.importKey(
@@ -95,16 +129,42 @@ export function createMediaRouter(options: MediaRouterOptions): Hono {
     if (!obj) {
       return c.json({ error: "Not found" }, 404);
     }
-    const bytes = await obj.arrayBuffer();
-    const contentType = key.endsWith(".mp4") ? "video/mp4" : "image/webp";
-    return new Response(bytes, {
+    const fullBytes = await obj.arrayBuffer();
+    const totalLength = fullBytes.byteLength;
+    const contentType = resolveContentType(key);
+    const baseHeaders: Record<string, string> = {
+      "Content-Type": contentType,
+      "Content-Disposition": "inline",
+      "Accept-Ranges": "bytes",
+      "Cache-Control": `private, max-age=${String(SIGNED_URL_TTL_SECONDS)}`,
+      "X-Robots-Tag": "noindex, noimageindex",
+      "X-Content-Type-Options": "nosniff"
+    };
+
+    const range = parseByteRange(c.req.header("range") ?? null, totalLength);
+    if (range === "invalid") {
+      return new Response(null, {
+        status: 416,
+        headers: { ...baseHeaders, "Content-Range": `bytes */${String(totalLength)}` }
+      });
+    }
+    if (range) {
+      const slice = fullBytes.slice(range.start, range.end + 1);
+      return new Response(slice, {
+        status: 206,
+        headers: {
+          ...baseHeaders,
+          "Content-Length": String(slice.byteLength),
+          "Content-Range": `bytes ${String(range.start)}-${String(range.end)}/${String(totalLength)}`
+        }
+      });
+    }
+
+    return new Response(fullBytes, {
       status: 200,
       headers: {
-        "Content-Type": contentType,
-        "Content-Disposition": "inline",
-        "Cache-Control": `private, max-age=${String(SIGNED_URL_TTL_SECONDS)}`,
-        "X-Robots-Tag": "noindex, noimageindex",
-        "X-Content-Type-Options": "nosniff"
+        ...baseHeaders,
+        "Content-Length": String(totalLength)
       }
     });
   });

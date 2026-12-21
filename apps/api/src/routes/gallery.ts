@@ -28,6 +28,7 @@ const DAILY_ANON_REPORT_LIMIT = 10;
 const DAILY_AUTH_REPORT_LIMIT = 30;
 const MINUTE_LIKE_LIMIT = 30;
 const REPORT_HIDE_THRESHOLD = 3;
+const MAX_LIST_OFFSET = 5000;
 const CONSENT_VERSION = "v1";
 
 const publishSchema = z.object({
@@ -169,7 +170,7 @@ export function createGalleryRouter(options: GalleryRouterOptions): Hono {
   router.get("/", async (c) => {
     if (!store) return c.json({ items: [], hasMore: false, available: false }, 200);
     const limit = Math.max(1, Math.min(48, Number(c.req.query("limit") ?? "24") || 24));
-    const offset = Math.max(0, Number(c.req.query("offset") ?? "0") || 0);
+    const offset = Math.max(0, Math.min(MAX_LIST_OFFSET, Number(c.req.query("offset") ?? "0") || 0));
     const dso = c.req.query("dso") ?? undefined;
     const author = c.req.query("author") ?? undefined;
     const rawSort = c.req.query("sort");
@@ -233,7 +234,7 @@ export function createGalleryRouter(options: GalleryRouterOptions): Hono {
     const user = await resolveAuthUser(c.req.raw.headers);
     if (!user) return c.json({ ok: false, error: "Sign in required to access your Sky Vault." }, 401);
     const limit = Math.max(1, Math.min(60, Number(c.req.query("limit") ?? "36") || 36));
-    const offset = Math.max(0, Number(c.req.query("offset") ?? "0") || 0);
+    const offset = Math.max(0, Math.min(MAX_LIST_OFFSET, Number(c.req.query("offset") ?? "0") || 0));
     const res = await store.listByOwner(user.uid, limit, offset);
     c.header("Cache-Control", "private, no-store");
     return c.json({

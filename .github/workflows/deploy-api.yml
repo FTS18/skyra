@@ -142,11 +142,21 @@ jobs:
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
       - name: Roll out pinned SHA image to Azure Container App
+        env:
+          SKYRA_EDGE_KEY: ${{ secrets.SKYRA_EDGE_KEY }}
         run: |
-          az containerapp update \
-            --name "${{ vars.AZURE_CONTAINER_APP_NAME }}" \
-            --resource-group "${{ vars.AZURE_RESOURCE_GROUP }}" \
-            --image "${{ needs.build-and-push.outputs.image_ref }}"
+          if [ -n "$SKYRA_EDGE_KEY" ]; then
+            az containerapp update \
+              --name "${{ vars.AZURE_CONTAINER_APP_NAME }}" \
+              --resource-group "${{ vars.AZURE_RESOURCE_GROUP }}" \
+              --image "${{ needs.build-and-push.outputs.image_ref }}" \
+              --set-env-vars "SKYRA_EDGE_KEY=${SKYRA_EDGE_KEY}"
+          else
+            az containerapp update \
+              --name "${{ vars.AZURE_CONTAINER_APP_NAME }}" \
+              --resource-group "${{ vars.AZURE_RESOURCE_GROUP }}" \
+              --image "${{ needs.build-and-push.outputs.image_ref }}"
+          fi
       - uses: actions/setup-node@v7
         with:
           node-version: 22

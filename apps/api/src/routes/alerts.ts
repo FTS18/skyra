@@ -2,6 +2,7 @@ import { findNextPass, type ObserverLocation } from "@skyra/astro-core";
 import { Hono } from "hono";
 import { z } from "zod";
 import { BoundedTtlCache } from "../lib/cachePrimitives.ts";
+import { consumeRateBucket, getTrustedClientIp, type RateBucket } from "../lib/rateLimit.ts";
 import { getCachedTleRecords } from "./tle.ts";
 
 export interface PassAlertWindow {
@@ -38,6 +39,11 @@ const upcomingQuerySchema = z.object({
 
 const subscriptions = new Map<string, AlertSubscriptionRecord>();
 const MAX_LOCAL_SUBSCRIPTIONS = 200;
+const MAX_SUBSCRIBE_BODY_BYTES = 8 * 1024;
+const SUBSCRIBE_WINDOW_MS = 60 * 60_000;
+const MAX_SUBSCRIBES_PER_HOUR = 5;
+const UPCOMING_WINDOW_MS = 60_000;
+const MAX_UPCOMING_PER_MIN = 30;
 const passCache = new BoundedTtlCache<string, readonly PassAlertWindow[]>(400, 15 * 60 * 1000);
 
 function computeUpcomingAlerts(
@@ -70,8 +76,15 @@ function computeUpcomingAlerts(
 
 export function createAlertsRouter(): Hono {
   const router = new Hono();
+  const subscribeBuckets = new Map<string, RateBucket>();
+  const upcomingBuckets = new Map<string, RateBucket>();
 
   router.get("/upcoming", (c) => {
+    const clientIp = getTrustedClientIp(c.req.raw.headers);
+    if (!consumeRateBucket(upcomingBuckets, clientIp, MAX_UPCOMING_PER_MIN, UPCOMING_WINDOW_MS, Date.now())) {
+      c.header("Retry-After", "60");
+      return c.json({ error: "Rate limit exceeded; retry shortly." }, 429);
+    }
     const parsed = upcomingQuerySchema.safeParse({
       lat: c.req.query("lat"),
       lon: c.req.query("lon"),
@@ -102,9 +115,22 @@ export function createAlertsRouter(): Hono {
   });
 
   router.post("/subscribe", async (c) => {
+    const clientIp = getTrustedClientIp(c.req.raw.headers);
+    if (!consumeRateBucket(subscribeBuckets, clientIp, MAX_SUBSCRIBES_PER_HOUR, SUBSCRIBE_WINDOW_MS, Date.now())) {
+      c.header("Retry-After", "3600");
+      return c.json({ error: "Too many subscription requests; try again later." }, 429);
+    }
+    const contentLength = Number(c.req.header("content-length") ?? "0");
+    if (Number.isFinite(contentLength) && contentLength > MAX_SUBSCRIBE_BODY_BYTES) {
+      return c.json({ error: "Subscription payload exceeds 8 KB limit" }, 413);
+    }
     let rawBody: unknown;
     try {
-      rawBody = await c.req.json();
+      const rawText = await c.req.text();
+      if (new TextEncoder().encode(rawText).byteLength > MAX_SUBSCRIBE_BODY_BYTES) {
+        return c.json({ error: "Subscription payload exceeds 8 KB limit" }, 413);
+      }
+      rawBody = JSON.parse(rawText);
     } catch {
       return c.json({ error: "Expected JSON body" }, 400);
     }

@@ -1,3 +1,11 @@
+/*
+  X-Frame-Options: DENY
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Cross-Origin-Opener-Policy: same-origin-allow-popups
+  Permissions-Policy: camera=(self), geolocation=(self), gyroscope=(self), accelerometer=(self), magnetometer=(self), microphone=(), payment=(), usb=()
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://apis.google.com https://accounts.google.com https://www.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://pub-ba41a5d72b61487b866f6339633656da.r2.dev https://skyra-api.dubeyananay.workers.dev https://alasky.cds.unistra.fr https://alaskybis.cds.unistra.fr https://upload.wikimedia.org https://*.googleusercontent.com; media-src 'self' blob: https://pub-ba41a5d72b61487b866f6339633656da.r2.dev https://skyra-api.dubeyananay.workers.dev; connect-src 'self' https://skyra-api.dubeyananay.workers.dev https://*.azurecontainerapps.io https://pub-ba41a5d72b61487b866f6339633656da.r2.dev https://alasky.cds.unistra.fr https://alaskybis.cds.unistra.fr https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firebase.googleapis.com https://firebaseinstallations.googleapis.com https://www.googleapis.com https://api.github.com https://raw.githubusercontent.com https://en.wikipedia.org https://api.open-meteo.com https://services.swpc.noaa.gov https://celestrak.org https://minorplanetcenter.net https://*.firebaseio.com http://localhost:* http://127.0.0.1:*; frame-src 'self' https://skyra-2c428.firebaseapp.com https://accounts.google.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'
+
 /data/astrometry/*
   Access-Control-Allow-Origin: *
 
