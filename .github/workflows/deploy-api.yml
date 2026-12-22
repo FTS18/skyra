@@ -150,12 +150,16 @@ jobs:
               --name "${{ vars.AZURE_CONTAINER_APP_NAME }}" \
               --resource-group "${{ vars.AZURE_RESOURCE_GROUP }}" \
               --image "${{ needs.build-and-push.outputs.image_ref }}" \
+              --min-replicas 0 \
+              --max-replicas 1 \
               --set-env-vars "SKYRA_EDGE_KEY=${SKYRA_EDGE_KEY}"
           else
             az containerapp update \
               --name "${{ vars.AZURE_CONTAINER_APP_NAME }}" \
               --resource-group "${{ vars.AZURE_RESOURCE_GROUP }}" \
-              --image "${{ needs.build-and-push.outputs.image_ref }}"
+              --image "${{ needs.build-and-push.outputs.image_ref }}" \
+              --min-replicas 0 \
+              --max-replicas 1
           fi
       - uses: actions/setup-node@v7
         with:

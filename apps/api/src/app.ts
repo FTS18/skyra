@@ -86,7 +86,8 @@ export function createApiApp(env: ApiEnv, options: ApiAppOptions = {}): Hono {
       options.cloudSolver ?? null,
       env.SKYRA_PUBLISH_SECRET,
       env.SKYRA_EDGE_KEY,
-      env.AZURE_SOLVER_BASE_URL
+      env.AZURE_SOLVER_BASE_URL,
+      options.galleryStore ?? null
     )
   );
   app.route(

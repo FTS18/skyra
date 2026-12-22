@@ -2,14 +2,15 @@ import { computePixelScaleArcsec } from "@skyra/astro-core";
 import { Hono } from "hono";
 import { z } from "zod";
 import { CloudSolverBusyError, type CloudSolverService } from "../lib/cloudSolver.ts";
-import { isEligibleForGalleryPublish, signPublishTicket, timingSafeEqualStr } from "../lib/publishTicket.ts";
+import type { GalleryStore } from "../lib/galleryStore.ts";
+import { isEligibleForGalleryPublish, sha256Hex, signPublishTicket, timingSafeEqualStr } from "../lib/publishTicket.ts";
 import { consumeRateBucket, getTrustedClientIp, type RateBucket } from "../lib/rateLimit.ts";
 
 const MAX_BODY_BYTES = 256 * 1024;
 const SOLVE_RATE_WINDOW_MS = 60_000;
-const MAX_SOLVES_PER_MIN = 20;
+const MAX_SOLVES_PER_MIN = 10;
 const DEEP_RATE_WINDOW_MS = 5 * 60_000;
-const MAX_DEEP_SOLVES_PER_WINDOW = 8;
+const MAX_DEEP_SOLVES_PER_WINDOW = 5;
 
 const starBlobSchema = z.object({
   x: z.number(),
@@ -53,7 +54,8 @@ export function createSolveSourcesRouter(
   solver: CloudSolverService | null,
   publishSecret?: string,
   edgeKey?: string,
-  azureBaseUrl?: string
+  azureBaseUrl?: string,
+  rateLimitStore?: Pick<GalleryStore, "incrementRateLimit"> | null
 ): Hono {
   const router = new Hono();
   const solveBuckets = new Map<string, RateBucket>();
@@ -61,8 +63,8 @@ export function createSolveSourcesRouter(
   const cleanAzureBase = azureBaseUrl?.trim().replace(/\/+$/, "");
 
   router.get("/status", async (c) => {
-    c.header("Cache-Control", "no-store");
     if (solver) {
+      c.header("Cache-Control", "no-store");
       return c.json(solver.getStatus());
     }
     if (!cleanAzureBase) {
@@ -79,7 +81,7 @@ export function createSolveSourcesRouter(
         status: upstream.status,
         headers: {
           "Content-Type": upstream.headers.get("Content-Type") ?? "application/json",
-          "Cache-Control": "no-store"
+          "Cache-Control": upstream.ok ? "public, max-age=15" : "no-store"
         }
       });
     } catch {
@@ -124,16 +126,43 @@ export function createSolveSourcesRouter(
 
     const clientIp = getTrustedClientIp(c.req.raw.headers, solver ? edgeKey : undefined);
     const nowMs = Date.now();
-    if (!consumeRateBucket(solveBuckets, clientIp, MAX_SOLVES_PER_MIN, SOLVE_RATE_WINDOW_MS, nowMs)) {
-      c.header("Retry-After", "60");
-      return c.json({ ok: false, error: "Rate limit exceeded for cloud solver; retry shortly." }, 429);
-    }
-    if (
-      parsed.data.deepSearch &&
-      !consumeRateBucket(deepBuckets, clientIp, MAX_DEEP_SOLVES_PER_WINDOW, DEEP_RATE_WINDOW_MS, nowMs)
-    ) {
-      c.header("Retry-After", "300");
-      return c.json({ ok: false, error: "Deep search rate limit exceeded; retry in a few minutes." }, 429);
+    // Prefer D1-backed global rate limiting across all Cloudflare Worker PoPs when available.
+    if (rateLimitStore && publishSecret) {
+      const ipHash = (await sha256Hex(`${publishSecret}:solve:${clientIp}`)).slice(0, 24);
+      const minBucket = Math.floor(nowMs / SOLVE_RATE_WINDOW_MS);
+      const solveAllowed = await rateLimitStore.incrementRateLimit(
+        `solve:${String(minBucket)}:${ipHash}`,
+        MAX_SOLVES_PER_MIN,
+        nowMs
+      );
+      if (!solveAllowed) {
+        c.header("Retry-After", "60");
+        return c.json({ ok: false, error: "Rate limit exceeded for cloud solver; retry shortly." }, 429);
+      }
+      if (parsed.data.deepSearch) {
+        const deepBucket = Math.floor(nowMs / DEEP_RATE_WINDOW_MS);
+        const deepAllowed = await rateLimitStore.incrementRateLimit(
+          `deep:${String(deepBucket)}:${ipHash}`,
+          MAX_DEEP_SOLVES_PER_WINDOW,
+          nowMs
+        );
+        if (!deepAllowed) {
+          c.header("Retry-After", "300");
+          return c.json({ ok: false, error: "Deep search rate limit exceeded; retry in a few minutes." }, 429);
+        }
+      }
+    } else {
+      if (!consumeRateBucket(solveBuckets, clientIp, MAX_SOLVES_PER_MIN, SOLVE_RATE_WINDOW_MS, nowMs)) {
+        c.header("Retry-After", "60");
+        return c.json({ ok: false, error: "Rate limit exceeded for cloud solver; retry shortly." }, 429);
+      }
+      if (
+        parsed.data.deepSearch &&
+        !consumeRateBucket(deepBuckets, clientIp, MAX_DEEP_SOLVES_PER_WINDOW, DEEP_RATE_WINDOW_MS, nowMs)
+      ) {
+        c.header("Retry-After", "300");
+        return c.json({ ok: false, error: "Deep search rate limit exceeded; retry in a few minutes." }, 429);
+      }
     }
 
     // When running on the Cloudflare Worker edge, forward validated requests to Azure with edge-key auth.
