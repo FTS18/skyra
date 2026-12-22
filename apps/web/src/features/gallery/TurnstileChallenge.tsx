@@ -33,15 +33,21 @@ function ensureTurnstileScript(): Promise<void> {
   scriptPromise = new Promise<void>((resolve, reject) => {
     const existing = document.querySelector<HTMLScriptElement>(`script[src="${TURNSTILE_SCRIPT_SRC}"]`);
     if (existing) {
-      existing.addEventListener("load", () => resolve(), { once: true });
-      existing.addEventListener("error", () => reject(new Error("Turnstile script failed to load.")), { once: true });
+      existing.addEventListener("load", () => {
+        resolve();
+      }, { once: true });
+      existing.addEventListener("error", () => {
+        reject(new Error("Turnstile script failed to load."));
+      }, { once: true });
       return;
     }
     const script = document.createElement("script");
     script.src = TURNSTILE_SCRIPT_SRC;
     script.async = true;
     script.defer = true;
-    script.onload = () => resolve();
+    script.onload = () => {
+      resolve();
+    };
     script.onerror = () => {
       scriptPromise = null;
       reject(new Error("Turnstile script failed to load."));
