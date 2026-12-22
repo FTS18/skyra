@@ -125,7 +125,7 @@ export function HomePage({ onNavigateToSky }: HomePageProps) {
     if (exiting) return;
     setExiting(true);
     exitTimerRef.current = window.setTimeout(() => {
-      onNavigateToSky("/");
+      onNavigateToSky("/sky");
     }, 320);
   }, [exiting, onNavigateToSky]);
 

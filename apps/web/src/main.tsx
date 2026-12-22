@@ -9,16 +9,33 @@ const HomePage = lazy(() =>
   import("./features/home/HomePage.tsx").then((m) => ({ default: m.HomePage }))
 );
 
-function isHomePath(pathname: string): boolean {
-  return /^\/home\/?$/i.test(pathname);
+const SKY_QUERY_PARAMS = ["plate", "shared", "ra", "dec", "target", "fov", "time", "lat", "lon"];
+
+function isInstalledAppOrNative(): boolean {
+  const cap = (window as { readonly Capacitor?: { readonly isNativePlatform?: () => boolean } }).Capacitor;
+  if (cap?.isNativePlatform?.()) return true;
+  if (window.location.protocol === "capacitor:") return true;
+  return window.matchMedia("(display-mode: standalone)").matches;
+}
+
+function shouldShowHome(pathname: string, search: string): boolean {
+  if (/^\/home\/?$/i.test(pathname)) return true;
+  if (isInstalledAppOrNative()) return false;
+  if (/^\/(sky|app)\/?$/i.test(pathname)) return false;
+  if (pathname !== "/" && pathname !== "") return false;
+  const params = new URLSearchParams(search);
+  if (params.get("view") === "sky") return false;
+  return !SKY_QUERY_PARAMS.some((k) => params.has(k));
 }
 
 function RootRouter() {
-  const [onHome, setOnHome] = useState(() => isHomePath(window.location.pathname));
+  const [onHome, setOnHome] = useState(() =>
+    shouldShowHome(window.location.pathname, window.location.search)
+  );
 
   useEffect(() => {
     const onPopState = () => {
-      setOnHome(isHomePath(window.location.pathname));
+      setOnHome(shouldShowHome(window.location.pathname, window.location.search));
     };
     window.addEventListener("popstate", onPopState);
     return () => {
@@ -26,7 +43,7 @@ function RootRouter() {
     };
   }, []);
 
-  const navigateToSky = useCallback((targetUrl = "/") => {
+  const navigateToSky = useCallback((targetUrl = "/sky") => {
     window.history.pushState({}, "", targetUrl);
     setOnHome(false);
   }, []);
