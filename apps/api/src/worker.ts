@@ -10,6 +10,9 @@ import type { ApiEnv } from "./lib/env.ts";
 interface WorkerBindings {
   readonly CELESTRAK_CACHE_TTL_SECONDS?: string;
   readonly SKYRA_PUBLISH_SECRET?: string;
+  readonly SKYRA_MEDIA_SIGNING_SECRET?: string;
+  readonly SKYRA_HASH_SALT?: string;
+  readonly TURNSTILE_SECRET_KEY?: string;
   readonly SKYRA_EDGE_KEY?: string;
   readonly AZURE_SOLVER_BASE_URL?: string;
   readonly GALLERY_MODERATOR_KEY?: string;
@@ -28,6 +31,9 @@ interface WorkerScheduledController {
 function buildWorkerEnv(bindings: WorkerBindings): ApiEnv {
   const ttl = Number(bindings.CELESTRAK_CACHE_TTL_SECONDS ?? "3600");
   const publishSecret = bindings.SKYRA_PUBLISH_SECRET?.trim();
+  const mediaSigningSecret = bindings.SKYRA_MEDIA_SIGNING_SECRET?.trim();
+  const hashSalt = bindings.SKYRA_HASH_SALT?.trim();
+  const turnstileSecretKey = bindings.TURNSTILE_SECRET_KEY?.trim();
   const edgeKey = bindings.SKYRA_EDGE_KEY?.trim();
   const azureSolverBaseUrl = bindings.AZURE_SOLVER_BASE_URL?.trim();
   const moderatorKey = bindings.GALLERY_MODERATOR_KEY?.trim();
@@ -38,6 +44,9 @@ function buildWorkerEnv(bindings: WorkerBindings): ApiEnv {
     CELESTRAK_CACHE_TTL_SECONDS: Number.isFinite(ttl) && ttl > 0 ? ttl : 3600,
     SKYRA_PACK_LRU_MAX: 1,
     ...(publishSecret ? { SKYRA_PUBLISH_SECRET: publishSecret } : {}),
+    ...(mediaSigningSecret ? { SKYRA_MEDIA_SIGNING_SECRET: mediaSigningSecret } : {}),
+    ...(hashSalt ? { SKYRA_HASH_SALT: hashSalt } : {}),
+    ...(turnstileSecretKey ? { TURNSTILE_SECRET_KEY: turnstileSecretKey } : {}),
     ...(edgeKey ? { SKYRA_EDGE_KEY: edgeKey } : {}),
     ...(azureSolverBaseUrl ? { AZURE_SOLVER_BASE_URL: azureSolverBaseUrl } : {}),
     ...(moderatorKey ? { GALLERY_MODERATOR_KEY: moderatorKey } : {}),

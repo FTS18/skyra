@@ -181,10 +181,15 @@ export function GalleryModal({
   const canDelete = (plate: GalleryPlateView): boolean =>
     isOwner(plate) || Boolean(getGalleryDeleteToken(plate.id));
 
-  const handleReport = async (plateId: string, reason: GalleryReportReason, details: string) => {
+  const handleReport = async (
+    plateId: string,
+    reason: GalleryReportReason,
+    details: string,
+    turnstileToken?: string | null
+  ) => {
     setErrorMsg(null);
     try {
-      const res = await reportGalleryPlate(plateId, reason, details);
+      const res = await reportGalleryPlate(plateId, reason, details, turnstileToken);
       setStatusMsg(res.autoHidden ? "Reported and temporarily hidden pending review." : "Report submitted for review.");
       if (res.autoHidden) {
         setItems((prev) => prev.filter((p) => p.id !== plateId));
@@ -403,6 +408,7 @@ export function GalleryModal({
         <div className="min-h-0 flex-1 overflow-y-auto rounded-xl bg-(--skyra-bg-canvas)/45 p-2.5">
           {selected ? (
             <GalleryPlateDetail
+              isAuthenticated={Boolean(authUser)}
               plate={selected}
               isOwner={isOwner(selected)}
               canDelete={canDelete(selected)}

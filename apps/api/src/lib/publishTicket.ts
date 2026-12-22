@@ -57,6 +57,10 @@ async function importHmacKey(secret: string): Promise<Awaited<ReturnType<typeof 
   );
 }
 
+export async function deriveDomainSecret(masterSecret: string, domain: string): Promise<string> {
+  return sha256Hex(`skyra:kdf:v1:${domain}:${masterSecret.trim()}`);
+}
+
 export async function sha256Hex(input: string | Uint8Array): Promise<string> {
   const bytes = typeof input === "string" ? encoder.encode(input) : input;
   const copy = new Uint8Array(bytes.byteLength);

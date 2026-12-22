@@ -55,6 +55,7 @@ export interface PublishGalleryPayload {
   readonly license: GalleryLicense;
   readonly consentAccepted: true;
   readonly dsoTags: readonly string[];
+  readonly turnstileToken?: string;
   readonly displayWebpBase64: string;
   readonly thumbWebpBase64: string;
   readonly unmatchedTransients?: readonly PlateTransientEntry[];
@@ -263,12 +264,22 @@ export async function publishPlateToGallery(
 export async function reportGalleryPlate(
   plateId: string,
   reason: GalleryReportReason,
-  details?: string
+  details?: string,
+  turnstileToken?: string | null
 ): Promise<{ readonly accepted: boolean; readonly autoHidden: boolean }> {
+  const idToken = await getFirebaseIdToken();
   const res = await fetch(`${galleryApiBase()}/api/gallery/${plateId}/report`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ reason, ...(details?.trim() ? { details: details.trim() } : {}) }),
+    headers: {
+      "Content-Type": "application/json",
+      ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+      ...(turnstileToken ? { "X-Turnstile-Token": turnstileToken } : {})
+    },
+    body: JSON.stringify({
+      reason,
+      ...(details?.trim() ? { details: details.trim() } : {}),
+      ...(turnstileToken ? { turnstileToken } : {})
+    }),
     signal: AbortSignal.timeout(10_000)
   });
   if (!res.ok) throw new Error(`Report failed (${String(res.status)}).`);

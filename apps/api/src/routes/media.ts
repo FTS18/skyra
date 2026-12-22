@@ -1,14 +1,21 @@
 import { Hono } from "hono";
 import type { R2BucketLike } from "../lib/d1GalleryStore.ts";
+import { deriveDomainSecret } from "../lib/publishTicket.ts";
+import { consumeRateBucket, getTrustedClientIp, type RateBucket } from "../lib/rateLimit.ts";
 
 export interface MediaRouterOptions {
   readonly publicBucket: R2BucketLike | null;
   readonly signingSecret?: string | undefined;
+  readonly deriveFromMaster?: boolean | undefined;
+  readonly edgeKey?: string | undefined;
   readonly isAllowedOrigin: (origin: string) => boolean;
 }
 
 const SAFE_KEY_RE = /^(home-media|plates)\/[a-zA-Z0-9._-]+$/;
 const SIGNED_URL_TTL_SECONDS = 300;
+const SIGN_RATE_WINDOW_MS = 60_000;
+const MAX_SIGNS_PER_MIN = 60;
+const MAX_OPEN_RANGE_BYTES = 4 * 1024 * 1024;
 
 const CONTENT_TYPE_BY_EXT: Record<string, string> = {
   ".mp4": "video/mp4",
@@ -82,13 +89,29 @@ function extractRequestOrigin(req: Request): string {
 
 export function createMediaRouter(options: MediaRouterOptions): Hono {
   const router = new Hono();
+  const signBuckets = new Map<string, RateBucket>();
+  let secretPromise: Promise<string> | null = null;
+  const resolveSigningSecret = (): Promise<string> | null => {
+    if (!options.signingSecret) return null;
+    if (!options.deriveFromMaster) return Promise.resolve(options.signingSecret);
+    if (!secretPromise) {
+      secretPromise = deriveDomainSecret(options.signingSecret, "media-sign");
+    }
+    return secretPromise;
+  };
 
   router.post("/sign", async (c) => {
     const reqOrigin = extractRequestOrigin(c.req.raw);
     if (!options.isAllowedOrigin(reqOrigin)) {
       return c.json({ error: "Forbidden origin" }, 403);
     }
-    if (!options.signingSecret) {
+    const clientIp = getTrustedClientIp(c.req.raw.headers, options.edgeKey);
+    if (!consumeRateBucket(signBuckets, clientIp, MAX_SIGNS_PER_MIN, SIGN_RATE_WINDOW_MS, Date.now())) {
+      c.header("Retry-After", "60");
+      return c.json({ error: "Too many sign requests" }, 429);
+    }
+    const activeSecret = await resolveSigningSecret();
+    if (!activeSecret) {
       return c.json({ error: "Media signing unavailable" }, 503);
     }
     const body = await c.req.json<{ key?: unknown }>().catch(() => ({ key: undefined }));
@@ -97,7 +120,7 @@ export function createMediaRouter(options: MediaRouterOptions): Hono {
       return c.json({ error: "Invalid media key" }, 400);
     }
     const exp = Math.floor(Date.now() / 1000) + SIGNED_URL_TTL_SECONDS;
-    const sig = await hmacHex(options.signingSecret, `${key}:${String(exp)}`);
+    const sig = await hmacHex(activeSecret, `${key}:${String(exp)}`);
     const params = new URLSearchParams({ key, exp: String(exp), sig });
     return c.json({ url: `/api/media/file?${params.toString()}`, exp });
   });
@@ -107,7 +130,8 @@ export function createMediaRouter(options: MediaRouterOptions): Hono {
     if (reqOrigin && !options.isAllowedOrigin(reqOrigin)) {
       return c.json({ error: "Hotlink forbidden" }, 403);
     }
-    if (!options.publicBucket || !options.signingSecret) {
+    const activeSecret = await resolveSigningSecret();
+    if (!options.publicBucket || !activeSecret) {
       return c.json({ error: "Media store unavailable" }, 503);
     }
     const key = c.req.query("key")?.trim() ?? "";
@@ -120,7 +144,7 @@ export function createMediaRouter(options: MediaRouterOptions): Hono {
     if (!Number.isFinite(exp) || exp < Math.floor(Date.now() / 1000)) {
       return c.json({ error: "Signed URL expired" }, 403);
     }
-    const expected = await hmacHex(options.signingSecret, `${key}:${expStr}`);
+    const expected = await hmacHex(activeSecret, `${key}:${expStr}`);
     if (!timingSafeEqualHex(sig, expected)) {
       return c.json({ error: "Signature mismatch" }, 403);
     }
@@ -149,13 +173,14 @@ export function createMediaRouter(options: MediaRouterOptions): Hono {
       });
     }
     if (range) {
-      const slice = fullBytes.slice(range.start, range.end + 1);
+      const clampedEnd = Math.min(range.end, range.start + MAX_OPEN_RANGE_BYTES - 1);
+      const slice = fullBytes.slice(range.start, clampedEnd + 1);
       return new Response(slice, {
         status: 206,
         headers: {
           ...baseHeaders,
           "Content-Length": String(slice.byteLength),
-          "Content-Range": `bytes ${String(range.start)}-${String(range.end)}/${String(totalLength)}`
+          "Content-Range": `bytes ${String(range.start)}-${String(clampedEnd)}/${String(totalLength)}`
         }
       });
     }

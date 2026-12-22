@@ -1,5 +1,7 @@
 {
   "id": "app.skyra.planetarium",
+  "lang": "en",
+  "dir": "ltr",
   "name": "Skyra — 3D Interactive Planetarium",
   "short_name": "Skyra",
   "description": "Free 3D WebGL interactive planetarium, deep-sky astrophotography planner, 119,600+ star catalog, CDS Alasky HiPS nebula viewer, live satellite tracker, and Android companion.",

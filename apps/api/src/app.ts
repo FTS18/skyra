@@ -50,6 +50,7 @@ export function createApiApp(env: ApiEnv, options: ApiAppOptions = {}): Hono {
     c.header("X-Content-Type-Options", "nosniff");
     c.header("X-Frame-Options", "DENY");
     c.header("Referrer-Policy", "no-referrer");
+    c.header("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   });
 
   app.use(
@@ -57,7 +58,7 @@ export function createApiApp(env: ApiEnv, options: ApiAppOptions = {}): Hono {
     cors({
       origin: (origin) => resolveCorsOrigin(origin),
       allowMethods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
-      allowHeaders: ["Content-Type", "Authorization", "Range", "X-Delete-Token", "X-Moderator-Key", "X-Skyra-Edge-Key"],
+      allowHeaders: ["Content-Type", "Authorization", "Range", "X-Delete-Token", "X-Moderator-Key", "X-Skyra-Edge-Key", "X-Turnstile-Token"],
       exposeHeaders: ["Content-Range", "Accept-Ranges", "Content-Length"],
       maxAge: 86400
     })
@@ -96,14 +97,18 @@ export function createApiApp(env: ApiEnv, options: ApiAppOptions = {}): Hono {
     "/api/views",
     createViewsRouter({
       db: options.db ?? null,
-      saltSecret: env.SKYRA_PUBLISH_SECRET
+      saltSecret: env.SKYRA_HASH_SALT ?? env.SKYRA_PUBLISH_SECRET,
+      deriveFromMaster: !env.SKYRA_HASH_SALT && Boolean(env.SKYRA_PUBLISH_SECRET),
+      edgeKey: env.SKYRA_EDGE_KEY
     })
   );
   app.route(
     "/api/media",
     createMediaRouter({
       publicBucket: options.publicBucket ?? null,
-      signingSecret: env.SKYRA_PUBLISH_SECRET,
+      signingSecret: env.SKYRA_MEDIA_SIGNING_SECRET ?? env.SKYRA_PUBLISH_SECRET,
+      deriveFromMaster: !env.SKYRA_MEDIA_SIGNING_SECRET && Boolean(env.SKYRA_PUBLISH_SECRET),
+      edgeKey: env.SKYRA_EDGE_KEY,
       isAllowedOrigin: (origin) => resolveCorsOrigin(origin) !== null
     })
   );
@@ -112,6 +117,9 @@ export function createApiApp(env: ApiEnv, options: ApiAppOptions = {}): Hono {
     createGalleryRouter({
       store: options.galleryStore ?? null,
       publishSecret: env.SKYRA_PUBLISH_SECRET,
+      hashSalt: env.SKYRA_HASH_SALT,
+      turnstileSecretKey: env.TURNSTILE_SECRET_KEY,
+      edgeKey: env.SKYRA_EDGE_KEY,
       moderatorKey: env.GALLERY_MODERATOR_KEY,
       firebaseProjectId: env.FIREBASE_PROJECT_ID,
       r2PublicBaseUrl: env.R2_PUBLIC_BASE_URL

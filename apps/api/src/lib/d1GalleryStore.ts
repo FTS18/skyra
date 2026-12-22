@@ -53,7 +53,13 @@ function plateMediaKey(plateId: string, variant: GalleryMediaVariant): string {
 }
 
 function mediaCacheControl(visibility: GalleryVisibility): string {
-  return visibility === "public" ? "public, max-age=31536000, immutable" : "private, no-store";
+  return visibility === "public"
+    ? "public, max-age=3600, stale-while-revalidate=86400"
+    : "private, no-store";
+}
+
+function escapeLikePattern(input: string): string {
+  return input.replace(/[\\%_]/g, "\\$&");
 }
 
 interface PlateRow {
@@ -265,17 +271,6 @@ export class D1GalleryStore implements GalleryStore {
   async createPlate(input: GalleryCreateInput): Promise<void> {
     const p = input.plate;
     const targetBucket = this.bucketForVisibility(p.visibility);
-    if (targetBucket) {
-      const cacheControl = mediaCacheControl(p.visibility);
-      await Promise.all([
-        targetBucket.put(plateMediaKey(p.id, "display"), input.displayBytes, {
-          httpMetadata: { contentType: "image/webp", cacheControl }
-        }),
-        targetBucket.put(plateMediaKey(p.id, "thumb"), input.thumbBytes, {
-          httpMetadata: { contentType: "image/webp", cacheControl }
-        })
-      ]);
-    }
 
     const stmts: D1PreparedStatementLike[] = [
       this.db
@@ -316,7 +311,30 @@ export class D1GalleryStore implements GalleryStore {
         this.db.prepare("INSERT OR IGNORE INTO plate_dso_tags (plate_id, dso_id) VALUES (?, ?)").bind(p.id, tag)
       );
     }
+    // Reserve the D1 row (UNIQUE ticket_jti) before writing to R2 so concurrent replays never leave orphan blobs.
     await this.db.batch(stmts);
+
+    if (targetBucket) {
+      const cacheControl = mediaCacheControl(p.visibility);
+      const displayKey = plateMediaKey(p.id, "display");
+      const thumbKey = plateMediaKey(p.id, "thumb");
+      try {
+        await Promise.all([
+          targetBucket.put(displayKey, input.displayBytes, {
+            httpMetadata: { contentType: "image/webp", cacheControl }
+          }),
+          targetBucket.put(thumbKey, input.thumbBytes, {
+            httpMetadata: { contentType: "image/webp", cacheControl }
+          })
+        ]);
+      } catch (err) {
+        await Promise.allSettled([
+          this.db.prepare("DELETE FROM gallery_plates WHERE id = ?").bind(p.id).run(),
+          targetBucket.delete([displayKey, thumbKey])
+        ]);
+        throw err;
+      }
+    }
   }
 
   async listPublic(params: GalleryListParams): Promise<{ readonly items: readonly GalleryPlateRecord[]; readonly hasMore: boolean }> {
@@ -334,12 +352,14 @@ export class D1GalleryStore implements GalleryStore {
     const binds: unknown[] = [];
 
     if (normDso) {
-      clauses.push("(UPPER(g.title) LIKE ? OR UPPER(COALESCE(t.dso_id, '')) LIKE ?)");
-      binds.push(`%${normDso}%`, `%${normDso}%`);
+      const escapedDso = escapeLikePattern(normDso);
+      clauses.push("(UPPER(g.title) LIKE ? ESCAPE '\\' OR UPPER(COALESCE(t.dso_id, '')) LIKE ? ESCAPE '\\')");
+      binds.push(`%${escapedDso}%`, `%${escapedDso}%`);
     }
     if (normAuthor) {
-      clauses.push("(g.owner_id = ? OR LOWER(COALESCE(g.owner_name, '')) LIKE ?)");
-      binds.push(normAuthor, `%${normAuthor.toLowerCase()}%`);
+      const escapedAuthor = escapeLikePattern(normAuthor.toLowerCase());
+      clauses.push("(g.owner_id = ? OR LOWER(COALESCE(g.owner_name, '')) LIKE ? ESCAPE '\\')");
+      binds.push(normAuthor, `%${escapedAuthor}%`);
     }
 
     binds.push(fetchLimit, params.offset);

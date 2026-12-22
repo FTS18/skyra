@@ -5,35 +5,40 @@
   <meta charset="UTF-8" />
   <meta name="viewport"
     content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
-  <title>Skyra — Free 3D Interactive Planetarium, Star Map &amp; Astrophotography Planner</title>
+  <title>Skyra — Free 3D Planetarium, Star Map &amp; Plate Solver</title>
   <meta name="description"
-    content="Explore 119,600+ real stars, 3,038 OpenNGC deep-sky objects with CDS Alasky HiPS imagery, offline/cloud astrometric plate solving with 2-epoch WCS blink, 3D community sky atlas, live satellites, GOTO control, and AR sky pointing free on web and Android." />
+    content="Free 3D WebGL planetarium with 119,600+ stars, 3,038 deep-sky objects, HiPS imagery, offline/cloud plate solving, live satellites, AR sky mode, and GOTO mount control." />
   <meta name="keywords"
     content="3D planetarium online, interactive star map, virtual night sky viewer, free sky map web app, Stellarium web alternative, astrometry plate solver online, offline WASM plate solver, FITS WCS annotator, 2-epoch transient blink comparator, astrophotography mosaic planner, telescope FOV simulator, polar alignment reticle, HiPS DSS2 sky survey, live ISS satellite tracker, Indian Nakshatras star map, ASCOM Alpaca web control, astronomy PWA Android APK" />
   <meta name="author" content="FTS18" />
   <meta name="application-name" content="Skyra" />
   <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
+  <meta name="googlebot" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
   <link rel="canonical" href="https://skyra.pages.dev/" />
   <link rel="alternate" type="text/plain" title="LLM Context" href="https://skyra.pages.dev/llms.txt" />
 
   <meta name="theme-color" content="#050811" />
   <meta name="color-scheme" content="dark" />
   <meta property="og:site_name" content="Skyra" />
+  <meta property="og:locale" content="en_US" />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://skyra.pages.dev/" />
-  <meta property="og:title" content="Skyra — 3D Interactive Planetarium &amp; Deep-Sky Astrophotography Planner" />
+  <meta property="og:title" content="Skyra — Free 3D Planetarium, Star Map &amp; Plate Solver" />
   <meta property="og:description"
-    content="Explore 119,600+ HYG stars, DSS2 HiPS nebulae, offline/cloud plate solving with Tycho-2 and Gaia DR3, 2-epoch WCS flicker blink, 3D Live Atlas, Solar System Orrery, and AR night sky pointing." />
+    content="Explore 119,600+ HYG stars, DSS2 HiPS nebulae, offline/cloud plate solving, 2-epoch WCS blink, 3D Live Atlas, Solar System Orrery, and AR night sky pointing." />
   <meta property="og:image" content="https://skyra.pages.dev/icons/og-card.png" />
+  <meta property="og:image:type" content="image/png" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta property="og:image:alt"
     content="Skyra 3D WebGL night sky rendering Milky Way constellations, bright stars, comets, and mountain horizon" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="Skyra — 3D Interactive Planetarium &amp; Star Map" />
+  <meta name="twitter:title" content="Skyra — Free 3D Planetarium, Star Map &amp; Plate Solver" />
   <meta name="twitter:description"
-    content="Real-time 3D WebGL star map with 119,600+ stars, DSS2 HiPS deep-sky surveys, astrometric plate solving, 2-epoch WCS blink, live satellites, and AR sky pointing." />
+    content="Real-time 3D WebGL star map with 119,600+ stars, DSS2 HiPS deep-sky surveys, astrometric plate solving, live satellites, and AR sky pointing." />
   <meta name="twitter:image" content="https://skyra.pages.dev/icons/og-card.png" />
+  <meta name="twitter:image:alt"
+    content="Skyra 3D WebGL night sky rendering Milky Way constellations, bright stars, comets, and mountain horizon" />
 
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -67,7 +72,17 @@
             "applicationSubCategory": "Astronomy & Planetarium",
             "operatingSystem": "Web, Android, iOS, Windows, macOS, Linux",
             "browserRequirements": "Requires WebGL2 and modern JavaScript",
+            "inLanguage": "en",
             "isAccessibleForFree": true,
+            "author": {
+              "@type": "Person",
+              "name": "FTS18",
+              "url": "https://github.com/FTS18"
+            },
+            "sameAs": [
+              "https://github.com/FTS18/skyra",
+              "https://fts18.github.io/skyra/"
+            ],
             "image": "https://skyra.pages.dev/icons/og-card.png",
             "screenshot": "https://skyra.pages.dev/icons/og-card.png",
             "downloadUrl": "https://github.com/FTS18/skyra/releases/latest/download/skyra-android.apk",
@@ -146,14 +161,24 @@
   <div id="root">
     <noscript>
       <main>
-        <h1>Skyra — Free 3D Interactive Planetarium &amp; Star Map</h1>
+        <h1>Skyra — Free 3D Planetarium, Star Map &amp; Plate Solver</h1>
         <p>
-          Skyra is an interactive 3D WebGL planetarium and astrophotography planner featuring 119,600+ real stars from
-          the HYG v4.1 catalog, OpenNGC nebulae and galaxies, CDS Alasky HiPS deep-sky imagery, Solar System planets and
+          Skyra is a free, open-source 3D WebGL planetarium and astrophotography planner featuring 119,600+ real stars
+          from HYG v4.1, 3,038 OpenNGC nebulae and galaxies, CDS Alasky HiPS deep-sky imagery, Solar System planets and
           3D Heliocentric Orrery, live SGP4 satellite tracking, Western IAU and Indian Nakshatra sky cultures, and ASCOM
           Alpaca / LX200 telescope control.
         </p>
-        <p>Enable JavaScript to launch the interactive 3D sky viewer or download the Android APK from GitHub Releases.
+        <h2>Key Features</h2>
+        <ul>
+          <li>119,600+ HYG v4.1 stars with proper motion and HEALPix LOD streaming</li>
+          <li>Offline Rust/WASM and cloud astrometric plate solving with 2-epoch WCS blink</li>
+          <li>Live ISS and Starlink satellite tracking with overhead pass alerts</li>
+          <li>Camera sensor framing, mosaic planner, and GOTO telescope mount bridge</li>
+        </ul>
+        <p>
+          Enable JavaScript to launch the interactive 3D sky viewer or explore the
+          <a href="https://github.com/FTS18/skyra">source code on GitHub</a> and
+          <a href="https://github.com/FTS18/skyra/releases/latest">Android APK releases</a>.
         </p>
       </main>
     </noscript>

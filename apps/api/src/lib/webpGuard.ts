@@ -2,6 +2,7 @@ export const MAX_DISPLAY_WEBP_BYTES = 650 * 1024;
 export const MAX_THUMB_WEBP_BYTES = 90 * 1024;
 
 const FORBIDDEN_METADATA_CHUNKS = new Set(["EXIF", "XMP "]);
+const IMAGE_PAYLOAD_CHUNKS = new Set(["VP8 ", "VP8L"]);
 
 function asciiAt(bytes: Uint8Array, offset: number, length: number): string {
   let out = "";
@@ -40,12 +41,25 @@ export function validateCleanWebp(
     return { ok: false, reason: "Only clean WebP images are accepted." };
   }
 
+  const riffSize = readUint32Le(bytes, 4);
+  if (riffSize < 8 || riffSize + 8 > bytes.byteLength) {
+    return { ok: false, reason: "WebP RIFF container size is invalid or truncated." };
+  }
+
   let offset = 12;
+  let hasImagePayload = false;
   while (offset + 8 <= bytes.byteLength) {
     const fourCc = asciiAt(bytes, offset, 4);
     const chunkSize = readUint32Le(bytes, offset + 4);
+    const chunkEnd = offset + 8 + chunkSize;
+    if (chunkEnd > bytes.byteLength) {
+      return { ok: false, reason: "WebP chunk exceeds payload bounds." };
+    }
     if (FORBIDDEN_METADATA_CHUNKS.has(fourCc)) {
       return { ok: false, reason: `Rejected image containing ${fourCc.trim()} metadata chunk.` };
+    }
+    if (IMAGE_PAYLOAD_CHUNKS.has(fourCc)) {
+      hasImagePayload = true;
     }
     if (fourCc === "VP8X" && chunkSize >= 1 && offset + 8 < bytes.byteLength) {
       const flags = bytes[offset + 8] ?? 0;
@@ -59,6 +73,10 @@ export function validateCleanWebp(
     const next = offset + 8 + padded;
     if (next <= offset) break;
     offset = next;
+  }
+
+  if (!hasImagePayload) {
+    return { ok: false, reason: "WebP is missing an image payload chunk (VP8/VP8L)." };
   }
 
   return { ok: true };

@@ -1,11 +1,13 @@
 import { Hono } from "hono";
 import type { D1DatabaseLike } from "../lib/d1GalleryStore.ts";
-import { sha256Hex } from "../lib/publishTicket.ts";
+import { deriveDomainSecret, sha256Hex } from "../lib/publishTicket.ts";
 import { consumeRateBucket, getTrustedClientIp, type RateBucket } from "../lib/rateLimit.ts";
 
 export interface ViewsRouterOptions {
   readonly db: D1DatabaseLike | null;
   readonly saltSecret?: string | undefined;
+  readonly deriveFromMaster?: boolean | undefined;
+  readonly edgeKey?: string | undefined;
 }
 
 const BOT_UA_RE =
@@ -32,7 +34,9 @@ async function readTotalViews(db: D1DatabaseLike): Promise<number> {
 
 export function createViewsRouter(options: ViewsRouterOptions): Hono {
   const router = new Hono();
-  const { db, saltSecret } = options;
+  const { db, saltSecret, deriveFromMaster, edgeKey } = options;
+  const fallbackSalt = crypto.randomUUID();
+  let derivedSaltPromise: Promise<string> | null = null;
   const postBuckets = new Map<string, RateBucket>();
 
   router.get("/", async (c) => {
@@ -62,7 +66,7 @@ export function createViewsRouter(options: ViewsRouterOptions): Hono {
       return c.json({ available: true, total, counted: false }, 200);
     }
 
-    const clientIp = getTrustedClientIp(c.req.raw.headers);
+    const clientIp = getTrustedClientIp(c.req.raw.headers, edgeKey);
     const nowMs = Date.now();
     if (!consumeRateBucket(postBuckets, clientIp, MAX_POSTS_PER_MIN_PER_IP, POST_WINDOW_MS, nowMs)) {
       c.header("Retry-After", "60");
@@ -70,7 +74,11 @@ export function createViewsRouter(options: ViewsRouterOptions): Hono {
     }
 
     try {
-      const secret = saltSecret ?? "skyra-views-default-salt";
+      const secret = saltSecret
+        ? deriveFromMaster
+          ? await (derivedSaltPromise ??= deriveDomainSecret(saltSecret, "site-views"))
+          : saltSecret
+        : fallbackSalt;
       const visitorHash = await sha256Hex(`${secret}:view:${clientIp}:${normalizeUaFamily(ua)}`);
       const ins = await db
         .prepare("INSERT OR IGNORE INTO site_view_visitors (visitor_hash, first_seen_at) VALUES (?, ?)")

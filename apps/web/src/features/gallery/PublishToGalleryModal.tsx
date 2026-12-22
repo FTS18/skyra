@@ -13,6 +13,7 @@ import {
 import { encodeGalleryWebpAssets, type EncodedGalleryAssets } from "./encodeGalleryWebp.ts";
 import { GalleryLegalModal } from "./GalleryLegalModal.tsx";
 import { SignInPanel } from "./SignInPanel.tsx";
+import { TurnstileChallenge } from "./TurnstileChallenge.tsx";
 
 export interface PublishToGalleryModalProps {
   readonly open: boolean;
@@ -56,6 +57,8 @@ export function PublishToGalleryModal({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [publishedPlate, setPublishedPlate] = useState<GalleryPlateView | null>(null);
   const [legalOpen, setLegalOpen] = useState(false);
+  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
+  const [turnstileResetKey, setTurnstileResetKey] = useState(0);
 
   useDialogFocus(open, dialogRef, onClose);
 
@@ -95,9 +98,10 @@ export function PublishToGalleryModal({
   ).filter((t) => t.length > 0);
 
   const needsAuth = visibility !== "public" && !authUser;
+  const needsTurnstile = !authUser && !turnstileToken;
 
   const handleSubmit = async () => {
-    if (!assets || !consentAccepted || title.trim().length < 2 || needsAuth) return;
+    if (!assets || !consentAccepted || title.trim().length < 2 || needsAuth || needsTurnstile) return;
     setSubmitting(true);
     setErrorMsg(null);
     try {
@@ -138,6 +142,7 @@ export function PublishToGalleryModal({
         license,
         consentAccepted: true,
         dsoTags,
+        ...(turnstileToken ? { turnstileToken } : {}),
         displayWebpBase64: assets.displayBase64,
         thumbWebpBase64: assets.thumbBase64,
         ...(transients.length > 0 ? { unmatchedTransients: transients } : {})
@@ -146,6 +151,7 @@ export function PublishToGalleryModal({
       onPublished?.(res.plate);
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : "Publish failed.");
+      setTurnstileResetKey((k) => k + 1);
     } finally {
       setSubmitting(false);
     }
@@ -363,11 +369,15 @@ export function PublishToGalleryModal({
                 </button>
               </div>
 
+              {!authUser && (
+                <TurnstileChallenge onToken={setTurnstileToken} resetKey={turnstileResetKey} />
+              )}
+
               {errorMsg && <p className="text-[11px] text-(--skyra-danger-text)">{errorMsg}</p>}
 
               <button
                 type="button"
-                disabled={encoding || submitting || !assets || !consentAccepted || needsAuth || title.trim().length < 2}
+                disabled={encoding || submitting || !assets || !consentAccepted || needsAuth || needsTurnstile || title.trim().length < 2}
                 onClick={() => {
                   void handleSubmit();
                 }}

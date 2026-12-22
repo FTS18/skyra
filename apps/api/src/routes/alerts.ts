@@ -23,12 +23,26 @@ export interface AlertSubscriptionRecord {
   readonly endpoint?: string;
 }
 
+const PRIVATE_HOST_RE =
+  /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|0\.|\[?::1\]?|\[?fe80:|\[?fc|\[?fd)/i;
+
+function isSafePushEndpoint(raw: string): boolean {
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== "https:") return false;
+    if (PRIVATE_HOST_RE.test(parsed.hostname)) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 const subscribeSchema = z.object({
   latitudeDeg: z.number().min(-90).max(90),
   longitudeDeg: z.number().min(-180).max(180),
   minAltitudeDeg: z.number().min(5).max(85).default(15),
   noradIds: z.array(z.number().int().positive()).max(12).optional(),
-  endpoint: z.url().optional()
+  endpoint: z.url().refine(isSafePushEndpoint, "Push endpoint must be a public HTTPS URL").optional()
 });
 
 const upcomingQuerySchema = z.object({

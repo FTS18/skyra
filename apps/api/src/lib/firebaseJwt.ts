@@ -14,11 +14,13 @@ interface JwkRsaKey {
 
 interface JwksCache {
   readonly expiresAtMs: number;
+  readonly fetchedAtMs: number;
   readonly keys: ReadonlyMap<string, JwkRsaKey>;
 }
 
 const FIREBASE_JWKS_URL =
   "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com";
+const JWKS_FORCE_REFRESH_COOLDOWN_MS = 60_000;
 const decoder = new TextDecoder();
 
 let cachedJwks: JwksCache | null = null;
@@ -49,8 +51,11 @@ function parseJsonObject(bytes: Uint8Array): Record<string, unknown> | null {
   }
 }
 
-async function fetchFirebaseJwks(nowMs: number): Promise<ReadonlyMap<string, JwkRsaKey>> {
-  if (cachedJwks && cachedJwks.expiresAtMs > nowMs) {
+async function fetchFirebaseJwks(nowMs: number, forceRefresh = false): Promise<ReadonlyMap<string, JwkRsaKey>> {
+  if (!forceRefresh && cachedJwks && cachedJwks.expiresAtMs > nowMs) {
+    return cachedJwks.keys;
+  }
+  if (forceRefresh && cachedJwks && nowMs - cachedJwks.fetchedAtMs < JWKS_FORCE_REFRESH_COOLDOWN_MS) {
     return cachedJwks.keys;
   }
   const res = await fetch(FIREBASE_JWKS_URL, { signal: AbortSignal.timeout(8_000) });
@@ -67,7 +72,7 @@ async function fetchFirebaseJwks(nowMs: number): Promise<ReadonlyMap<string, Jwk
       map.set(k.kid, k);
     }
   }
-  cachedJwks = { expiresAtMs: nowMs + maxAgeSec * 1000, keys: map };
+  cachedJwks = { expiresAtMs: nowMs + maxAgeSec * 1000, fetchedAtMs: nowMs, keys: map };
   return map;
 }
 
@@ -116,7 +121,15 @@ export async function verifyFirebaseIdToken(
   } catch {
     return null;
   }
-  const jwk = keys.get(header["kid"]);
+  let jwk = keys.get(header["kid"]);
+  if (!jwk) {
+    try {
+      keys = await fetchFirebaseJwks(nowSec * 1000, true);
+      jwk = keys.get(header["kid"]);
+    } catch {
+      return null;
+    }
+  }
   if (!jwk?.n || !jwk.e) return null;
 
   try {

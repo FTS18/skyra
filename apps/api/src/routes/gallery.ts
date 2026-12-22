@@ -10,10 +10,13 @@ import {
   type PlateTransientEntry
 } from "../lib/galleryStore.ts";
 import {
+  deriveDomainSecret,
   sha256Hex,
   timingSafeEqualStr,
   verifyPublishTicket
 } from "../lib/publishTicket.ts";
+import { getTrustedClientIp } from "../lib/rateLimit.ts";
+import { verifyTurnstileToken } from "../lib/turnstile.ts";
 import {
   MAX_DISPLAY_WEBP_BYTES,
   MAX_THUMB_WEBP_BYTES,
@@ -22,6 +25,7 @@ import {
 
 const HEALPIX_ORDER = 5;
 const MAX_PUBLISH_BODY_BYTES = 1_150 * 1024;
+const MAX_REPORT_BODY_BYTES = 4 * 1024;
 const DAILY_ANON_PUBLISH_LIMIT = 5;
 const DAILY_AUTH_PUBLISH_LIMIT = 30;
 const DAILY_ANON_REPORT_LIMIT = 10;
@@ -40,6 +44,7 @@ const publishSchema = z.object({
   coarseRegion: z.string().trim().max(64).optional(),
   license: z.enum(["cc-by-4.0", "cc0"]).default("cc-by-4.0"),
   consentAccepted: z.literal(true),
+  turnstileToken: z.string().trim().min(1).max(2048).optional(),
   dsoTags: z.array(z.string().trim().min(1).max(32)).max(12).default([]),
   displayWebpBase64: z.string().min(20),
   thumbWebpBase64: z.string().min(20),
@@ -60,7 +65,8 @@ const publishSchema = z.object({
 
 const reportSchema = z.object({
   reason: z.enum(["nsfw", "copyright", "privacy_pii", "spam", "other"]),
-  details: z.string().trim().max(300).optional()
+  details: z.string().trim().max(300).optional(),
+  turnstileToken: z.string().trim().min(1).max(2048).optional()
 });
 
 const visibilitySchema = z.object({
@@ -84,14 +90,6 @@ function decodeBase64Bytes(input: string): Uint8Array | null {
   } catch {
     return null;
   }
-}
-
-function getClientIp(reqHeaders: Headers): string {
-  return (
-    reqHeaders.get("cf-connecting-ip") ??
-    reqHeaders.get("x-forwarded-for")?.split(",")[0]?.trim() ??
-    "local"
-  );
 }
 
 function sampleConeHealpixCells(raDeg: number, decDeg: number, radiusDeg: number): number[] {
@@ -137,17 +135,31 @@ function canViewPlate(
 export interface GalleryRouterOptions {
   readonly store: GalleryStore | null;
   readonly publishSecret?: string | undefined;
+  readonly hashSalt?: string | undefined;
+  readonly turnstileSecretKey?: string | undefined;
+  readonly edgeKey?: string | undefined;
   readonly moderatorKey?: string | undefined;
   readonly firebaseProjectId?: string | undefined;
   readonly r2PublicBaseUrl?: string | undefined;
   readonly verifyIdToken?: (token: string, projectId: string) => Promise<VerifiedFirebaseUser | null>;
+  readonly verifyTurnstile?: (token: string, secretKey: string, remoteIp?: string) => Promise<boolean>;
 }
 
 export function createGalleryRouter(options: GalleryRouterOptions): Hono {
   const router = new Hono();
-  const { store, publishSecret, moderatorKey, firebaseProjectId, r2PublicBaseUrl } = options;
+  const { store, publishSecret, hashSalt, turnstileSecretKey, edgeKey, moderatorKey, firebaseProjectId, r2PublicBaseUrl } = options;
   const verifyJwt = options.verifyIdToken ?? verifyFirebaseIdToken;
+  const verifyChallenge = options.verifyTurnstile ?? verifyTurnstileToken;
   const cleanR2Base = r2PublicBaseUrl?.trim().replace(/\/+$/, "");
+  let derivedHashSaltPromise: Promise<string> | null = null;
+  const resolveHashSalt = (): Promise<string> | null => {
+    if (hashSalt) return Promise.resolve(hashSalt);
+    if (!publishSecret) return null;
+    if (!derivedHashSaltPromise) {
+      derivedHashSaltPromise = deriveDomainSecret(publishSecret, "gallery-hash");
+    }
+    return derivedHashSaltPromise;
+  };
 
   const isModeratorRequest = (headers: Headers): boolean => {
     if (!moderatorKey) return false;
@@ -291,6 +303,17 @@ export function createGalleryRouter(options: GalleryRouterOptions): Hono {
     if (visibility !== "public" && !authUser) {
       return c.json({ ok: false, error: "Sign in required to save Private or Unlisted plates." }, 401);
     }
+    const clientIp = getTrustedClientIp(c.req.raw.headers, edgeKey);
+    if (!authUser && turnstileSecretKey) {
+      const challengeToken =
+        parsed.data.turnstileToken ?? c.req.header("x-turnstile-token")?.trim() ?? "";
+      const passed = challengeToken
+        ? await verifyChallenge(challengeToken, turnstileSecretKey, clientIp)
+        : false;
+      if (!passed) {
+        return c.json({ ok: false, error: "Bot verification failed. Please retry." }, 403);
+      }
+    }
 
     const verified = await verifyPublishTicket(parsed.data.publishTicket, publishSecret);
     if (!verified.ok) {
@@ -302,9 +325,10 @@ export function createGalleryRouter(options: GalleryRouterOptions): Hono {
 
     const nowMs = Date.now();
     const day = new Date(nowMs).toISOString().slice(0, 10);
+    const activeSalt = (await resolveHashSalt()) ?? publishSecret;
     const rateKey = authUser
       ? `${day}:user:${authUser.uid}`
-      : `${day}:${await sha256Hex(`${day}:${publishSecret}:${getClientIp(c.req.raw.headers)}`)}`;
+      : `${day}:${await sha256Hex(`${day}:${activeSalt}:${clientIp}`)}`;
     const maxPerDay = authUser ? DAILY_AUTH_PUBLISH_LIMIT : DAILY_ANON_PUBLISH_LIMIT;
     const allowed = await store.incrementRateLimit(rateKey, maxPerDay, nowMs);
     if (!allowed) {
@@ -471,9 +495,17 @@ export function createGalleryRouter(options: GalleryRouterOptions): Hono {
     if (!store || !publishSecret) {
       return c.json({ ok: false, error: "Gallery reporting is unavailable." }, 503);
     }
+    const cl = Number(c.req.header("content-length") ?? "0");
+    if (Number.isFinite(cl) && cl > MAX_REPORT_BODY_BYTES) {
+      return c.json({ ok: false, error: "Report payload exceeds size limit." }, 413);
+    }
     let body: unknown;
     try {
-      body = await c.req.json();
+      const raw = await c.req.text();
+      if (new TextEncoder().encode(raw).byteLength > MAX_REPORT_BODY_BYTES) {
+        return c.json({ ok: false, error: "Report payload exceeds size limit." }, 413);
+      }
+      body = JSON.parse(raw);
     } catch {
       return c.json({ ok: false, error: "Invalid JSON payload." }, 400);
     }
@@ -484,17 +516,28 @@ export function createGalleryRouter(options: GalleryRouterOptions): Hono {
     const nowMs = Date.now();
     const day = new Date(nowMs).toISOString().slice(0, 10);
     const authUser = await resolveAuthUser(c.req.raw.headers);
-    const clientIp = getClientIp(c.req.raw.headers);
+    const clientIp = getTrustedClientIp(c.req.raw.headers, edgeKey);
+    if (!authUser && turnstileSecretKey) {
+      const challengeToken =
+        parsed.data.turnstileToken ?? c.req.header("x-turnstile-token")?.trim() ?? "";
+      const passed = challengeToken
+        ? await verifyChallenge(challengeToken, turnstileSecretKey, clientIp)
+        : false;
+      if (!passed) {
+        return c.json({ ok: false, error: "Bot verification failed. Please retry." }, 403);
+      }
+    }
+    const activeSalt = (await resolveHashSalt()) ?? publishSecret;
     const reportLimitKey = authUser
       ? `report:${day}:u:${authUser.uid}`
-      : `report:${day}:ip:${await sha256Hex(`${day}:${publishSecret}:${clientIp}`)}`;
+      : `report:${day}:ip:${await sha256Hex(`${day}:${activeSalt}:${clientIp}`)}`;
     const maxReportsPerDay = authUser ? DAILY_AUTH_REPORT_LIMIT : DAILY_ANON_REPORT_LIMIT;
     if (!(await store.incrementRateLimit(reportLimitKey, maxReportsPerDay, nowMs))) {
       return c.json({ ok: false, error: "Daily report limit reached. Please try again tomorrow." }, 429);
     }
     // Persistent salted hash prevents one reporter from re-triggering auto-hide on consecutive days.
     const reporterSeed = authUser ? `uid:${authUser.uid}` : `ip:${clientIp}`;
-    const reporterHash = await sha256Hex(`${publishSecret}:report:${reporterSeed}`);
+    const reporterHash = await sha256Hex(`${activeSalt}:report:${reporterSeed}`);
     // Only signed-in reporters count toward automatic hiding; anonymous reports still queue for moderators.
     const hideThreshold = authUser ? REPORT_HIDE_THRESHOLD : 1_000_000;
     const result = await store.recordReport(
@@ -522,7 +565,8 @@ export function createGalleryRouter(options: GalleryRouterOptions): Hono {
     if (!(await store.incrementRateLimit(`like:${String(minuteBucket)}:u:${authUser.uid}`, MINUTE_LIKE_LIMIT, nowMs))) {
       return c.json({ ok: false, error: "Too many like requests; please slow down." }, 429);
     }
-    const voterHash = await sha256Hex(`${publishSecret}:like:uid:${authUser.uid}`);
+    const activeSalt = (await resolveHashSalt()) ?? publishSecret;
+    const voterHash = await sha256Hex(`${activeSalt}:like:uid:${authUser.uid}`);
     const result = await store.toggleLike(c.req.param("id"), voterHash, nowMs);
     if (!result) return c.json({ ok: false, error: "Plate not found." }, 404);
     return c.json({ ok: true, ...result });

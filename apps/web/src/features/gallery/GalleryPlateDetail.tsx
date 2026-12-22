@@ -8,6 +8,7 @@ import type {
 import { formatDecDms, formatRaHms } from "../matcher/matcherUtils.ts";
 import { AuthorAvatar } from "./GalleryFilterBar.tsx";
 import { GalleryNearbyPlatesStrip } from "./GalleryNearbyPlatesStrip.tsx";
+import { TurnstileChallenge } from "./TurnstileChallenge.tsx";
 import { VaultImage } from "./VaultImage.tsx";
 
 const REPORT_REASONS: readonly { readonly id: GalleryReportReason; readonly label: string }[] = [
@@ -21,6 +22,7 @@ const REPORT_REASONS: readonly { readonly id: GalleryReportReason; readonly labe
 export interface GalleryPlateDetailProps {
   readonly plate: GalleryPlateView;
   readonly isOwner: boolean;
+  readonly isAuthenticated?: boolean;
   readonly canDelete: boolean;
   readonly liked: boolean;
   readonly onBack: () => void;
@@ -28,7 +30,7 @@ export interface GalleryPlateDetailProps {
   readonly onFilterByAuthor: (authorName: string) => void;
   readonly onVisibilityChange: (plateId: string, vis: GalleryVisibility) => Promise<void>;
   readonly onToggleLike: (plate: GalleryPlateView) => Promise<void>;
-  readonly onReport: (plateId: string, reason: GalleryReportReason, details: string) => Promise<void>;
+  readonly onReport: (plateId: string, reason: GalleryReportReason, details: string, turnstileToken?: string | null) => Promise<void>;
   readonly onDelete: (plateId: string) => Promise<void>;
   readonly onCopyShareLink: (plate: GalleryPlateView) => void;
   readonly onAnalyze?: (plate: GalleryPlateView) => void;
@@ -39,6 +41,7 @@ export interface GalleryPlateDetailProps {
 export function GalleryPlateDetail({
   plate,
   isOwner,
+  isAuthenticated = false,
   canDelete,
   liked,
   onBack,
@@ -58,20 +61,27 @@ export function GalleryPlateDetail({
   const [reportReason, setReportReason] = useState<GalleryReportReason>("other");
   const [reportDetails, setReportDetails] = useState("");
   const [submittingReport, setSubmittingReport] = useState(false);
+  const [reportTurnstileToken, setReportTurnstileToken] = useState<string | null>(null);
+  const [reportTurnstileReset, setReportTurnstileReset] = useState(0);
 
   useEffect(() => {
     setConfirmingDelete(false);
     setReportOpen(false);
     setReportReason("other");
     setReportDetails("");
+    setReportTurnstileToken(null);
   }, [plate.id]);
 
   const submitReport = async () => {
+    if (!isAuthenticated && !reportTurnstileToken) return;
     setSubmittingReport(true);
     try {
-      await onReport(plate.id, reportReason, reportDetails);
+      await onReport(plate.id, reportReason, reportDetails, reportTurnstileToken);
       setReportOpen(false);
       setReportDetails("");
+      setReportTurnstileToken(null);
+    } catch {
+      setReportTurnstileReset((k) => k + 1);
     } finally {
       setSubmittingReport(false);
     }
@@ -256,6 +266,9 @@ export function GalleryPlateDetail({
               />
             </label>
           </div>
+          {!isAuthenticated && (
+            <TurnstileChallenge onToken={setReportTurnstileToken} resetKey={reportTurnstileReset} />
+          )}
           <div className="flex items-center justify-end gap-1.5">
             <button
               type="button"
@@ -268,7 +281,7 @@ export function GalleryPlateDetail({
             </button>
             <button
               type="button"
-              disabled={submittingReport}
+              disabled={submittingReport || (!isAuthenticated && !reportTurnstileToken)}
               onClick={() => {
                 void submitReport();
               }}

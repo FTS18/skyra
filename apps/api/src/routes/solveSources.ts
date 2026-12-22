@@ -11,6 +11,8 @@ const SOLVE_RATE_WINDOW_MS = 60_000;
 const MAX_SOLVES_PER_MIN = 10;
 const DEEP_RATE_WINDOW_MS = 5 * 60_000;
 const MAX_DEEP_SOLVES_PER_WINDOW = 5;
+const STATUS_RATE_WINDOW_MS = 60_000;
+const MAX_STATUS_PER_MIN = 30;
 
 const starBlobSchema = z.object({
   x: z.number(),
@@ -60,9 +62,15 @@ export function createSolveSourcesRouter(
   const router = new Hono();
   const solveBuckets = new Map<string, RateBucket>();
   const deepBuckets = new Map<string, RateBucket>();
+  const statusBuckets = new Map<string, RateBucket>();
   const cleanAzureBase = azureBaseUrl?.trim().replace(/\/+$/, "");
 
   router.get("/status", async (c) => {
+    const clientIp = getTrustedClientIp(c.req.raw.headers, solver ? edgeKey : undefined);
+    if (!consumeRateBucket(statusBuckets, clientIp, MAX_STATUS_PER_MIN, STATUS_RATE_WINDOW_MS, Date.now())) {
+      c.header("Retry-After", "60");
+      return c.json({ available: false, reason: "rate_limited" }, 429);
+    }
     if (solver) {
       c.header("Cache-Control", "no-store");
       return c.json(solver.getStatus());
