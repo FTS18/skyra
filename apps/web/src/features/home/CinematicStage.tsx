@@ -413,11 +413,11 @@ export function CinematicStage({
         </p>
         {totalViews !== null && totalViews > 0 && (
           <div
-            style={{ color: outroColor }}
+            style={{ color: outroColor, fontFamily: "'Dela Gothic One', sans-serif" }}
             aria-label={`${totalViews.toLocaleString("en-US")} unique visitors`}
-            className="pointer-events-none mt-5 inline-flex items-center gap-2 text-xs font-medium tracking-[0.08em] tabular-nums opacity-85 sm:text-sm"
+            className="pointer-events-none mt-6 inline-flex items-center gap-3 text-[clamp(1.35rem,3vw,2.25rem)] font-normal leading-none tracking-[0.04em] tabular-nums opacity-95"
           >
-            <Eye className="h-4 w-4 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+            <Eye className="h-[1.05em] w-[1.05em] shrink-0" strokeWidth={2} aria-hidden="true" />
             <span>{totalViews.toLocaleString("en-US")}</span>
           </div>
         )}

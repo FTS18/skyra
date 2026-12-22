@@ -173,7 +173,7 @@ void test("Gallery lifecycle: publish, replay block, list, atlas, report auto-hi
   assert.equal(mediaRes.status, 200);
   assert.equal(mediaRes.headers.get("content-type"), "image/webp");
 
-  // 4. Three distinct IP reports auto-hide plate
+  // 4. Anonymous IP reports are recorded without auto-hiding (only signed-in reporters auto-hide).
   for (const ip of ["2.2.2.2", "3.3.3.3", "4.4.4.4"]) {
     const r = await app.request(`http://localhost/api/gallery/${pubJson.plate.id}/report`, {
       method: "POST",
@@ -181,9 +181,11 @@ void test("Gallery lifecycle: publish, replay block, list, atlas, report auto-hi
       body: JSON.stringify({ reason: "spam" })
     });
     assert.equal(r.status, 200);
+    const reportJson = (await r.json()) as { readonly autoHidden?: boolean };
+    assert.equal(reportJson.autoHidden, false);
   }
-  const hiddenList = (await (await app.request("http://localhost/api/gallery")).json()) as { readonly items: readonly unknown[] };
-  assert.equal(hiddenList.items.length, 0);
+  const stillVisibleList = (await (await app.request("http://localhost/api/gallery")).json()) as { readonly items: readonly unknown[] };
+  assert.equal(stillVisibleList.items.length, 1);
 
   // 5. Wrong delete token rejected (403); valid token deletes (200)
   const badDel = await app.request(`http://localhost/api/gallery/${pubJson.plate.id}`, {
