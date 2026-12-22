@@ -60,7 +60,8 @@ export default {
       : null;
     const app = createApiApp(buildWorkerEnv(bindings), {
       galleryStore,
-      publicBucket: bindings.GALLERY_PUBLIC_R2 ?? null
+      publicBucket: bindings.GALLERY_PUBLIC_R2 ?? null,
+      db: bindings.GALLERY_DB ?? null
     });
     return app.fetch(request, bindings, ctx);
   },

@@ -120,11 +120,16 @@ export async function removeObservationEntry(id: string): Promise<ObservationEnt
   }
 }
 
+function escapeCsvCell(value: string): string {
+  const formulaSafe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+  return `"${formulaSafe.replace(/"/g, '""')}"`;
+}
+
 export function buildObservationsCsv(entries: readonly ObservationEntry[]): string {
   const header = "Name,Kind,RA_Hours,Dec_Deg,Magnitude,Moon_Sep_Deg,Saved_ISO,Notes";
   const rows = entries.map((e) => {
-    const safeName = `"${e.name.replace(/"/g, '""')}"`;
-    const safeNote = `"${e.note.replace(/"/g, '""')}"`;
+    const safeName = escapeCsvCell(e.name);
+    const safeNote = escapeCsvCell(e.note);
     const moonSep = e.moonSeparationDeg !== undefined ? e.moonSeparationDeg.toFixed(1) : "";
     return [
       safeName,

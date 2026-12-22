@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CinematicStage } from "./CinematicStage.tsx";
 import { buildReelScenes } from "./homeReelConfig.ts";
 import { useHomeFonts } from "./useHomeFonts.ts";
+import { useSiteViews } from "./useSiteViews.ts";
 
 export interface HomePageProps {
   readonly onNavigateToSky: (targetUrl?: string) => void;
@@ -9,6 +10,7 @@ export interface HomePageProps {
 
 export function HomePage({ onNavigateToSky }: HomePageProps) {
   useHomeFonts();
+  const totalViews = useSiteViews();
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const progressRef = useRef(0);
@@ -150,6 +152,7 @@ export function HomePage({ onNavigateToSky }: HomePageProps) {
           pointerRef={pointerRef}
           showTitle={showTitle}
           showOutro={showOutro}
+          totalViews={totalViews}
           onUnlockScroll={handleUnlockScroll}
           onOpenSky={handleOpenSky}
         />

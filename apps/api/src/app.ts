@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import type { CloudSolverService } from "./lib/cloudSolver.ts";
-import type { R2BucketLike } from "./lib/d1GalleryStore.ts";
+import type { D1DatabaseLike, R2BucketLike } from "./lib/d1GalleryStore.ts";
 import type { ApiEnv } from "./lib/env.ts";
 import type { GalleryStore } from "./lib/galleryStore.ts";
 import { createAlertsRouter } from "./routes/alerts.ts";
@@ -11,6 +11,7 @@ import { createMediaRouter } from "./routes/media.ts";
 import { createSolveSourcesRouter } from "./routes/solveSources.ts";
 import { createSpaceWeatherRouter } from "./routes/spaceWeather.ts";
 import { createTleRouter } from "./routes/tle.ts";
+import { createViewsRouter } from "./routes/views.ts";
 import { createWeatherRouter } from "./routes/weather.ts";
 import { createWikiRouter } from "./routes/wiki.ts";
 
@@ -18,6 +19,7 @@ export interface ApiAppOptions {
   readonly cloudSolver?: CloudSolverService | null;
   readonly galleryStore?: GalleryStore | null;
   readonly publicBucket?: R2BucketLike | null;
+  readonly db?: D1DatabaseLike | null;
 }
 
 const ALLOWED_EXACT_ORIGINS = new Set([
@@ -89,6 +91,13 @@ export function createApiApp(env: ApiEnv, options: ApiAppOptions = {}): Hono {
       env.AZURE_SOLVER_BASE_URL,
       options.galleryStore ?? null
     )
+  );
+  app.route(
+    "/api/views",
+    createViewsRouter({
+      db: options.db ?? null,
+      saltSecret: env.SKYRA_PUBLISH_SECRET
+    })
   );
   app.route(
     "/api/media",

@@ -109,6 +109,10 @@ export function parseFitsBuffer(buffer: ArrayBuffer): ParsedFitsImage {
   const bscale = parseFitsKeywordFloat(keywords, ["BSCALE"]) ?? 1;
   const bzero = parseFitsKeywordFloat(keywords, ["BZERO"]) ?? 0;
 
+  if (![8, 16, 32, -32, -64].includes(bitpix) || width * height > 100_000_000) {
+    throw new Error("Unsupported FITS format or image too large.");
+  }
+
   if (width < 16 || height < 16 || naxis < 2 || (planes !== 1 && planes !== 3)) {
     throw new Error("Unsupported FITS dimensions (expected 2D mono or 3-plane RGB image).");
   }

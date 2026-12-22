@@ -350,7 +350,7 @@ export function createGalleryRouter(options: GalleryRouterOptions): Hono {
       ticketJti: t.jti,
       deleteTokenHash,
       ownerId: authUser?.uid ?? null,
-      ownerName: authUser?.name ?? (authUser?.email ? authUser.email.split("@")[0] ?? null : null),
+      ownerName: authUser?.name?.trim() || "Anonymous",
       shareToken,
       visibility,
       status: "live",
@@ -445,6 +445,9 @@ export function createGalleryRouter(options: GalleryRouterOptions): Hono {
     if (!plate || plate.ownerId !== authUser.uid) {
       return c.json({ ok: false, error: "Not authorized to edit this plate." }, 403);
     }
+    if (plate.status !== "live") {
+      return c.json({ ok: false, error: "Plate is under moderation." }, 403);
+    }
     let body: unknown;
     try {
       body = await c.req.json();
@@ -492,12 +495,14 @@ export function createGalleryRouter(options: GalleryRouterOptions): Hono {
     // Persistent salted hash prevents one reporter from re-triggering auto-hide on consecutive days.
     const reporterSeed = authUser ? `uid:${authUser.uid}` : `ip:${clientIp}`;
     const reporterHash = await sha256Hex(`${publishSecret}:report:${reporterSeed}`);
+    // Only signed-in reporters count toward automatic hiding; anonymous reports still queue for moderators.
+    const hideThreshold = authUser ? REPORT_HIDE_THRESHOLD : 1_000_000;
     const result = await store.recordReport(
       c.req.param("id"),
       parsed.data.reason,
       parsed.data.details ?? null,
       reporterHash,
-      REPORT_HIDE_THRESHOLD,
+      hideThreshold,
       nowMs
     );
     if (!result) return c.json({ ok: false, error: "Plate not found." }, 404);

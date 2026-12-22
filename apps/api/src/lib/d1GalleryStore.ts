@@ -249,19 +249,17 @@ export class D1GalleryStore implements GalleryStore {
   }
 
   async incrementRateLimit(bucketKey: string, maxPerWindow: number, nowMs: number): Promise<boolean> {
-    const row = (await this.db
-      .prepare("SELECT count FROM upload_rate_limits WHERE bucket_key = ? LIMIT 1")
-      .bind(bucketKey)
-      .first()) as { readonly count?: number } | null;
-    const current = row?.count ?? 0;
-    if (current >= maxPerWindow) return false;
-    await this.db
+    if (maxPerWindow <= 0) return false;
+    // Single atomic upsert avoids read-then-write races under concurrent requests.
+    const res = await this.db
       .prepare(
-        "INSERT INTO upload_rate_limits (bucket_key, count, updated_at) VALUES (?, 1, ?) ON CONFLICT(bucket_key) DO UPDATE SET count = count + 1, updated_at = excluded.updated_at"
+        "INSERT INTO upload_rate_limits (bucket_key, count, updated_at) VALUES (?, 1, ?) " +
+          "ON CONFLICT(bucket_key) DO UPDATE SET count = count + 1, updated_at = excluded.updated_at " +
+          "WHERE count < ?"
       )
-      .bind(bucketKey, nowMs)
+      .bind(bucketKey, nowMs, maxPerWindow)
       .run();
-    return true;
+    return Boolean(res.meta?.changes && res.meta.changes > 0);
   }
 
   async createPlate(input: GalleryCreateInput): Promise<void> {

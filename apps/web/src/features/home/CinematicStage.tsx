@@ -1,3 +1,4 @@
+import { Eye } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { ProtectedImage } from "../../components/ProtectedImage.tsx";
 import { EnterMayflyButton } from "./EnterMayflyButton.tsx";
@@ -50,6 +51,7 @@ export interface CinematicStageProps {
   readonly pointerRef: React.RefObject<{ x: number; y: number }>;
   readonly showTitle: boolean;
   readonly showOutro: boolean;
+  readonly totalViews?: number | null;
   readonly onUnlockScroll: () => void;
   readonly onOpenSky: () => void;
 }
@@ -75,6 +77,7 @@ export function CinematicStage({
   pointerRef,
   showTitle,
   showOutro,
+  totalViews = null,
   onUnlockScroll,
   onOpenSky
 }: CinematicStageProps) {
@@ -408,6 +411,16 @@ export function CinematicStage({
         >
           see you up there
         </p>
+        {totalViews !== null && totalViews > 0 && (
+          <div
+            style={{ color: outroColor }}
+            aria-label={`${totalViews.toLocaleString("en-US")} unique visitors`}
+            className="pointer-events-none mt-5 inline-flex items-center gap-2 text-xs font-medium tracking-[0.08em] tabular-nums opacity-85 sm:text-sm"
+          >
+            <Eye className="h-4 w-4 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+            <span>{totalViews.toLocaleString("en-US")}</span>
+          </div>
+        )}
       </div>
     </div>
   );
