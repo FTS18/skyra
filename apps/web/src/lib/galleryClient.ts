@@ -135,6 +135,18 @@ export function removeGalleryDeleteToken(plateId: string): void {
   }
 }
 
+async function readApiErrorMessage(res: Response, fallback: string): Promise<string> {
+  try {
+    const err = (await res.json()) as { readonly error?: string };
+    if (typeof err.error === "string" && err.error.trim().length > 0) {
+      return err.error;
+    }
+  } catch {
+    // Preserve HTTP status fallback when body is not JSON.
+  }
+  return fallback;
+}
+
 export async function fetchGalleryFeed(params: {
   readonly limit?: number;
   readonly offset?: number;
@@ -151,7 +163,9 @@ export async function fetchGalleryFeed(params: {
   const res = await fetchWithGalleryFallback(`/api/gallery?${qs.toString()}`, {
     signal: AbortSignal.timeout(10_000)
   });
-  if (!res.ok) throw new Error(`Gallery fetch failed (${String(res.status)}).`);
+  if (!res.ok) {
+    throw new Error(await readApiErrorMessage(res, `Gallery fetch failed (${String(res.status)}).`));
+  }
   return (await res.json()) as {
     readonly available: boolean;
     readonly items: readonly GalleryPlateView[];
@@ -173,7 +187,9 @@ export async function fetchGalleryAtlas(params: {
   const res = await fetchWithGalleryFallback(`/api/gallery/atlas?${qs.toString()}`, {
     signal: params.signal ?? AbortSignal.timeout(10_000)
   });
-  if (!res.ok) throw new Error(`Atlas fetch failed (${String(res.status)}).`);
+  if (!res.ok) {
+    throw new Error(await readApiErrorMessage(res, `Atlas fetch failed (${String(res.status)}).`));
+  }
   return (await res.json()) as {
     readonly available: boolean;
     readonly items: readonly GalleryPlateView[];
@@ -206,7 +222,9 @@ export async function fetchVaultPlates(): Promise<{
     headers: { Authorization: `Bearer ${token}` },
     signal: AbortSignal.timeout(10_000)
   });
-  if (!res.ok) throw new Error(`Vault fetch failed (${String(res.status)}).`);
+  if (!res.ok) {
+    throw new Error(await readApiErrorMessage(res, `Vault fetch failed (${String(res.status)}).`));
+  }
   return (await res.json()) as {
     readonly items: readonly GalleryPlateView[];
     readonly hasMore: boolean;
@@ -282,7 +300,9 @@ export async function reportGalleryPlate(
     }),
     signal: AbortSignal.timeout(10_000)
   });
-  if (!res.ok) throw new Error(`Report failed (${String(res.status)}).`);
+  if (!res.ok) {
+    throw new Error(await readApiErrorMessage(res, `Report failed (${String(res.status)}).`));
+  }
   return (await res.json()) as { readonly accepted: boolean; readonly autoHidden: boolean };
 }
 
@@ -296,14 +316,7 @@ export async function toggleGalleryPlateLike(
     signal: AbortSignal.timeout(10_000)
   });
   if (!res.ok) {
-    let msg = `Like toggle failed (${String(res.status)}).`;
-    try {
-      const err = (await res.json()) as { readonly error?: string };
-      if (err.error) msg = err.error;
-    } catch {
-      // Preserve HTTP status fallback.
-    }
-    throw new Error(msg);
+    throw new Error(await readApiErrorMessage(res, `Like toggle failed (${String(res.status)}).`));
   }
   return (await res.json()) as { readonly liked: boolean; readonly likesCount: number };
 }
@@ -319,14 +332,7 @@ export async function deleteGalleryPlate(plateId: string, deleteToken?: string |
     signal: AbortSignal.timeout(10_000)
   });
   if (!res.ok) {
-    let msg = `Delete failed (${String(res.status)}).`;
-    try {
-      const err = (await res.json()) as { readonly error?: string };
-      if (err.error) msg = err.error;
-    } catch {
-      // Preserve HTTP status fallback.
-    }
-    throw new Error(msg);
+    throw new Error(await readApiErrorMessage(res, `Delete failed (${String(res.status)}).`));
   }
   removeGalleryDeleteToken(plateId);
 }

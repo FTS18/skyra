@@ -35,17 +35,25 @@ import {
   X,
   ZoomIn
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { buildSyncedOpticsFraming } from "../features/matcher/matcherUtils.ts";
-import { LiveAtlasStrip } from "../features/gallery/LiveAtlasStrip.tsx";
-import { SkyPhotoMatcherModal } from "../features/matcher/SkyPhotoMatcherModal.tsx";
 import {
   deleteSolveHistoryEntry,
   loadSolveHistory,
   saveSolveToHistory,
   type SolveHistoryEntry
 } from "../features/matcher/solveHistory.ts";
-import { AstroPlannerPanel, type UnifiedPlannerTab } from "../features/planner/AstroPlannerPanel.tsx";
+import type { UnifiedPlannerTab } from "../features/planner/AstroPlannerPanel.tsx";
+
+const LiveAtlasStrip = lazy(() =>
+  import("../features/gallery/LiveAtlasStrip.tsx").then((m) => ({ default: m.LiveAtlasStrip }))
+);
+const SkyPhotoMatcherModal = lazy(() =>
+  import("../features/matcher/SkyPhotoMatcherModal.tsx").then((m) => ({ default: m.SkyPhotoMatcherModal }))
+);
+const AstroPlannerPanel = lazy(() =>
+  import("../features/planner/AstroPlannerPanel.tsx").then((m) => ({ default: m.AstroPlannerPanel }))
+);
 import type { TonightHighlightItem } from "../features/planner/TonightHighlightsSection.tsx";
 import type { PassAlertsMode } from "../features/planner/PlannerWorkspaceContent.tsx";
 import { selectTonightHighlights, type ObservingEquipment } from "../features/planner/tonightHighlights.ts";
@@ -1241,7 +1249,9 @@ export function App() {
     setMatcherOpen(true);
     void fetchGalleryPlateById(sharedPlateId, sharedToken)
       .then((plate) => {
-        void plateSolver.openGalleryPlate(plate);
+        void plateSolver.openGalleryPlate(plate).catch((err: unknown) => {
+          showToast(err instanceof Error ? err.message : "Could not open shared plate");
+        });
         showToast(`Loaded shared plate "${plate.title}"`);
       })
       .catch((err: unknown) => {
@@ -1878,15 +1888,17 @@ export function App() {
                 : "pointer-events-none sm:opacity-0"
             }`}
           >
-            <AstroPlannerPanel
-              {...sharedWorkspaceProps}
-              activeTab={dockPlannerTab}
-              skyOptions={sharedOverlayControlsProps}
-              onChangeTab={setDockPlannerTab}
-              onClose={() => {
-                setPlannerOpen(false);
-              }}
-            />
+            <Suspense fallback={null}>
+              <AstroPlannerPanel
+                {...sharedWorkspaceProps}
+                activeTab={dockPlannerTab}
+                skyOptions={sharedOverlayControlsProps}
+                onChangeTab={setDockPlannerTab}
+                onClose={() => {
+                  setPlannerOpen(false);
+                }}
+              />
+            </Suspense>
           </div>
         </div>
       )}
@@ -1932,35 +1944,37 @@ export function App() {
 
         {!plannerOpen && !displaySelection && communityAtlas.enabled && viewMode === "sky" && (
           <div className="mb-2 flex justify-start">
-            <LiveAtlasStrip
-              plates={communityAtlas.plates}
-              inViewCount={communityAtlas.inViewCount}
-              loading={communityAtlas.loading}
-              error={communityAtlas.error}
-              highlightedId={communityAtlas.highlightedId}
-              projectedId={communityAtlas.projectedPlateId}
-              onHoverPlate={communityAtlas.setHighlightedId}
-              onFlyTo={(unitEq, fovDeg) => {
-                setViewModeState("sky");
-                prepareCameraMove();
-                flyToUnitEquatorial(unitEq, fovDeg);
-              }}
-              onProjectPlate={(plate) => {
-                setViewModeState("sky");
-                prepareCameraMove();
-                void communityAtlas.projectPlateOnSky(plate);
-              }}
-              onAnalyzePlate={(plate) => {
-                setMatcherOpen(true);
-                void plateSolver.openGalleryPlate(plate);
-              }}
-              onOpenGallery={() => {
-                setOpenGalleryTrigger((n) => n + 1);
-                setMatcherOpen(true);
-              }}
-              onRefresh={communityAtlas.refreshAtlas}
-              onClose={communityAtlas.toggleAtlas}
-            />
+            <Suspense fallback={null}>
+              <LiveAtlasStrip
+                plates={communityAtlas.plates}
+                inViewCount={communityAtlas.inViewCount}
+                loading={communityAtlas.loading}
+                error={communityAtlas.error}
+                highlightedId={communityAtlas.highlightedId}
+                projectedId={communityAtlas.projectedPlateId}
+                onHoverPlate={communityAtlas.setHighlightedId}
+                onFlyTo={(unitEq, fovDeg) => {
+                  setViewModeState("sky");
+                  prepareCameraMove();
+                  flyToUnitEquatorial(unitEq, fovDeg);
+                }}
+                onProjectPlate={(plate) => {
+                  setViewModeState("sky");
+                  prepareCameraMove();
+                  void communityAtlas.projectPlateOnSky(plate);
+                }}
+                onAnalyzePlate={(plate) => {
+                  setMatcherOpen(true);
+                  void plateSolver.openGalleryPlate(plate);
+                }}
+                onOpenGallery={() => {
+                  setOpenGalleryTrigger((n) => n + 1);
+                  setMatcherOpen(true);
+                }}
+                onRefresh={communityAtlas.refreshAtlas}
+                onClose={communityAtlas.toggleAtlas}
+              />
+            </Suspense>
           </div>
         )}
 
@@ -2082,8 +2096,10 @@ export function App() {
           onChangeDesktopLayout={handleChangeDesktopLayout}
         />
       )}
-      <SkyPhotoMatcherModal
-        open={matcherOpen}
+      {matcherOpen && (
+        <Suspense fallback={null}>
+          <SkyPhotoMatcherModal
+            open={matcherOpen}
         indexReady={plateSolver.indexReady}
         indexQuadCount={plateSolver.indexQuadCount}
         indexSource={plateSolver.indexSource}
@@ -2119,7 +2135,7 @@ export function App() {
         solution={plateSolver.solution}
         annotations={plateSolver.annotations}
         constellations={matcherConstellations}
-        dsos={matcherOpen ? getPlateSolverDsos() : []}
+            dsos={getPlateSolverDsos()}
         errorMessage={plateSolver.errorMessage}
         overlayActive={photoOverlayActive}
         footprintActive={photoFootprintActive}
@@ -2163,9 +2179,11 @@ export function App() {
           void plateSolver.openGalleryPlate(plate);
         }}
         onDeleteHistoryEntry={handleDeleteHistoryEntry}
-        onClearPhoto={handleClearSolvedPhoto}
-        onPacksChanged={plateSolver.invalidateExternalPacks}
-      />
+            onClearPhoto={handleClearSolvedPhoto}
+            onPacksChanged={plateSolver.invalidateExternalPacks}
+          />
+        </Suspense>
+      )}
       <GlobalTooltipLayer />
       <AngularRulerOverlay
         active={rulerActive}

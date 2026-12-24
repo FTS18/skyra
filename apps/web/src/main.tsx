@@ -9,6 +9,16 @@ const HomePage = lazy(() =>
   import("./features/home/HomePage.tsx").then((m) => ({ default: m.HomePage }))
 );
 
+function normalizeSpaTrailingSlash(): void {
+  const { pathname, search, hash } = window.location;
+  if (/^\/(sky|home|app)\/+$/i.test(pathname)) {
+    const clean = pathname.replace(/\/+$/, "");
+    window.history.replaceState({}, "", `${clean}${search}${hash}`);
+  }
+}
+
+normalizeSpaTrailingSlash();
+
 const SKY_QUERY_PARAMS = ["plate", "shared", "ra", "dec", "target", "fov", "time", "lat", "lon"];
 
 function isInstalledAppOrNative(): boolean {
