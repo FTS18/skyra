@@ -15,7 +15,7 @@
     "data:compile": "pnpm --filter @skyra/data-pipeline compile"
   },
   "devDependencies": {
-    "turbo": "^2.5.4",
+    "turbo": "^2.11.17",
     "typescript": "^5.8.3"
   }
 }
