@@ -39,6 +39,11 @@ const DIRECT_WIKI_MAP: Readonly<Record<string, readonly string[]>> = {
   "VdB 23": ["Merope_Nebula", "Pleiades"],
   "NGC 1435": ["Merope_Nebula", "NGC_1435"],
   "NGC 1432": ["Maia_Nebula", "Pleiades"],
+  "NGC 6992": ["Veil_Nebula"],
+  "NGC 6992 (Eastern Veil)": ["Veil_Nebula"],
+  "NGC 6995": ["Veil_Nebula"],
+  "NGC 6995 (Eastern Veil)": ["Veil_Nebula"],
+  "NGC 6960": ["Veil_Nebula"],
   "Ced 19o": ["Pleiades"],
   "Ced 19p": ["Pleiades"],
   Cih: ["Gamma_Cassiopeiae"],
@@ -112,8 +117,9 @@ export function buildWikiSearchCandidates(query: WikiLookupQuery): readonly stri
     if (parenMatch?.[1]) {
       const commonSlug = parenMatch[1].trim().replace(/\s+/g, "_");
       if (commonSlug.length >= 3) candidates.push(commonSlug);
+    } else {
+      candidates.push(stripCatalogZeroPadding(trimmed).replace(/\s+/g, "_"));
     }
-    candidates.push(stripCatalogZeroPadding(trimmed).replace(/\s+/g, "_"));
   } else if (query.kind === "star") {
     const isRawHip = /^HIP\s+\d+$/i.test(trimmed);
     if (!isRawHip) {

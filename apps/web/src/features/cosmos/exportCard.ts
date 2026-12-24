@@ -111,7 +111,7 @@ export async function exportSplitComparePng(params: {
   try {
     const [imgA, imgB] = await Promise.all([loadCorsImage(params.urlA), loadCorsImage(params.urlB)]);
     const size = 1024;
-    const footerH = 88;
+    const footerH = 96;
     const canvas = document.createElement("canvas");
     canvas.width = size;
     canvas.height = size + footerH;
@@ -130,35 +130,35 @@ export async function exportSplitComparePng(params: {
     ctx.drawImage(imgA, 0, 0, size, size);
     ctx.restore();
 
-    ctx.strokeStyle = "rgba(248, 250, 252, 0.85)";
+    ctx.strokeStyle = "rgba(248, 250, 252, 0.92)";
     ctx.lineWidth = 3;
     ctx.beginPath();
     ctx.moveTo(splitX, 0);
     ctx.lineTo(splitX, size);
     ctx.stroke();
 
-    ctx.fillStyle = "rgba(7, 12, 24, 0.72)";
-    ctx.fillRect(16, 16, 220, 38);
-    ctx.fillRect(size - 236, 16, 220, 38);
+    ctx.fillStyle = "rgba(7, 12, 24, 0.85)";
+    ctx.fillRect(16, 16, 220, 40);
+    ctx.fillRect(size - 236, 16, 220, 40);
     ctx.fillStyle = "#f8fafc";
-    ctx.font = "600 18px Inter, system-ui, sans-serif";
-    ctx.fillText(params.labelA, 28, 41);
+    ctx.font = "600 19px Inter, system-ui, sans-serif";
+    ctx.fillText(params.labelA, 28, 43);
     ctx.textAlign = "right";
-    ctx.fillText(params.labelB, size - 28, 41);
+    ctx.fillText(params.labelB, size - 28, 43);
     ctx.textAlign = "left";
 
     ctx.fillStyle = "#070c18";
     ctx.fillRect(0, size, size, footerH);
     ctx.fillStyle = "#f8fafc";
-    ctx.font = "600 26px Inter, system-ui, sans-serif";
-    ctx.fillText(params.title, 28, size + 42);
-    ctx.fillStyle = "#b4c3d8";
-    ctx.font = "400 16px Inter, system-ui, sans-serif";
-    ctx.fillText(`${params.labelA} vs ${params.labelB} · WCS-aligned`, 28, size + 68);
+    ctx.font = "600 28px Inter, system-ui, sans-serif";
+    ctx.fillText(params.title, 28, size + 40);
+    ctx.fillStyle = "#e2e8f0";
+    ctx.font = "500 20px Inter, system-ui, sans-serif";
+    ctx.fillText(`${params.labelA} vs ${params.labelB} · WCS-aligned`, 28, size + 72);
     ctx.fillStyle = "#7dd3fc";
-    ctx.font = "600 18px Inter, system-ui, sans-serif";
+    ctx.font = "600 20px Inter, system-ui, sans-serif";
     ctx.textAlign = "right";
-    ctx.fillText("SKYRA", size - 28, size + 52);
+    ctx.fillText("SKYRA", size - 28, size + 56);
 
     const blob = await new Promise<Blob | null>((resolve) => {
       canvas.toBlob(resolve, "image/png");

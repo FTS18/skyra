@@ -15,20 +15,9 @@ import {
 import type { PhotoOverlayRenderOptions } from "@skyra/sky-engine";
 import { HudButton, HudPanel } from "@skyra/ui";
 import {
-  Activity,
-  Ban,
   Camera,
-  CircleDot,
-  Compass,
-  Contrast,
-  Files,
-  GitCompareArrows,
-  Globe,
-  Grid,
-  Hexagon,
   ScanSearch,
   Sparkles,
-  Star,
   Upload,
   X
 } from "lucide-react";
@@ -44,6 +33,8 @@ import { fetchGalleryAtlas } from "../../lib/galleryClient.ts";
 import { GalleryModal } from "../gallery/GalleryModal.tsx";
 import { PublishToGalleryModal } from "../gallery/PublishToGalleryModal.tsx";
 import { SurveyComparePanel } from "../cosmos/SurveyComparePanel.tsx";
+import { MatcherHeaderActions } from "./MatcherHeaderActions.tsx";
+import { MatcherOverlayBar } from "./MatcherOverlayBar.tsx";
 import { BatchSolveModal } from "./BatchSolveModal.tsx";
 import { CatalogBlinkModal } from "./CatalogBlinkPanel.tsx";
 import type { AnnotationLayerVisibility } from "./drawPhotoAnnotations.ts";
@@ -249,9 +240,11 @@ export function SkyPhotoMatcherModal(props: SkyPhotoMatcherModalProps) {
   const [nearbyError, setNearbyError] = useState<string | null>(null);
   const [nearbyNonce, setNearbyNonce] = useState(0);
   const [surveyCompareActive, setSurveyCompareActive] = useState(false);
+  const [activeTransientIdx, setActiveTransientIdx] = useState<number | null>(null);
 
   useEffect(() => {
     setSurveyCompareActive(false);
+    setActiveTransientIdx(null);
   }, [previewUrl, solution]);
 
   useEffect(() => {
@@ -398,23 +391,28 @@ export function SkyPhotoMatcherModal(props: SkyPhotoMatcherModalProps) {
                 </span>
                 <span className="hidden sm:inline" aria-hidden="true">·</span>
                 <span className="truncate tabular-nums">
-                  {status === "solved" && solution
-                    ? `${formatIndexSourceLabel(solution.indexSource ?? indexSource)} KD-tree${indexQuadCount ? ` · ${indexQuadCount.toLocaleString()} quads` : ""}`
-                    : status === "unmatched"
-                      ? bestNearMissSource && bestNearMissScore !== null && bestNearMissScore > 0
-                        ? `Best near-miss: ${formatIndexSourceLabel(bestNearMissSource)} (score ${String(Math.round(bestNearMissScore))})`
-                        : attemptedPacksCount > 1
-                          ? `Checked ${String(attemptedPacksCount)} KD-tree packs`
-                          : solveMode === "online" && hasCloudSolverConfigured()
-                            ? "0.14°–80° · 0 MB downloads"
-                            : indexReady && indexQuadCount
-                              ? `${formatIndexSourceLabel(indexSource)} KD-tree · ${indexQuadCount.toLocaleString()} quads`
-                              : "Pre-built KD-tree index"
-                      : solveMode === "online" && hasCloudSolverConfigured()
-                        ? "0.14°–80° · 0 MB downloads"
-                        : indexReady && indexQuadCount
-                          ? `${formatIndexSourceLabel(indexSource)} KD-tree · ${indexQuadCount.toLocaleString()} quads`
-                          : "Pre-built KD-tree index"}
+                  {status === "solved" && solution ? (
+                    <>
+                      {formatIndexSourceLabel(solution.indexSource ?? indexSource)} KD-tree
+                      {indexQuadCount ? (
+                        <span className="hidden sm:inline"> · {indexQuadCount.toLocaleString()} quads</span>
+                      ) : null}
+                    </>
+                  ) : status === "unmatched"
+                    ? bestNearMissSource && bestNearMissScore !== null && bestNearMissScore > 0
+                      ? `Best near-miss: ${formatIndexSourceLabel(bestNearMissSource)} (score ${String(Math.round(bestNearMissScore))})`
+                      : attemptedPacksCount > 1
+                        ? `Checked ${String(attemptedPacksCount)} KD-tree packs`
+                        : solveMode === "online" && hasCloudSolverConfigured()
+                          ? "0.14°–80° · 0 MB downloads"
+                          : indexReady && indexQuadCount
+                            ? `${formatIndexSourceLabel(indexSource)} KD-tree · ${indexQuadCount.toLocaleString()} quads`
+                            : "Pre-built KD-tree index"
+                    : solveMode === "online" && hasCloudSolverConfigured()
+                      ? "0.14°–80° · 0 MB downloads"
+                      : indexReady && indexQuadCount
+                        ? `${formatIndexSourceLabel(indexSource)} KD-tree · ${indexQuadCount.toLocaleString()} quads`
+                        : "Pre-built KD-tree index"}
                 </span>
               </div>
             </div>
@@ -424,91 +422,48 @@ export function SkyPhotoMatcherModal(props: SkyPhotoMatcherModalProps) {
             type="button"
             onClick={onClose}
             aria-label="Close Sky Plate Solver"
-            className="skyra-touch-btn order-2 shrink-0 rounded-lg p-1.5 text-(--skyra-text-muted) transition-colors hover:bg-(--skyra-surface-hover) hover:text-(--skyra-text-primary) focus-visible:outline-2 focus-visible:outline-(--skyra-focus-ring) lg:order-3 lg:ml-1"
+            className="skyra-touch-btn order-2 shrink-0 rounded-lg border-l border-(--skyra-border)/70 pl-2.5 pr-1.5 py-1.5 text-(--skyra-text-muted) transition-colors hover:bg-(--skyra-surface-hover) hover:text-(--skyra-text-primary) focus-visible:outline-2 focus-visible:outline-(--skyra-focus-ring) lg:order-3 lg:ml-2"
           >
             <X size={16} strokeWidth={1.6} aria-hidden="true" />
           </button>
 
-          <div className="skyra-scroll-x order-3 flex w-full items-center gap-1.5 overflow-x-auto pb-0.5 lg:order-2 lg:w-auto lg:overflow-visible lg:pb-0">
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/*,.fit,.fits,.fts,.dng,.tif,.tiff,.heic,.avif,.webp,.csv,.json,.tsv"
-              className="hidden"
-              onChange={(e) => {
-                handleFiles(e.target.files);
-                e.target.value = "";
-              }}
-            />
-            <HudButton
-              variant="ghost"
-              onClick={() => {
-                fileInputRef.current?.click();
-              }}
-              data-tip="Upload a sky photo, FITS frame, or pre-extracted (x, y, flux) CSV/JSON source list"
-              className="shrink-0 whitespace-nowrap gap-1.5 rounded-lg px-2.5 py-1.5 text-xs"
-            >
-              <Upload size={13} strokeWidth={1.5} aria-hidden="true" />
-              {previewUrl ? "New Photo" : "Upload Photo"}
-            </HudButton>
-            <HudButton
-              variant="ghost"
-              onClick={() => {
-                setBatchOpen(true);
-              }}
-              data-tip="Batch auto-tag multiple unlabeled FITS/JPEG frames with WCS headers"
-              className="shrink-0 whitespace-nowrap gap-1 rounded-lg px-2 py-1.5 text-xs"
-            >
-              <Files size={13} strokeWidth={1.5} aria-hidden="true" />
-              Batch
-            </HudButton>
-            <HudButton
-              variant="ghost"
-              onClick={() => {
-                setGalleryBlinkPool(null);
-                setInitialBlinkPlateAId(null);
-                setInitialBlinkPlateId(null);
-                setBlinkOpen(true);
-              }}
-              data-tip="Compare unmatched detections across 2 solved frames in RA/Dec"
-              className="shrink-0 whitespace-nowrap gap-1 rounded-lg px-2 py-1.5 text-xs"
-            >
-              <GitCompareArrows size={13} strokeWidth={1.5} aria-hidden="true" />
-              Blink
-            </HudButton>
-            <HudButton
-              variant="ghost"
-              onClick={() => {
-                setGalleryOpen(true);
-              }}
-              data-tip="Browse verified opt-in community plates in Skyra Gallery"
-              className="shrink-0 whitespace-nowrap gap-1 rounded-lg px-2 py-1.5 text-xs"
-            >
-              <Globe size={13} strokeWidth={1.5} aria-hidden="true" />
-              Gallery
-            </HudButton>
-            <HudButton
-              variant="ghost"
-              onClick={onCaptureLiveSky}
-              data-tip="Capture Skyra's current viewport and blind-solve it"
-              className="shrink-0 whitespace-nowrap gap-1.5 rounded-lg px-2.5 py-1.5 text-xs"
-            >
-              <Camera size={13} strokeWidth={1.5} aria-hidden="true" />
-              Test Current Sky
-            </HudButton>
-            {previewUrl && (
-              <HudButton
-                variant="ghost"
-                onClick={onClearPhoto}
-                className="shrink-0 whitespace-nowrap rounded-lg px-2 py-1.5 text-xs"
-              >
-                Clear
-              </HudButton>
-            )}
-          </div>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*,.fit,.fits,.fts,.dng,.tif,.tiff,.heic,.avif,.webp,.csv,.json,.tsv"
+            className="hidden"
+            onChange={(e) => {
+              handleFiles(e.target.files);
+              e.target.value = "";
+            }}
+          />
+          <MatcherHeaderActions
+            hasPreview={Boolean(previewUrl)}
+            onUploadClick={() => {
+              fileInputRef.current?.click();
+            }}
+            onOpenBatch={() => {
+              setBatchOpen(true);
+            }}
+            onOpenBlink={() => {
+              setGalleryBlinkPool(null);
+              setInitialBlinkPlateAId(null);
+              setInitialBlinkPlateId(null);
+              setBlinkOpen(true);
+            }}
+            onOpenGallery={() => {
+              setGalleryOpen(true);
+            }}
+            onCaptureLiveSky={onCaptureLiveSky}
+            onClearPhoto={onClearPhoto}
+          />
         </div>
 
-        <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain p-3 sm:p-4">
+        <div
+          className={`min-h-0 flex-1 overflow-x-hidden scroll-pt-3 overscroll-contain p-3 sm:p-4 ${
+            previewUrl ? "overflow-y-auto lg:overflow-hidden" : "overflow-y-auto"
+          }`}
+        >
           {!previewUrl ? (
             <div
               onDragOver={(e) => {
@@ -600,10 +555,13 @@ export function SkyPhotoMatcherModal(props: SkyPhotoMatcherModalProps) {
               />
             </div>
           ) : (
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
-              <div className="flex flex-col gap-2.5 min-w-0 lg:sticky lg:top-0 lg:self-start">
+            <div className="grid grid-cols-1 gap-4 lg:h-full lg:min-h-0 lg:grid-cols-[minmax(0,1fr)_340px]">
+              <div className="mt-1 flex min-w-0 flex-col gap-2.5 lg:mt-0 lg:h-full lg:min-h-0 lg:overflow-y-auto lg:pr-1">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-1.5 truncate text-xs font-medium text-(--skyra-text-secondary)">
+                  <div
+                    title={`${photoName ?? "Sky Photo"} (${String(width)}×${String(height)})`}
+                    className="flex min-w-0 items-center gap-1.5 truncate text-xs font-medium text-(--skyra-text-secondary)"
+                  >
                     <span className="truncate">
                       {photoName ?? "Sky Photo"} ({width}×{height})
                     </span>
@@ -624,62 +582,18 @@ export function SkyPhotoMatcherModal(props: SkyPhotoMatcherModalProps) {
                       </span>
                     )}
                   </div>
-                  <div className="skyra-scroll-x flex w-full items-center gap-1 overflow-x-auto rounded-lg bg-(--skyra-bg-canvas)/60 p-1 sm:w-auto sm:flex-wrap">
-                    {(
-                      [
-                        { key: "stars", label: "Stars", Icon: Star },
-                        { key: "dsos", label: "DSOs", Icon: Sparkles },
-                        { key: "constellations", label: "Constellations", Icon: Compass },
-                        { key: "grid", label: "RA/Dec Grid", Icon: Grid },
-                        { key: "transients", label: "Transients", Icon: Sparkles },
-                        { key: "seedQuad", label: "Quad", Icon: Hexagon },
-                        { key: "distortion", label: "Distortion", Icon: Activity },
-                        { key: "redGreen", label: "Red-Green", Icon: Contrast },
-                        { key: "detections", label: "Blobs", Icon: CircleDot },
-                        { key: "rejected", label: "Rejected", Icon: Ban }
-                      ] as const
-                    ).map(({ key, label, Icon }) => {
-                      const active = layers[key];
-                      const disabled = key !== "detections" && key !== "rejected" && !solution;
-                      return (
-                        <button
-                          key={key}
-                          type="button"
-                          disabled={disabled}
-                          aria-pressed={active}
-                          onClick={() => {
-                            setSurveyCompareActive(false);
-                            toggleLayer(key);
-                          }}
-                          className={`skyra-touch-btn flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 py-1 text-[11px] font-medium transition-colors disabled:opacity-40 ${
-                            active && !surveyCompareActive
-                              ? "bg-(--skyra-accent)/20 text-(--skyra-accent)"
-                              : "text-(--skyra-text-muted) hover:bg-(--skyra-surface-hover)/45 hover:text-(--skyra-text-primary)"
-                          }`}
-                        >
-                          <Icon size={12} strokeWidth={1.5} aria-hidden="true" />
-                          {label}
-                        </button>
-                      );
-                    })}
-                    <button
-                      type="button"
-                      disabled={!solution}
-                      aria-pressed={surveyCompareActive}
-                      onClick={() => {
-                        setSurveyCompareActive((v) => !v);
-                      }}
-                      data-tip="Compare your solved photo against Pan-STARRS, DSS2, 2MASS, AllWISE, H-alpha, or X-Ray"
-                      className={`skyra-touch-btn flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border-l border-(--skyra-border) pl-2.5 pr-2 py-1 text-[11px] font-medium transition-colors disabled:opacity-40 ${
-                        surveyCompareActive
-                          ? "bg-(--skyra-accent)/25 text-(--skyra-accent)"
-                          : "text-(--skyra-text-secondary) hover:bg-(--skyra-surface-hover)/45 hover:text-(--skyra-text-primary)"
-                      }`}
-                    >
-                      <Contrast size={12} strokeWidth={1.5} aria-hidden="true" />
-                      Survey
-                    </button>
-                  </div>
+                  <MatcherOverlayBar
+                    layers={layers}
+                    hasSolution={Boolean(solution)}
+                    surveyCompareActive={surveyCompareActive}
+                    onToggleLayer={toggleLayer}
+                    onToggleSurveyCompare={() => {
+                      setSurveyCompareActive((v) => !v);
+                    }}
+                    onExitSurveyCompare={() => {
+                      setSurveyCompareActive(false);
+                    }}
+                  />
                 </div>
 
                 {surveyCompareActive && solution ? (
@@ -712,6 +626,7 @@ export function SkyPhotoMatcherModal(props: SkyPhotoMatcherModalProps) {
                   horizonLine={horizonLine}
                   moonPinMode={moonPinMode}
                   moonPinPixel={moonPinPixel}
+                  activeTransientIdx={activeTransientIdx}
                   onAddExcludeRect={(rect) => {
                     onChangeExcludeRects([...excludeRects, rect]);
                   }}
@@ -810,6 +725,14 @@ export function SkyPhotoMatcherModal(props: SkyPhotoMatcherModalProps) {
                 nearbyPlates={nearbyPlates}
                 nearbyLoading={nearbyLoading}
                 nearbyError={nearbyError}
+                activeTransientIdx={activeTransientIdx}
+                onSelectTransientIdx={(idx) => {
+                  setActiveTransientIdx(idx);
+                  if (idx !== null) {
+                    setSurveyCompareActive(false);
+                    setLayers((prev) => (prev.transients ? prev : { ...prev, transients: true }));
+                  }
+                }}
                 onBlinkNearbyPlate={(plate) => {
                   setGalleryBlinkPool(null);
                   setInitialBlinkPlateAId(null);

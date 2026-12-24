@@ -32,6 +32,7 @@ export interface AnnotationOverlayExtras {
   readonly draftMaskRect?: NormalizedMaskRect | null;
   readonly horizonLine?: HorizonLineSpec | null;
   readonly moonPinPixel?: { readonly x: number; readonly y: number } | null;
+  readonly activeTransientIdx?: number | null;
 }
 
 const REJECT_REASON_LABEL: Readonly<Record<RejectedBlobReason, string>> = {
@@ -343,8 +344,8 @@ export function drawPhotoAnnotations(
       const isSecondaryCompanion = star.name !== null && /\s[BC]$/.test(star.name);
       const shouldTryLabel =
         !(isWideField && isSecondaryCompanion && !isMatched) &&
-        labeledCount < 26 &&
-        (star.name !== null || (isMatched && labeledCount < 10) || star.magnitude < 2.6);
+        labeledCount < 24 &&
+        (star.name !== null || star.magnitude < 2.6);
       if (shouldTryLabel) {
         const label = formatCatalogStarTitle(star);
         const placedOk = tryPlaceLabel(
@@ -422,15 +423,25 @@ export function drawPhotoAnnotations(
   }
 
   if (solution && layers.transients && (solution.unmatchedTransients?.length ?? 0) > 0) {
+    const activeTr = extras.activeTransientIdx ?? null;
+    const list = solution.unmatchedTransients ?? [];
     ctx.save();
-    ctx.strokeStyle = "#c084fc";
-    ctx.lineWidth = 1.6;
     ctx.font = '600 10px "Inter", system-ui, sans-serif';
-    for (const tr of solution.unmatchedTransients ?? []) {
+    list.forEach((tr, idx) => {
       const tx = tr.x * sx;
       const ty = tr.y * sy;
-      if (tx < -10 || tx > canvasW + 10 || ty < -10 || ty > canvasH + 10) continue;
-      const rad = 8;
+      if (tx < -10 || tx > canvasW + 10 || ty < -10 || ty > canvasH + 10) return;
+      const isFocused = activeTr === idx;
+      const isDimmed = activeTr !== null && !isFocused;
+      const rad = isFocused ? 11 : 7.5;
+
+      ctx.strokeStyle = isFocused
+        ? "#f3e8ff"
+        : isDimmed
+          ? "rgba(192, 132, 252, 0.30)"
+          : "#c084fc";
+      ctx.lineWidth = isFocused ? 2.2 : isDimmed ? 1.1 : 1.5;
+
       ctx.beginPath();
       ctx.moveTo(tx, ty - rad);
       ctx.lineTo(tx + rad, ty);
@@ -438,26 +449,39 @@ export function drawPhotoAnnotations(
       ctx.lineTo(tx - rad, ty);
       ctx.closePath();
       ctx.stroke();
-      tryPlaceLabel(
-        ctx,
-        "Transient?",
-        tx,
-        ty,
-        rad + 4,
-        canvasW,
-        canvasH,
-        placedBoxes,
-        "#d8b4fe",
-        labelBg
-      );
+
+      if (isFocused) {
+        ctx.strokeStyle = "rgba(216, 180, 254, 0.72)";
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(tx, ty, rad + 6, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      const isHoveredTr = hovered?.kind === "transient" && Math.hypot(hovered.x - tx, hovered.y - ty) < 10;
+      if (isFocused || isHoveredTr) {
+        tryPlaceLabel(
+          ctx,
+          isFocused ? `#${String(idx + 1)} Transient` : `#${String(idx + 1)}`,
+          tx,
+          ty,
+          rad + (isFocused ? 8 : 3),
+          canvasW,
+          canvasH,
+          placedBoxes,
+          isFocused ? "#f3e8ff" : "#d8b4fe",
+          isFocused ? "rgba(88, 28, 135, 0.90)" : labelBg
+        );
+      }
+
       hitTargets.push({
         kind: "transient",
         x: tx,
         y: ty,
-        title: "Unmatched Bright Source",
+        title: `Unmatched Source #${String(idx + 1)}`,
         detail: `SNR ${tr.snr.toFixed(1)} · Possible asteroid, satellite, comet or nova`
       });
-    }
+    });
     ctx.restore();
   }
 

@@ -206,11 +206,11 @@ export function TelescopePacksSection({
         aria-expanded={open}
         className="flex w-full items-center justify-between gap-2 text-left"
       >
-        <span className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-(--skyra-text-muted)">
+        <span className="flex items-center gap-1.5 whitespace-nowrap text-[11px] font-semibold uppercase tracking-[0.06em] text-(--skyra-text-muted)">
           <HardDrive size={13} strokeWidth={1.5} aria-hidden="true" />
-          Offline Packs (Optional)
+          Offline Packs
         </span>
-        <span className="flex items-center gap-1.5 text-[10px] tabular-nums text-(--skyra-text-muted)">
+        <span className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[10px] tabular-nums text-(--skyra-text-muted)">
           {installed.length > 0
             ? `${String(installed.length)} installed`
             : solveMode === "online"

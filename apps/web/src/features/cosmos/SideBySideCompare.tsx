@@ -89,7 +89,7 @@ export function SideBySideCompare({
               className={`h-full w-full object-contain transition-opacity duration-300 ${panel.loaded ? "opacity-100" : "opacity-0"}`}
             />
           )}
-          <span className="pointer-events-none absolute top-2 left-2 rounded-md bg-(--skyra-bg-canvas)/80 px-2 py-0.5 text-[10px] font-medium text-(--skyra-text-primary) backdrop-blur-sm">
+          <span className="pointer-events-none absolute top-2 left-2 rounded-md border border-(--skyra-border-strong) bg-(--skyra-bg-canvas)/90 px-2.5 py-0.5 text-[10.5px] font-semibold text-(--skyra-text-primary) shadow-sm backdrop-blur-sm">
             {panel.label}
           </span>
         </div>

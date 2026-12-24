@@ -163,8 +163,20 @@ export function ImageCompareSlider({
           )}
         </div>
 
-        <span className="pointer-events-none absolute top-2.5 left-2.5 rounded-md bg-(--skyra-bg-canvas)/80 px-2 py-0.5 text-[10px] font-medium text-(--skyra-text-primary) backdrop-blur-sm">{labelA}</span>
-        <span className="pointer-events-none absolute top-2.5 right-2.5 rounded-md bg-(--skyra-bg-canvas)/80 px-2 py-0.5 text-[10px] font-medium text-(--skyra-accent) backdrop-blur-sm">{labelB}</span>
+        <span
+          className={`pointer-events-none absolute top-2.5 left-2.5 rounded-md border border-(--skyra-border-strong) bg-(--skyra-bg-canvas)/90 px-2.5 py-0.5 text-[10.5px] font-semibold text-(--skyra-text-primary) shadow-sm backdrop-blur-sm transition-opacity duration-150 ${
+            mode === "slider" && split < 18 ? "opacity-0" : "opacity-100"
+          }`}
+        >
+          {labelA}
+        </span>
+        <span
+          className={`pointer-events-none absolute top-2.5 right-2.5 rounded-md border border-(--skyra-border-strong) bg-(--skyra-bg-canvas)/90 px-2.5 py-0.5 text-[10.5px] font-semibold text-(--skyra-accent) shadow-sm backdrop-blur-sm transition-opacity duration-150 ${
+            mode === "slider" && split > 82 ? "opacity-0" : "opacity-100"
+          }`}
+        >
+          {labelB}
+        </span>
 
         {mode === "slider" && (
           <CompareSplitHandle labelA={labelA} labelB={labelB} split={split} onSplitChange={setSplit} />

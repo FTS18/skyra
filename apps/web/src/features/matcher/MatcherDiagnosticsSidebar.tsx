@@ -28,6 +28,7 @@ import { CalibrationDiagnosticsCard } from "./CalibrationDiagnosticsCard.tsx";
 import type { AnnotationLayerVisibility } from "./drawPhotoAnnotations.ts";
 import { ExternalSurveyLinks } from "./ExternalSurveyLinks.tsx";
 import { IdentifiedTagsSection } from "./IdentifiedTagsSection.tsx";
+import { UnmatchedTransientsList } from "./UnmatchedTransientsList.tsx";
 import {
   formatDecDms,
   formatEquivalent35mm,
@@ -114,6 +115,8 @@ export interface MatcherDiagnosticsSidebarProps {
   readonly onBlinkNearbyPlate?: (plate: GalleryPlateView) => void;
   readonly onAnalyzeGalleryPlate?: (plate: GalleryPlateView) => void;
   readonly onRefreshNearby?: () => void;
+  readonly activeTransientIdx?: number | null;
+  readonly onSelectTransientIdx?: (idx: number | null) => void;
 }
 
 type SidebarTab = "result" | "controls";
@@ -204,7 +207,9 @@ export function MatcherDiagnosticsSidebar(props: MatcherDiagnosticsSidebarProps)
     nearbyError = null,
     onBlinkNearbyPlate,
     onAnalyzeGalleryPlate,
-    onRefreshNearby
+    onRefreshNearby,
+    activeTransientIdx = null,
+    onSelectTransientIdx
   } = props;
 
   const [tab, setTab] = useState<SidebarTab>(solution ? "result" : "controls");
@@ -244,31 +249,28 @@ export function MatcherDiagnosticsSidebar(props: MatcherDiagnosticsSidebarProps)
         .join(" · ")
     : undefined;
 
+  const canPublish =
+    Boolean(onOpenPublishGallery) &&
+    Boolean(solution) &&
+    (solution?.matchedInliers ?? 0) >= 12 &&
+    (solution?.logOddsScore ?? 0) >= 40 &&
+    (solution?.residualRmsPx ?? 99) <= 4.0 &&
+    Boolean(publishTicket || (hasCloudSolverConfigured() && extraction && extraction.stars.length >= 12));
+
   return (
-    <div className="flex flex-col gap-2.5">
+    <div className="flex flex-col gap-2.5 lg:h-full lg:min-h-0">
       {solution && confidenceBadge && (
-        <div className="sticky top-0 z-10 flex items-center justify-between gap-2 rounded-xl border border-(--skyra-border) bg-(--skyra-bg-surface)/95 px-3 py-2 backdrop-blur-md">
-          <div className="min-w-0">
-            <div className={`flex items-center gap-1 text-[11px] font-semibold uppercase tracking-[0.05em] ${confidenceBadge.cls}`}>
-              <Check size={12} strokeWidth={2} aria-hidden="true" />
-              <span>{confidenceBadge.label}</span>
-              <span className="tabular-nums text-(--skyra-text-muted)">
-                · {solution.residualRmsPx.toFixed(1)}px
-              </span>
-            </div>
-            <div className="truncate text-[11px] tabular-nums text-(--skyra-text-secondary)">
-              {formatRaHms(solution.centerRaHours)} {formatDecDms(solution.centerDecDeg)} · {solution.fovWidthDeg.toFixed(1)}°×{solution.fovHeightDeg.toFixed(1)}°
-            </div>
+        <div className="shrink-0 flex flex-col gap-0.5 rounded-xl border border-(--skyra-border) bg-(--skyra-bg-surface)/95 px-3 py-2 backdrop-blur-md">
+          <div className={`flex items-center gap-1 text-[11px] font-semibold uppercase tracking-[0.05em] ${confidenceBadge.cls}`}>
+            <Check size={12} strokeWidth={2} aria-hidden="true" />
+            <span>{confidenceBadge.label}</span>
+            <span className="tabular-nums text-(--skyra-text-muted)">
+              · {solution.residualRmsPx.toFixed(1)}px
+            </span>
           </div>
-          <HudButton
-            variant="dock"
-            active
-            onClick={onJumpAndClose}
-            className="skyra-touch-btn shrink-0 gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium"
-          >
-            <Compass size={12} strokeWidth={1.6} aria-hidden="true" />
-            Jump
-          </HudButton>
+          <div className="truncate text-[11px] tabular-nums text-(--skyra-text-secondary)">
+            {formatRaHms(solution.centerRaHours)} {formatDecDms(solution.centerDecDeg)} · {solution.fovWidthDeg.toFixed(1)}°×{solution.fovHeightDeg.toFixed(1)}°
+          </div>
         </div>
       )}
 
@@ -277,7 +279,7 @@ export function MatcherDiagnosticsSidebar(props: MatcherDiagnosticsSidebarProps)
       <div
         role="tablist"
         aria-label="Plate solver sidebar sections"
-        className="grid grid-cols-2 gap-1 rounded-xl bg-(--skyra-bg-canvas)/60 p-1"
+        className="grid shrink-0 grid-cols-2 gap-1 rounded-xl bg-(--skyra-bg-canvas)/60 p-1"
       >
         {(
           [
@@ -306,6 +308,14 @@ export function MatcherDiagnosticsSidebar(props: MatcherDiagnosticsSidebarProps)
           </button>
         ))}
       </div>
+
+      <div
+        style={{
+          maskImage: "linear-gradient(to bottom, transparent 0, black 18px, black 100%)",
+          WebkitMaskImage: "linear-gradient(to bottom, transparent 0, black 18px, black 100%)"
+        }}
+        className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto scroll-pt-4 pt-2.5 pr-1 pb-4"
+      >
 
       {tab === "controls" && (
         <>
@@ -488,7 +498,7 @@ export function MatcherDiagnosticsSidebar(props: MatcherDiagnosticsSidebarProps)
                   <div className="rounded-lg bg-(--skyra-bg-canvas)/45 p-2">
                     <div className="text-[11px] text-(--skyra-text-muted)">Field & Lens</div>
                     <div className="mt-0.5 font-medium tabular-nums text-(--skyra-text-primary)">{solution.fovWidthDeg.toFixed(1)}° × {solution.fovHeightDeg.toFixed(1)}°</div>
-                    <div className="flex flex-wrap items-center gap-x-1.5 text-[11px] tabular-nums text-(--skyra-text-secondary)">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] leading-snug tabular-nums text-(--skyra-text-secondary)">
                       <span className="whitespace-nowrap">{computePixelScaleArcsec(solution).toFixed(1)}&quot;/px</span>
                       <span className="whitespace-nowrap">~{formatEquivalent35mm(solution.fovHeightDeg)}mm</span>
                       <span className="whitespace-nowrap">r {computeFieldRadiusDeg(solution).toFixed(1)}°</span>
@@ -507,26 +517,65 @@ export function MatcherDiagnosticsSidebar(props: MatcherDiagnosticsSidebarProps)
                       score {Math.round(solution.logOddsScore)}
                     </div>
                   </div>
-                  <div className="col-span-2 flex items-center justify-between gap-2 rounded-lg bg-(--skyra-bg-canvas)/45 px-2.5 py-1.5 text-[11px]">
-                    <span className="text-(--skyra-text-muted)">Model & Index</span>
-                    <span className="flex items-center gap-1.5 font-medium tabular-nums text-(--skyra-text-secondary)">
+                  <div className="col-span-2 flex flex-col gap-1 rounded-lg bg-(--skyra-bg-canvas)/45 px-2.5 py-2 text-[11px]">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-(--skyra-text-muted)">Model &amp; Index</span>
                       {solvedOn === "cloud" && (
-                        <span className="inline-flex items-center gap-1 rounded bg-(--skyra-accent)/15 px-1.5 py-0.5 text-[11px] font-semibold text-(--skyra-accent)">
+                        <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-(--skyra-accent)/15 px-2 py-0.5 text-[10.5px] font-semibold tabular-nums text-(--skyra-accent)">
                           <Cloud size={11} strokeWidth={1.7} aria-hidden="true" />
-                          Cloud{cloudPayloadBytes ? ` · ${(cloudPayloadBytes / 1024).toFixed(0)}KB` : ""}
+                          Cloud{cloudPayloadBytes ? ` · ${(cloudPayloadBytes / 1024).toFixed(0)} KB` : ""}
                         </span>
                       )}
-                      <span>
-                        {formatProjectionLabel(solution)} · {formatIndexSourceLabel(solution.indexSource ?? indexSource)}
-                        {isFits ? " · FITS" : ""}
-                      </span>
-                    </span>
+                    </div>
+                    <div className="truncate font-mono text-[11px] font-medium tabular-nums text-(--skyra-text-secondary)">
+                      {formatProjectionLabel(solution)} · {formatIndexSourceLabel(solution.indexSource ?? indexSource)}
+                      {isFits ? " · FITS" : ""}
+                    </div>
                   </div>
                 </div>
 
                 <CalibrationDiagnosticsCard solution={solution} extraction={extraction} />
 
-                <div className="mt-3 flex flex-col gap-1.5">
+                <div className="mt-3.5 flex flex-col gap-2.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={onToggleOverlay}
+                      aria-pressed={overlayActive}
+                      className={`skyra-touch-btn inline-flex flex-1 items-center justify-center gap-1.5 rounded-full border px-3 py-1.5 text-[11px] font-medium transition-colors ${
+                        overlayActive
+                          ? "border-(--skyra-accent)/45 bg-(--skyra-accent)/20 text-(--skyra-accent)"
+                          : "border-(--skyra-border) bg-(--skyra-bg-canvas)/45 text-(--skyra-text-secondary) hover:bg-(--skyra-surface-hover)/50"
+                      }`}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={`h-1.5 w-1.5 rounded-full ${overlayActive ? "bg-(--skyra-accent)" : "bg-(--skyra-text-muted)/60"}`}
+                      />
+                      <Layers size={12} strokeWidth={1.5} aria-hidden="true" />
+                      {overlayActive ? "Overlay On" : "3D Overlay"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onToggleFootprint}
+                      aria-pressed={footprintActive}
+                      className={`skyra-touch-btn inline-flex flex-1 items-center justify-center gap-1.5 rounded-full border px-3 py-1.5 text-[11px] font-medium transition-colors ${
+                        footprintActive
+                          ? "border-(--skyra-accent)/45 bg-(--skyra-accent)/20 text-(--skyra-accent)"
+                          : "border-(--skyra-border) bg-(--skyra-bg-canvas)/45 text-(--skyra-text-secondary) hover:bg-(--skyra-surface-hover)/50"
+                      }`}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={`h-1.5 w-1.5 rounded-full ${footprintActive ? "bg-(--skyra-accent)" : "bg-(--skyra-text-muted)/60"}`}
+                      />
+                      <Scan size={12} strokeWidth={1.5} aria-hidden="true" />
+                      {footprintActive ? "Box On" : "Footprint"}
+                    </button>
+                  </div>
+
+                  {overlayActive && <OverlayBlendingControls options={overlayOptions} onChange={onChangeOverlayOptions} />}
+
                   <WcsExportBar
                     photoName={photoName}
                     isFits={isFits}
@@ -538,54 +587,6 @@ export function MatcherDiagnosticsSidebar(props: MatcherDiagnosticsSidebarProps)
                     extraction={extraction}
                     getRawSourceFile={getRawSourceFile}
                   />
-                  <div className="grid grid-cols-2 gap-1.5">
-                    <HudButton
-                      variant="dock"
-                      active={overlayActive}
-                      onClick={onToggleOverlay}
-                      aria-pressed={overlayActive}
-                      className="skyra-touch-btn justify-center gap-1 rounded-lg py-2 text-[11px] font-medium"
-                    >
-                      <Layers size={13} strokeWidth={1.5} aria-hidden="true" />
-                      {overlayActive ? "Overlay On" : "3D Overlay"}
-                    </HudButton>
-                    <HudButton
-                      variant="dock"
-                      active={footprintActive}
-                      onClick={onToggleFootprint}
-                      aria-pressed={footprintActive}
-                      className="skyra-touch-btn justify-center gap-1 rounded-lg py-2 text-[11px] font-medium"
-                    >
-                      <Scan size={13} strokeWidth={1.5} aria-hidden="true" />
-                      {footprintActive ? "Box On" : "Footprint"}
-                    </HudButton>
-                  </div>
-
-                  {overlayActive && <OverlayBlendingControls options={overlayOptions} onChange={onChangeOverlayOptions} />}
-
-                  <HudButton
-                    variant="ghost"
-                    onClick={onApplyFraming}
-                    className="skyra-touch-btn justify-center gap-1.5 rounded-lg py-1.5 text-xs"
-                  >
-                    {framingApplied ? <Check size={13} strokeWidth={1.6} aria-hidden="true" /> : <Crosshair size={13} strokeWidth={1.5} aria-hidden="true" />}
-                    {framingApplied ? "Applied to Optics Reticle" : "Sync FOV & Roll to Optics Reticle"}
-                  </HudButton>
-
-                  {onOpenPublishGallery &&
-                    solution.matchedInliers >= 12 &&
-                    solution.logOddsScore >= 40 &&
-                    solution.residualRmsPx <= 4.0 &&
-                    (publishTicket || (hasCloudSolverConfigured() && extraction && extraction.stars.length >= 12)) && (
-                      <HudButton
-                        variant="ghost"
-                        onClick={onOpenPublishGallery}
-                        className="skyra-touch-btn justify-center gap-1.5 rounded-lg bg-(--skyra-success-bg) py-1.5 text-xs text-(--skyra-success-text)"
-                      >
-                        <Upload size={13} strokeWidth={1.5} aria-hidden="true" />
-                        Save to Vault / Publish
-                      </HudButton>
-                    )}
                 </div>
               </div>
 
@@ -613,6 +614,19 @@ export function MatcherDiagnosticsSidebar(props: MatcherDiagnosticsSidebarProps)
                 constellations={constellations}
                 onSelectTarget={onSelectTarget}
               />
+
+              {(solution.unmatchedTransients?.length ?? 0) > 0 && (
+                <div className="rounded-xl bg-(--skyra-surface-hover)/25 px-3 pb-3 pt-0.5">
+                  <UnmatchedTransientsList
+                    transients={solution.unmatchedTransients ?? []}
+                    activeIndex={activeTransientIdx}
+                    onSelectIndex={(idx) => {
+                      onSelectTransientIdx?.(idx);
+                    }}
+                    onJumpTarget={onSelectTarget}
+                  />
+                </div>
+              )}
 
               <SolvedVisibilityCard
                 solution={solution}
@@ -654,6 +668,45 @@ export function MatcherDiagnosticsSidebar(props: MatcherDiagnosticsSidebarProps)
             {...(onPacksChanged ? { onPacksChanged } : {})}
           />
         </>
+      )}
+      </div>
+
+      {solution && (
+        <div className="shrink-0 flex flex-col gap-1.5 border-t border-(--skyra-border) bg-(--skyra-bg-surface)/95 pt-2.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] backdrop-blur-md">
+          <div className="grid grid-cols-2 gap-1.5">
+            <HudButton
+              variant="dock"
+              active
+              onClick={onJumpAndClose}
+              className="skyra-touch-btn justify-center gap-1.5 rounded-lg py-2 text-xs font-medium"
+            >
+              <Compass size={13} strokeWidth={1.6} aria-hidden="true" />
+              Jump
+            </HudButton>
+            <HudButton
+              variant={framingApplied ? "ghost" : "surface"}
+              onClick={onApplyFraming}
+              className={`skyra-touch-btn justify-center gap-1.5 rounded-lg py-2 text-xs font-medium ${
+                framingApplied
+                  ? "bg-(--skyra-surface-hover)/30 text-(--skyra-text-muted)"
+                  : ""
+              }`}
+            >
+              {framingApplied ? <Check size={13} strokeWidth={1.6} aria-hidden="true" /> : <Crosshair size={13} strokeWidth={1.5} aria-hidden="true" />}
+              {framingApplied ? "Synced" : "Sync Reticle"}
+            </HudButton>
+          </div>
+          {canPublish && onOpenPublishGallery && (
+            <HudButton
+              variant="ghost"
+              onClick={onOpenPublishGallery}
+              className="skyra-touch-btn w-full justify-center gap-1.5 rounded-lg border border-emerald-400/45 bg-emerald-500/22 py-2 text-xs font-semibold text-emerald-100 hover:bg-emerald-500/30"
+            >
+              <Upload size={13} strokeWidth={1.6} aria-hidden="true" />
+              Save to Vault / Publish
+            </HudButton>
+          )}
+        </div>
       )}
     </div>
   );

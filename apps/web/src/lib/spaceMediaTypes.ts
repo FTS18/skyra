@@ -1,4 +1,9 @@
-import { apiUrl, shouldUseBackendApi } from "./apiClient.ts";
+import {
+  apiUrl,
+  isBackendApiCoolingDown,
+  markBackendApiOffline,
+  shouldUseBackendApi
+} from "./apiClient.ts";
 
 export interface SpaceMediaItem {
   readonly id: string;
@@ -49,11 +54,8 @@ export interface EpicFrame {
   readonly moonDistanceKm: number | null;
 }
 
-const API_COOLDOWN_MS = 60_000;
 export const REQUEST_TIMEOUT_MS = 7000;
 const CACHE_TTL_MS = 30 * 60 * 1000;
-
-let apiCooldownUntilMs = 0;
 
 interface CachedEntry {
   readonly expiresAtMs: number;
@@ -111,7 +113,7 @@ export function safeNasaHttps(raw: unknown): string | null {
 }
 
 export async function fetchSpaceApiJson<T>(path: string, signal?: AbortSignal): Promise<T | null> {
-  if (!shouldUseBackendApi() || Date.now() < apiCooldownUntilMs) return null;
+  if (!shouldUseBackendApi() || isBackendApiCoolingDown()) return null;
   try {
     const combined = signal
       ? AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)])
@@ -119,14 +121,14 @@ export async function fetchSpaceApiJson<T>(path: string, signal?: AbortSignal): 
     const res = await fetch(apiUrl(path), { signal: combined });
     if (!res.ok) {
       if (res.status >= 500 || res.status === 404) {
-        apiCooldownUntilMs = Date.now() + API_COOLDOWN_MS;
+        markBackendApiOffline();
       }
       return null;
     }
     return (await res.json()) as T;
   } catch {
     if (!signal?.aborted) {
-      apiCooldownUntilMs = Date.now() + API_COOLDOWN_MS;
+      markBackendApiOffline();
     }
     return null;
   }

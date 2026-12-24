@@ -35,6 +35,7 @@ export interface PhotoAnnotationCanvasProps {
   readonly horizonLine: HorizonLineSpec;
   readonly moonPinMode: boolean;
   readonly moonPinPixel: { readonly x: number; readonly y: number } | null;
+  readonly activeTransientIdx?: number | null;
   readonly onAddExcludeRect: (rect: NormalizedMaskRect) => void;
   readonly onChangeHorizonLine: (next: HorizonLineSpec) => void;
   readonly onPickMoonPixel: (pt: { readonly x: number; readonly y: number }) => void;
@@ -60,6 +61,7 @@ export function PhotoAnnotationCanvas({
   horizonLine,
   moonPinMode,
   moonPinPixel,
+  activeTransientIdx = null,
   onAddExcludeRect,
   onChangeHorizonLine,
   onPickMoonPixel,
@@ -130,10 +132,12 @@ export function PhotoAnnotationCanvas({
         excludeRects,
         draftMaskRect,
         horizonLine: horizonToolActive ? horizonLine : null,
-        moonPinPixel
+        moonPinPixel,
+        activeTransientIdx
       }
     );
   }, [
+    activeTransientIdx,
     annotations,
     canvasSize.h,
     canvasSize.w,

@@ -106,6 +106,16 @@ export function shouldUseBackendApi(): boolean {
   return import.meta.env.DEV && (host === "localhost" || host === "127.0.0.1");
 }
 
+let sharedBackendCooldownUntilMs = 0;
+
+export function isBackendApiCoolingDown(): boolean {
+  return Date.now() < sharedBackendCooldownUntilMs;
+}
+
+export function markBackendApiOffline(cooldownMs = 60_000): void {
+  sharedBackendCooldownUntilMs = Math.max(sharedBackendCooldownUntilMs, Date.now() + cooldownMs);
+}
+
 export function apiUrl(path: string): string {
   const cleanPath = path.startsWith("/") ? path : `/${path}`;
   return `${NORMALIZED_BASE}${cleanPath}`;

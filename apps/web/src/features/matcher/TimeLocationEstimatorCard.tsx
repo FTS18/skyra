@@ -166,28 +166,36 @@ export function TimeLocationEstimatorCard({
         </div>
       )}
 
-      <div className="flex flex-wrap gap-1.5">
+      <div className="grid grid-cols-2 gap-1.5">
         <HudButton
-          variant="dock"
+          variant="surface"
           active={horizonToolActive}
           aria-pressed={horizonToolActive}
           onClick={onToggleHorizonTool}
           data-tip="Place a horizon line on the photo to compute observer Lat/Lon (with EXIF time) or clock time (at current city)"
-          className="flex-1 justify-center gap-1 rounded-lg py-1.5 text-[11px]"
+          className={`justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[11px] font-medium ${
+            horizonToolActive
+              ? "border-(--skyra-accent)/45 bg-(--skyra-accent)/20 text-(--skyra-accent)"
+              : "border-(--skyra-border) bg-(--skyra-bg-canvas)/45 text-(--skyra-text-secondary) hover:bg-(--skyra-surface-hover)/50 hover:text-(--skyra-text-primary)"
+          }`}
         >
           <Compass size={12} strokeWidth={1.5} aria-hidden="true" />
-          {horizonToolActive ? "Horizon Line On" : "Mark Horizon"}
+          <span className="whitespace-nowrap">{horizonToolActive ? "Horizon On" : "Mark Horizon"}</span>
         </HudButton>
         <HudButton
-          variant="dock"
+          variant="surface"
           active={moonPinMode}
           aria-pressed={moonPinMode}
           onClick={onToggleMoonPinMode}
           data-tip="Click the Moon disc on the solved photo to estimate exact capture date from lunar motion"
-          className="flex-1 justify-center gap-1 rounded-lg py-1.5 text-[11px]"
+          className={`justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[11px] font-medium ${
+            moonPinMode
+              ? "border-(--skyra-accent)/45 bg-(--skyra-accent)/20 text-(--skyra-accent)"
+              : "border-(--skyra-border) bg-(--skyra-bg-canvas)/45 text-(--skyra-text-secondary) hover:bg-(--skyra-surface-hover)/50 hover:text-(--skyra-text-primary)"
+          }`}
         >
           <Moon size={12} strokeWidth={1.5} aria-hidden="true" />
-          {moonPinMode ? "Click Moon..." : "Pin Moon Date"}
+          <span className="whitespace-nowrap">{moonPinMode ? "Click Moon…" : "Pin Moon Date"}</span>
         </HudButton>
       </div>
 

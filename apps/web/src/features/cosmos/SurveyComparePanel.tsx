@@ -37,7 +37,7 @@ export function SurveyComparePanel({
   fovDeg,
   rollDeg,
   parity,
-  photoLabel = "Your Photo"
+  photoLabel = "Photo"
 }: SurveyComparePanelProps) {
   const availableBands = useMemo(
     () =>
@@ -140,16 +140,17 @@ export function SurveyComparePanel({
           mode={mode}
           rotateBDeg={matchRoll ? rollDeg : 0}
           flipBX={matchRoll && parity < 0}
-          aspectClassName="aspect-square max-h-[54dvh] max-w-[600px]"
+          aspectClassName="aspect-square max-h-[50dvh] max-w-[600px]"
         />
       ) : (
-        <div className="skyra-skeleton mx-auto aspect-square max-h-[54dvh] w-full max-w-[600px] rounded-xl" />
+        <div className="skyra-skeleton mx-auto aspect-square max-h-[50dvh] w-full max-w-[600px] rounded-xl" />
       )}
 
-      <p className="text-[11px] text-(--skyra-text-muted)">
-        Comparing against {activeBandCredit} centered at RA {raDeg.toFixed(3)}°, Dec{" "}
-        {decDeg.toFixed(3)}° ({fovDeg.toFixed(2)}° field). Roll alignment is approximate for
-        non-square frames.
+      <p
+        data-tip={`Comparing against ${activeBandCredit} centered at RA ${raDeg.toFixed(3)}°, Dec ${decDeg.toFixed(3)}° (${fovDeg.toFixed(2)}° field). Roll alignment is approximate for non-square frames.`}
+        className="truncate text-[11px] tabular-nums text-(--skyra-text-muted)"
+      >
+        {activeBandCredit} · RA {raDeg.toFixed(3)}° · Dec {decDeg.toFixed(3)}° · {fovDeg.toFixed(2)}° FOV · Approx. roll
       </p>
     </div>
   );

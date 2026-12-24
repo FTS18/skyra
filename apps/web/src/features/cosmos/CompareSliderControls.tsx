@@ -38,10 +38,10 @@ export function CompareSplitHandle({
       aria-valuenow={Math.round(split)}
       onKeyDown={handleKeyDown}
       style={{ left: `${split.toFixed(2)}%` }}
-      className="absolute inset-y-0 w-px -translate-x-1/2 bg-(--skyra-text-primary)/85 focus-visible:outline-2 focus-visible:outline-(--skyra-focus-ring)"
+      className="absolute inset-y-0 w-0.5 -translate-x-1/2 bg-(--skyra-text-primary) shadow-[0_0_0_1px_rgba(6,10,20,0.8)] focus-visible:outline-2 focus-visible:outline-(--skyra-focus-ring)"
     >
-      <div className="absolute top-1/2 left-1/2 flex h-8 w-8 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-(--skyra-border-strong) bg-(--skyra-bg-surface)/90 text-(--skyra-text-primary) shadow-lg backdrop-blur-md">
-        <MoveHorizontal size={14} strokeWidth={1.6} aria-hidden="true" />
+      <div className="absolute top-1/2 left-1/2 flex h-9 w-9 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-(--skyra-text-primary) bg-(--skyra-bg-surface)/95 text-(--skyra-text-primary) shadow-[0_4px_16px_rgba(2,6,23,0.85)] backdrop-blur-md">
+        <MoveHorizontal size={15} strokeWidth={1.8} aria-hidden="true" />
       </div>
     </div>
   );

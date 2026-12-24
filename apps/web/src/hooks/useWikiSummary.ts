@@ -5,7 +5,12 @@ import {
   type WikiSummaryPayload
 } from "@skyra/astro-core";
 import { useEffect, useState } from "react";
-import { apiUrl, shouldUseBackendApi } from "../lib/apiClient.ts";
+import {
+  apiUrl,
+  isBackendApiCoolingDown,
+  markBackendApiOffline,
+  shouldUseBackendApi
+} from "../lib/apiClient.ts";
 import type { EnrichedSelection } from "./useSkyraEngine.ts";
 
 interface RawWikiRestSummary {
@@ -41,7 +46,6 @@ const TARGET_THUMB_WIDTH = 320;
 
 const sessionCache = new Map<string, PersistedWikiEntry>();
 let storeHydrated = false;
-let apiProxyRetryAfterMs = 0;
 
 function compactThumbUrl(rawUrl: string | undefined): string | undefined {
   if (!rawUrl) return undefined;
@@ -129,15 +133,11 @@ async function fetchDirectWikipedia(
   }, WIKI_TIMEOUT_MS);
 
   try {
-    // Fire candidates concurrently and return the highest-priority match as soon as it resolves.
-    const requests = candidates.map((candidate) => fetchCandidate(candidate, batchController.signal));
-    for (const req of requests) {
-      if (outerSignal.aborted) break;
-      const match = await req;
-      if (match) {
-        batchController.abort();
-        return match;
-      }
+    // Check candidates sequentially so an early hit avoids extra parallel 404 requests (e.g. HD_*).
+    for (const candidate of candidates) {
+      if (outerSignal.aborted || batchController.signal.aborted) break;
+      const match = await fetchCandidate(candidate, batchController.signal);
+      if (match) return match;
     }
     return null;
   } finally {
@@ -155,7 +155,7 @@ async function resolveWikiSummary(
   if (
     PROXY_SUPPORTED_KINDS.has(query.kind) &&
     shouldUseBackendApi() &&
-    Date.now() >= apiProxyRetryAfterMs
+    !isBackendApiCoolingDown()
   ) {
     const params = new URLSearchParams({
       name: query.name,
@@ -175,10 +175,10 @@ async function resolveWikiSummary(
         return null;
       }
       if (res.status >= 500 || res.status === 404) {
-        apiProxyRetryAfterMs = Date.now() + 60_000;
+        markBackendApiOffline();
       }
     } catch {
-      apiProxyRetryAfterMs = Date.now() + 60_000;
+      markBackendApiOffline();
     }
   }
 

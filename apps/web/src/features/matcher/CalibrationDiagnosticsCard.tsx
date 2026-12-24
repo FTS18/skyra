@@ -5,8 +5,8 @@ import {
   type PlateSolveSolution,
   type StarExtractionResult
 } from "@skyra/astro-core";
-import { Activity, Aperture } from "lucide-react";
-import { useMemo, useState } from "react";
+import { Activity, Aperture, Info } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 
 export interface CalibrationDiagnosticsCardProps {
   readonly solution: PlateSolveSolution;
@@ -32,12 +32,39 @@ const SENSOR_OPTIONS: readonly SensorOption[] = [
   { id: "custom", label: "Custom sensor width", widthMm: 36, heightMm: 24 }
 ];
 
+const SENSOR_STORAGE_KEY = "skyra.plate_solver_sensor.v1";
+
+function loadStoredSensor(): { readonly sensorId: string; readonly customWidthMm: string } {
+  if (typeof window === "undefined") return { sensorId: "full-frame", customWidthMm: "36" };
+  try {
+    const raw = window.localStorage.getItem(SENSOR_STORAGE_KEY);
+    if (!raw) return { sensorId: "full-frame", customWidthMm: "36" };
+    const parsed = JSON.parse(raw) as { readonly sensorId?: unknown; readonly customWidthMm?: unknown };
+    const id =
+      typeof parsed.sensorId === "string" && SENSOR_OPTIONS.some((o) => o.id === parsed.sensorId)
+        ? parsed.sensorId
+        : "full-frame";
+    const width = typeof parsed.customWidthMm === "string" && parsed.customWidthMm.trim() ? parsed.customWidthMm : "36";
+    return { sensorId: id, customWidthMm: width };
+  } catch {
+    return { sensorId: "full-frame", customWidthMm: "36" };
+  }
+}
+
 export function CalibrationDiagnosticsCard({
   solution,
   extraction
 }: CalibrationDiagnosticsCardProps) {
-  const [sensorId, setSensorId] = useState("full-frame");
-  const [customWidthMm, setCustomWidthMm] = useState("36");
+  const [sensorId, setSensorId] = useState(() => loadStoredSensor().sensorId);
+  const [customWidthMm, setCustomWidthMm] = useState(() => loadStoredSensor().customWidthMm);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(SENSOR_STORAGE_KEY, JSON.stringify({ sensorId, customWidthMm }));
+    } catch {
+      // Ignore storage quota / privacy mode errors.
+    }
+  }, [customWidthMm, sensorId]);
 
   const distortion = useMemo(
     () => computeDistortionDiagnostics(solution, extraction),
@@ -56,16 +83,17 @@ export function CalibrationDiagnosticsCard({
     sensorId === "custom"
       ? effWidthMm * (solution.projection.height / Math.max(1, solution.projection.width))
       : (selectedSensor?.heightMm ?? 24);
+  const longEdgePx = Math.max(solution.projection.width, solution.projection.height);
   const focalInfo = useMemo(
     () => computeRealFocalLengthMm(solution, effWidthMm, effHeightMm),
     [effHeightMm, effWidthMm, solution]
   );
 
   return (
-    <div className="mt-2.5 flex flex-col gap-2 rounded-lg bg-(--skyra-bg-canvas)/45 p-2.5 text-[11px]">
+    <div className="mt-3 flex flex-col gap-3 rounded-xl bg-(--skyra-bg-canvas)/45 p-3 text-[11px]">
       {distortion && (
         <div>
-          <div className="mb-1 flex items-center justify-between gap-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-(--skyra-text-muted)">
+          <div className="mb-1.5 flex items-center justify-between gap-2 text-[10px] font-semibold uppercase tracking-[0.06em] text-(--skyra-text-muted)">
             <span className="flex items-center gap-1">
               <Activity size={11} strokeWidth={1.6} aria-hidden="true" />
               TAN vs {distortion.modelLabel}
@@ -75,17 +103,27 @@ export function CalibrationDiagnosticsCard({
             </span>
           </div>
           <div className="grid grid-cols-3 gap-1.5 text-center tabular-nums">
-            <div className="rounded-md bg-(--skyra-surface-hover)/25 px-1.5 py-1">
-              <div className="text-[11px] text-(--skyra-text-muted)">TAN RMS</div>
-              <div className="font-semibold text-(--skyra-warning-text)">{distortion.tanRmsPx.toFixed(2)}px</div>
+            <div className="rounded-lg bg-(--skyra-surface-hover)/25 px-1.5 py-1.5">
+              <div className="whitespace-nowrap text-[10px] font-medium uppercase tracking-wide text-(--skyra-text-muted)">
+                TAN RMS
+              </div>
+              <div className="mt-0.5 text-xs font-semibold text-(--skyra-warning-text)">
+                {distortion.tanRmsPx.toFixed(2)}px
+              </div>
             </div>
-            <div className="rounded-md bg-(--skyra-surface-hover)/25 px-1.5 py-1">
-              <div className="text-[11px] text-(--skyra-text-muted)">Fit RMS</div>
-              <div className="font-semibold text-(--skyra-success-text)">{distortion.modelRmsPx.toFixed(2)}px</div>
+            <div className="rounded-lg bg-(--skyra-surface-hover)/25 px-1.5 py-1.5">
+              <div className="whitespace-nowrap text-[10px] font-medium uppercase tracking-wide text-(--skyra-text-muted)">
+                Fit RMS
+              </div>
+              <div className="mt-0.5 text-xs font-semibold text-(--skyra-success-text)">
+                {distortion.modelRmsPx.toFixed(2)}px
+              </div>
             </div>
-            <div className="rounded-md bg-(--skyra-surface-hover)/25 px-1.5 py-1">
-              <div className="text-[11px] text-(--skyra-text-muted)">Improved</div>
-              <div className="font-semibold text-(--skyra-accent)">
+            <div className="rounded-lg bg-(--skyra-surface-hover)/25 px-1.5 py-1.5">
+              <div className="whitespace-nowrap text-[10px] font-medium uppercase tracking-wide text-(--skyra-text-muted)">
+                Improved
+              </div>
+              <div className="mt-0.5 text-xs font-semibold text-(--skyra-accent)">
                 {distortion.improvementPct >= 0.5 ? `-${distortion.improvementPct.toFixed(0)}%` : "0%"}
               </div>
             </div>
@@ -94,13 +132,23 @@ export function CalibrationDiagnosticsCard({
       )}
 
       <div>
-        <label
-          htmlFor="skyra-sensor-preset"
-          className="mb-1 flex items-center gap-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-(--skyra-text-muted)"
-        >
-          <Aperture size={11} strokeWidth={1.6} aria-hidden="true" />
-          Real Focal Length (Sensor)
-        </label>
+        <div className="mb-1.5 flex items-center justify-between gap-2">
+          <label
+            htmlFor="skyra-sensor-preset"
+            className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-[0.06em] text-(--skyra-text-muted)"
+          >
+            <Aperture size={11} strokeWidth={1.6} aria-hidden="true" />
+            Real Focal Length (Sensor)
+          </label>
+          <span
+            tabIndex={0}
+            aria-label={`Calculated from the image long edge (${String(longEdgePx)} px)`}
+            data-tip={`Calculated from image long edge (${String(longEdgePx)} px)`}
+            className="inline-flex cursor-help items-center text-(--skyra-text-muted) hover:text-(--skyra-text-primary)"
+          >
+            <Info size={12} strokeWidth={1.6} aria-hidden="true" />
+          </span>
+        </div>
         <div className="flex items-center gap-1.5">
           <select
             id="skyra-sensor-preset"
@@ -132,9 +180,15 @@ export function CalibrationDiagnosticsCard({
           )}
         </div>
         {focalInfo && (
-          <div className="mt-1 flex items-center justify-between text-[11px] tabular-nums text-(--skyra-text-secondary)">
-            <span>Lens: {focalInfo.focalLengthMm.toFixed(1)} mm</span>
-            <span>Pitch: {focalInfo.pixelPitchUm.toFixed(2)} µm/px</span>
+          <div className="mt-2 grid grid-cols-2 gap-1.5 font-mono text-[10.5px] tabular-nums">
+            <div className="flex items-center justify-between gap-1 whitespace-nowrap rounded-md bg-(--skyra-surface-hover)/25 px-2 py-1">
+              <span className="text-(--skyra-text-muted)">Lens</span>
+              <span className="font-medium text-(--skyra-text-primary)">{focalInfo.focalLengthMm.toFixed(1)} mm</span>
+            </div>
+            <div className="flex items-center justify-between gap-1 whitespace-nowrap rounded-md bg-(--skyra-surface-hover)/25 px-2 py-1">
+              <span className="text-(--skyra-text-muted)">Pitch</span>
+              <span className="font-medium text-(--skyra-text-primary)">{focalInfo.pixelPitchUm.toFixed(2)} µm/px</span>
+            </div>
           </div>
         )}
       </div>

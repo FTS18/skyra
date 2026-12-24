@@ -62,7 +62,7 @@ export function ExternalSurveyLinks({ solution }: ExternalSurveyLinksProps) {
       <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-[0.06em] text-(--skyra-text-muted)">
         External Survey Links (On Click Only)
       </div>
-      <div className="flex flex-wrap gap-1.5">
+      <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
         {links.map((item) => (
           <a
             key={item.label}
@@ -70,7 +70,7 @@ export function ExternalSurveyLinks({ solution }: ExternalSurveyLinksProps) {
             target="_blank"
             rel="noopener noreferrer"
             data-tip={item.tip}
-            className="inline-flex items-center gap-1 rounded-md bg-(--skyra-bg-canvas)/50 px-2 py-1 text-[10.5px] font-medium text-(--skyra-text-secondary) transition-colors hover:bg-(--skyra-surface-hover) hover:text-(--skyra-accent)"
+            className="inline-flex items-center justify-center gap-1 whitespace-nowrap rounded-md bg-(--skyra-bg-canvas)/50 px-2 py-1.5 text-[10.5px] font-medium text-(--skyra-text-secondary) transition-colors hover:bg-(--skyra-surface-hover) hover:text-(--skyra-accent)"
           >
             {item.label}
             <ExternalLink size={10} strokeWidth={1.6} aria-hidden="true" />

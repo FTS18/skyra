@@ -168,18 +168,6 @@ export function IdentifiedTagsSection({
           );
         })}
       </div>
-
-      {(solution.unmatchedTransients?.length ?? 0) > 0 && (
-        <div className="mt-2 border-t border-(--skyra-border)/60 pt-2">
-          <div className="text-[10px] font-medium uppercase tracking-[0.05em] text-purple-300">
-            {String(solution.unmatchedTransients?.length ?? 0)} Unmatched Bright Source
-            {(solution.unmatchedTransients?.length ?? 0) === 1 ? "" : "s"}
-          </div>
-          <p className="mt-0.5 text-[10.5px] text-(--skyra-text-muted)">
-            Highlighted in violet diamonds — possible asteroid, satellite, comet, or nova.
-          </p>
-        </div>
-      )}
     </div>
   );
 }
