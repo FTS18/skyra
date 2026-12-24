@@ -13,6 +13,7 @@ export interface PublishTicketPayload {
   readonly score: number;
   readonly rmsPx: number;
   readonly indexSource: string;
+  readonly imageSha256?: string;
 }
 
 export const MIN_PUBLISH_INLIERS = 12;
@@ -160,7 +161,9 @@ export async function verifyPublishTicket(
     typeof p.inliers !== "number" ||
     typeof p.score !== "number" ||
     typeof p.rmsPx !== "number" ||
-    typeof p.indexSource !== "string"
+    typeof p.indexSource !== "string" ||
+    (p.imageSha256 !== undefined &&
+      (typeof p.imageSha256 !== "string" || !/^[0-9a-f]{64}$/i.test(p.imageSha256)))
   ) {
     return { ok: false, reason: "Incomplete publish ticket fields." };
   }

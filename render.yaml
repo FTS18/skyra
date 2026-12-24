@@ -1,3 +1,5 @@
+# Legacy fallback config only. Canonical cloud plate solver is Azure Container Apps
+# (see docs/DEPLOYMENT.md and .github/workflows/deploy-api.yml).
 services:
   - type: web
     name: skyra-api

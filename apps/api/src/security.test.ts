@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createApiApp } from "./app.ts";
 import { MemoryGalleryStore } from "./lib/galleryStore.ts";
-import { deriveDomainSecret, signPublishTicket } from "./lib/publishTicket.ts";
+import { deriveDomainSecret, sha256Hex, signPublishTicket } from "./lib/publishTicket.ts";
 import { validateCleanWebp } from "./lib/webpGuard.ts";
 import { createGalleryRouter } from "./routes/gallery.ts";
 
@@ -148,4 +148,57 @@ void test("Turnstile blocks anonymous publish/report without valid token and let
     body: JSON.stringify({ reason: "spam", turnstileToken: "bad-token" })
   });
   assert.equal(anonBadReport.status, 403);
+});
+
+void test("publishTicket rejects mismatched display WebP when imageSha256 is bound", async () => {
+  const store = new MemoryGalleryStore();
+  const app = createApiApp(TEST_ENV, { galleryStore: store });
+
+  const makeWebp = (marker: number) => {
+    const buf = new Uint8Array(24);
+    const enc = new TextEncoder();
+    buf.set(enc.encode("RIFF"), 0);
+    new DataView(buf.buffer).setUint32(4, 16, true);
+    buf.set(enc.encode("WEBP"), 8);
+    buf.set(enc.encode("VP8 "), 12);
+    new DataView(buf.buffer).setUint32(16, 4, true);
+    buf[20] = marker;
+    return buf;
+  };
+
+  const goodBytes = makeWebp(1);
+  const badBytes = makeWebp(2);
+  const boundHash = await sha256Hex(goodBytes);
+  const ticket = await signPublishTicket(
+    {
+      raDeg: 83.8, decDeg: -5.4, fovWDeg: 2, fovHDeg: 1.5, rollDeg: 0,
+      parity: 1, scaleArcsec: 3, inliers: 28, score: 98, rmsPx: 0.5, indexSource: "wide",
+      imageSha256: boundHash
+    },
+    TEST_SECRET
+  );
+
+  const mismatchRes = await app.request("http://localhost/api/gallery/publish", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      publishTicket: ticket, title: "Swapped Image", license: "cc0",
+      consentAccepted: true,
+      displayWebpBase64: Buffer.from(badBytes).toString("base64"),
+      thumbWebpBase64: Buffer.from(badBytes).toString("base64")
+    })
+  });
+  assert.equal(mismatchRes.status, 403);
+
+  const validRes = await app.request("http://localhost/api/gallery/publish", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      publishTicket: ticket, title: "Bound Image", license: "cc0",
+      consentAccepted: true,
+      displayWebpBase64: Buffer.from(goodBytes).toString("base64"),
+      thumbWebpBase64: Buffer.from(goodBytes).toString("base64")
+    })
+  });
+  assert.equal(validRes.status, 201);
 });

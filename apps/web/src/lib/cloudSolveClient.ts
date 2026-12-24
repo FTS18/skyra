@@ -29,6 +29,7 @@ export interface CloudSolveRequestParams {
   readonly useDeepIndex?: boolean;
   readonly deepSearch?: boolean;
   readonly preferCloudPacksOnly?: boolean;
+  readonly imageSha256?: string;
   readonly extraReferenceBodies?: readonly ExtraReferenceBody[];
   readonly signal?: AbortSignal;
   readonly onColdStartRetry?: () => void;
@@ -125,6 +126,7 @@ export async function requestCloudPlateSolve(params: CloudSolveRequestParams): P
     ...(params.useDeepIndex !== undefined ? { useDeepIndex: params.useDeepIndex } : {}),
     ...(params.deepSearch !== undefined ? { deepSearch: params.deepSearch } : {}),
     ...(params.preferCloudPacksOnly !== undefined ? { preferCloudPacksOnly: params.preferCloudPacksOnly } : {}),
+    ...(params.imageSha256 ? { imageSha256: params.imageSha256 } : {}),
     ...(params.extraReferenceBodies && params.extraReferenceBodies.length > 0
       ? { extraReferenceBodies: params.extraReferenceBodies }
       : {})

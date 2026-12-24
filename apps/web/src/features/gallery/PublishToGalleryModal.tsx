@@ -106,10 +106,7 @@ export function PublishToGalleryModal({
     setErrorMsg(null);
     try {
       let ticket = publishTicket;
-      if (!ticket) {
-        if (!extraction || extraction.stars.length < 12) {
-          throw new Error("Need at least 12 extracted stars to verify plate ticket.");
-        }
+      if (extraction && extraction.stars.length >= 12) {
         const verified = await requestCloudPlateSolve({
           width: width || solution.projection.width,
           height: height || solution.projection.height,
@@ -117,12 +114,15 @@ export function PublishToGalleryModal({
           hintedVerticalFovDeg: solution.fovHeightDeg,
           fovHintSource: "manual",
           parityMode: solution.parity === -1 ? "mirrored" : "normal",
-          useDeepIndex: solution.fovHeightDeg <= 3.8
+          useDeepIndex: solution.fovHeightDeg <= 3.8,
+          imageSha256: assets.displaySha256
         });
         if (!verified.publishTicket) {
           throw new Error("Could not mint cloud verification ticket for this solve.");
         }
         ticket = verified.publishTicket;
+      } else if (!ticket) {
+        throw new Error("Need at least 12 extracted stars to verify plate ticket.");
       }
       const transients = (solution.unmatchedTransients ?? []).slice(0, 40).map((t) => ({
         raHours: Number(t.raHours.toFixed(6)),

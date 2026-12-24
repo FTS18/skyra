@@ -5,6 +5,7 @@ export interface EncodedGalleryAssets {
   readonly thumbBase64: string;
   readonly displayBytes: number;
   readonly thumbBytes: number;
+  readonly displaySha256: string;
 }
 
 const MAX_DISPLAY_DIM = 1600;
@@ -100,6 +101,10 @@ export async function encodeGalleryWebpAssets(
       renderVariant(MAX_DISPLAY_DIM, DISPLAY_QUALITY),
       renderVariant(MAX_THUMB_DIM, THUMB_QUALITY)
     ]);
+    const digest = await crypto.subtle.digest("SHA-256", displayBytesArr);
+    const displaySha256 = Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
     const displayBlob = new Blob([displayBytesArr], { type: "image/webp" });
     const thumbBlob = new Blob([thumbBytesArr], { type: "image/webp" });
     return {
@@ -108,7 +113,8 @@ export async function encodeGalleryWebpAssets(
       displayBase64: bytesToBase64(displayBytesArr),
       thumbBase64: bytesToBase64(thumbBytesArr),
       displayBytes: displayBytesArr.byteLength,
-      thumbBytes: thumbBytesArr.byteLength
+      thumbBytes: thumbBytesArr.byteLength,
+      displaySha256
     };
   } finally {
     bitmap.close();

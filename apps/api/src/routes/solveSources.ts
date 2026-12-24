@@ -49,6 +49,7 @@ const solveSourcesSchema = z.object({
   useDeepIndex: z.boolean().optional(),
   deepSearch: z.boolean().optional(),
   preferCloudPacksOnly: z.boolean().optional(),
+  imageSha256: z.string().trim().regex(/^[0-9a-f]{64}$/i).optional(),
   extraReferenceBodies: z.array(extraBodySchema).max(24).optional()
 });
 
@@ -229,7 +230,8 @@ export function createSolveSourcesRouter(
               inliers: sol.matchedInliers,
               score: sol.logOddsScore,
               rmsPx: sol.residualRmsPx,
-              indexSource: result.indexSource ?? "cloud"
+              indexSource: result.indexSource ?? "cloud",
+              ...(parsed.data.imageSha256 ? { imageSha256: parsed.data.imageSha256.toLowerCase() } : {})
             },
             publishSecret
           );

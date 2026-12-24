@@ -346,11 +346,14 @@ export function createGalleryRouter(options: GalleryRouterOptions): Hono {
     if (!thumbCheck.ok) return c.json({ ok: false, error: thumbCheck.reason }, 400);
 
     const t = verified.payload;
+    const sha256 = await sha256Hex(displayBytes);
+    if (t.imageSha256 && !timingSafeEqualStr(sha256, t.imageSha256.toLowerCase())) {
+      return c.json({ ok: false, error: "Uploaded image does not match the solved plate ticket." }, 403);
+    }
     const id = crypto.randomUUID().replace(/-/g, "").slice(0, 16);
     const deleteToken = `${crypto.randomUUID().replace(/-/g, "")}${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
     const deleteTokenHash = await sha256Hex(deleteToken);
     const shareToken = visibility === "unlisted" ? crypto.randomUUID().replace(/-/g, "").slice(0, 20) : null;
-    const sha256 = await sha256Hex(displayBytes);
     const healpixO5 = vecToHealpixNest(
       HEALPIX_ORDER,
       raDecToUnitCartesian((((t.raDeg % 360) + 360) % 360) / 15, t.decDeg)
