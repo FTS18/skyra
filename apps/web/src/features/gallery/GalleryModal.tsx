@@ -22,11 +22,13 @@ import {
 } from "../../lib/galleryClient.ts";
 import { formatDecDms, formatRaHms } from "../matcher/matcherUtils.ts";
 import type { SolveHistoryEntry } from "../matcher/solveHistory.ts";
+import { AllSkyCoverageTab } from "./AllSkyCoverageTab.tsx";
 import {
   AuthorAvatar,
   GalleryFilterBar,
   matchesFovFilter,
-  type GalleryFovFilter
+  type GalleryFovFilter,
+  type GalleryTab
 } from "./GalleryFilterBar.tsx";
 import { GalleryLegalModal } from "./GalleryLegalModal.tsx";
 import { GalleryPlateDetail } from "./GalleryPlateDetail.tsx";
@@ -38,6 +40,7 @@ const SKELETON_COUNT = 6;
 
 export interface GalleryModalProps {
   readonly open: boolean;
+  readonly initialTab?: GalleryTab;
   readonly localHistory?: readonly SolveHistoryEntry[];
   readonly activePhotoName?: string | null;
   readonly activeCanPublish?: boolean;
@@ -69,6 +72,7 @@ function PlateSkeletonGrid() {
 
 export function GalleryModal({
   open,
+  initialTab = "public",
   localHistory = [],
   activePhotoName = null,
   activeCanPublish = false,
@@ -82,7 +86,7 @@ export function GalleryModal({
   onJumpToCoords
 }: GalleryModalProps) {
   const dialogRef = useRef<HTMLDivElement | null>(null);
-  const [tab, setTab] = useState<"public" | "vault">("public");
+  const [tab, setTab] = useState<GalleryTab>(initialTab);
   const [legalOpen, setLegalOpen] = useState(false);
   const [authUser, setAuthUser] = useState<SkyraAuthUser | null>(null);
   const [authOpen, setAuthOpen] = useState(false);
@@ -164,11 +168,17 @@ export function GalleryModal({
 
   useEffect(() => {
     if (!open) return;
+    setTab(initialTab);
+  }, [initialTab, open]);
+
+  useEffect(() => {
+    if (!open) return;
     setSelected(null);
     setConfirmLocalDeleteId(null);
     setStatusMsg(null);
+    if (tab === "map") return;
     void loadFeed();
-  }, [open, loadFeed]);
+  }, [open, loadFeed, tab]);
 
   const visiblePublicItems = useMemo(
     () => items.filter((plate) => matchesFovFilter(plate, fovFilter)),
@@ -463,6 +473,36 @@ export function GalleryModal({
                 ? {
                     onBlinkPair: (plateA, plateB, pool) => {
                       onBlinkGalleryPair(plateA, plateB, pool);
+                      onClose();
+                    }
+                  }
+                : {})}
+            />
+          ) : tab === "map" ? (
+            <AllSkyCoverageTab
+              onOpenDetail={(plate) => {
+                setSelected(plate);
+              }}
+              {...(onAnalyzeGalleryPlate
+                ? {
+                    onAnalyzePlate: (plate) => {
+                      onAnalyzeGalleryPlate(plate);
+                      onClose();
+                    }
+                  }
+                : {})}
+              {...(onBlinkGalleryPair
+                ? {
+                    onBlinkPair: (plateA, plateB, pool) => {
+                      onBlinkGalleryPair(plateA, plateB, pool);
+                      onClose();
+                    }
+                  }
+                : {})}
+              {...(onJumpToCoords
+                ? {
+                    onJumpToCoords: (ra, dec, fov, label) => {
+                      onJumpToCoords(ra, dec, fov, label);
                       onClose();
                     }
                   }

@@ -1,5 +1,5 @@
 import { raDecToUnitCartesian, type CartesianVec3 } from "@skyra/astro-core";
-import { Compass, Eye, Globe, Loader2, ScanSearch, X } from "lucide-react";
+import { Compass, Eye, Globe, Loader2, Map as MapIcon, ScanSearch, X } from "lucide-react";
 import { ProtectedImage } from "../../components/ProtectedImage.tsx";
 import { resolveGalleryMediaUrl, type GalleryPlateView } from "../../lib/galleryClient.ts";
 
@@ -15,6 +15,7 @@ export interface LiveAtlasStripProps {
   readonly onProjectPlate: (plate: GalleryPlateView) => void;
   readonly onAnalyzePlate: (plate: GalleryPlateView) => void;
   readonly onOpenGallery: () => void;
+  readonly onOpenCoverageMap?: () => void;
   readonly onRefresh?: () => void;
   readonly onClose: () => void;
 }
@@ -31,6 +32,7 @@ export function LiveAtlasStrip({
   onProjectPlate,
   onAnalyzePlate,
   onOpenGallery,
+  onOpenCoverageMap,
   onRefresh,
   onClose
 }: LiveAtlasStripProps) {
@@ -52,6 +54,17 @@ export function LiveAtlasStrip({
           )}
         </div>
         <div className="flex items-center gap-1">
+          {onOpenCoverageMap && (
+            <button
+              type="button"
+              onClick={onOpenCoverageMap}
+              data-tip="Open 2D All-Sky Mollweide coverage map"
+              className="skyra-touch-btn inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-(--skyra-accent) hover:bg-(--skyra-accent)/15"
+            >
+              <MapIcon size={11} aria-hidden="true" />
+              Sky Map
+            </button>
+          )}
           <button
             type="button"
             onClick={onOpenGallery}

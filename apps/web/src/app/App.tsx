@@ -334,6 +334,7 @@ export function App() {
   const appliedDeepTargetRef = useRef(false);
   const [matcherOpen, setMatcherOpen] = useState(false);
   const [openGalleryTrigger, setOpenGalleryTrigger] = useState(0);
+  const [openGalleryTab, setOpenGalleryTab] = useState<"public" | "map" | "vault">("public");
   const [cosmosOpen, setCosmosOpen] = useState(false);
   const [cosmosTab, setCosmosTab] = useState<CosmosTab>("today");
   const [cosmosCompareTarget, setCosmosCompareTarget] = useState<CompareTargetSpec | null>(null);
@@ -1820,6 +1821,12 @@ export function App() {
                   void plateSolver.openGalleryPlate(plate);
                 }}
                 onOpenGallery={() => {
+                  setOpenGalleryTab("public");
+                  setOpenGalleryTrigger((n) => n + 1);
+                  setMatcherOpen(true);
+                }}
+                onOpenCoverageMap={() => {
+                  setOpenGalleryTab("map");
                   setOpenGalleryTrigger((n) => n + 1);
                   setMatcherOpen(true);
                 }}
@@ -1995,6 +2002,7 @@ export function App() {
         framingApplied={matcherFramingApplied}
         solveHistory={solveHistory}
         openGalleryTrigger={openGalleryTrigger}
+        openGalleryTab={openGalleryTab}
         onOpenCosmos={() => {
           setCosmosOpen(true);
         }}

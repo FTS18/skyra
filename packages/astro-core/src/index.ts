@@ -108,6 +108,31 @@ export {
   type DeviceOrientationSample
 } from "./sensors/orientationFusion.ts";
 export {
+  buildEclipticPolyline,
+  buildGreatCirclePolyline,
+  eqToGalacticDeg,
+  galacticToEqDeg,
+  projectMollweide,
+  projectSkyCoords,
+  SKY_LANDMARKS,
+  splitPolylineOnSeam,
+  unprojectMollweide,
+  unprojectSkyCoords,
+  wrapLon360,
+  type AllSkyFrame,
+  type AllSkyPoint,
+  type SkyLandmark
+} from "./coords/allSkyMap.ts";
+export {
+  angularSeparationDeg,
+  computeAllSkyCoverageStats,
+  isPointInsidePlate,
+  samplePlateFootprintSegments,
+  type AllSkyCoverageStats,
+  type AllSkyOverlapHotspot,
+  type AllSkyPlateInput
+} from "./coords/allSkyCoverage.ts";
+export {
   computeVisibilitySchedule,
   type VisibilitySchedule
 } from "./coords/riseSet.ts";

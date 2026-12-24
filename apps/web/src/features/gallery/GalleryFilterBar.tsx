@@ -1,6 +1,7 @@
-import { Lock, Search, X } from "lucide-react";
+import { Lock, Map as MapIcon, Search, X } from "lucide-react";
 import type { GalleryPlateView, GallerySortMode } from "../../lib/galleryClient.ts";
 
+export type GalleryTab = "public" | "map" | "vault";
 export type GalleryFovFilter = "all" | "wide" | "tele" | "subdeg";
 
 const FOV_OPTIONS: readonly { readonly id: GalleryFovFilter; readonly label: string }[] = [
@@ -41,8 +42,8 @@ export function AuthorAvatar({ name }: { readonly name: string }) {
 }
 
 export interface GalleryFilterBarProps {
-  readonly tab: "public" | "vault";
-  readonly onChangeTab: (tab: "public" | "vault") => void;
+  readonly tab: GalleryTab;
+  readonly onChangeTab: (tab: GalleryTab) => void;
   readonly dsoQuery: string;
   readonly onChangeDsoQuery: (q: string) => void;
   readonly fovFilter: GalleryFovFilter;
@@ -81,6 +82,21 @@ export function GalleryFilterBar({
           }`}
         >
           Public Gallery
+        </button>
+        <button
+          type="button"
+          aria-pressed={tab === "map"}
+          onClick={() => {
+            onChangeTab("map");
+          }}
+          className={`skyra-touch-btn inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium whitespace-nowrap transition-colors ${
+            tab === "map"
+              ? "bg-(--skyra-accent)/20 text-(--skyra-accent)"
+              : "text-(--skyra-text-muted) hover:text-(--skyra-text-primary)"
+          }`}
+        >
+          <MapIcon size={11} aria-hidden="true" />
+          All-Sky Map
         </button>
         <button
           type="button"

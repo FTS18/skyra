@@ -30,6 +30,7 @@ import type { HorizonMaskMode, PlateFovHintMode, PlateSolveStatus } from "../../
 import type { SearchableTarget } from "../sky-hud/SearchPanel.tsx";
 import type { GalleryPlateView } from "../../lib/galleryClient.ts";
 import { fetchGalleryAtlas } from "../../lib/galleryClient.ts";
+import type { GalleryTab } from "../gallery/GalleryFilterBar.tsx";
 import { GalleryModal } from "../gallery/GalleryModal.tsx";
 import { PublishToGalleryModal } from "../gallery/PublishToGalleryModal.tsx";
 import { SurveyComparePanel } from "../cosmos/SurveyComparePanel.tsx";
@@ -90,6 +91,7 @@ export interface SkyPhotoMatcherModalProps {
   readonly framingApplied: boolean;
   readonly solveHistory: readonly SolveHistoryEntry[];
   readonly openGalleryTrigger?: number;
+  readonly openGalleryTab?: GalleryTab;
   readonly onOpenCosmos?: () => void;
   readonly getRawSourceFile: () => File | null;
   readonly onClose: () => void;
@@ -184,6 +186,7 @@ export function SkyPhotoMatcherModal(props: SkyPhotoMatcherModalProps) {
     framingApplied,
     solveHistory,
     openGalleryTrigger = 0,
+    openGalleryTab = "public",
     onOpenCosmos,
     getRawSourceFile,
     onClose,
@@ -774,6 +777,7 @@ export function SkyPhotoMatcherModal(props: SkyPhotoMatcherModalProps) {
       />
       <GalleryModal
         open={galleryOpen}
+        initialTab={openGalleryTab}
         localHistory={solveHistory}
         activePhotoName={photoName}
         activeCanPublish={Boolean(
