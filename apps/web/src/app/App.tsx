@@ -3,6 +3,7 @@ import {
   computeSkyQuaternion,
   computeVedicPanchang,
   isIndiaLocation,
+  raDecToUnitCartesian,
   rotateVecByQuaternion,
   unitCartesianToHorizontal,
   type FramingConfig,
@@ -38,8 +39,12 @@ import {
   saveSolveToHistory,
   type SolveHistoryEntry
 } from "../features/matcher/solveHistory.ts";
+import type { CompareTargetSpec, CosmosTab } from "../features/cosmos/cosmosCatalog.ts";
 import type { UnifiedPlannerTab } from "../features/planner/AstroPlannerPanel.tsx";
 
+const CosmosModal = lazy(() =>
+  import("../features/cosmos/CosmosModal.tsx").then((m) => ({ default: m.CosmosModal }))
+);
 const LiveAtlasStrip = lazy(() =>
   import("../features/gallery/LiveAtlasStrip.tsx").then((m) => ({ default: m.LiveAtlasStrip }))
 );
@@ -329,6 +334,9 @@ export function App() {
   const appliedDeepTargetRef = useRef(false);
   const [matcherOpen, setMatcherOpen] = useState(false);
   const [openGalleryTrigger, setOpenGalleryTrigger] = useState(0);
+  const [cosmosOpen, setCosmosOpen] = useState(false);
+  const [cosmosTab, setCosmosTab] = useState<CosmosTab>("today");
+  const [cosmosCompareTarget, setCosmosCompareTarget] = useState<CompareTargetSpec | null>(null);
   const [photoOverlayActive, setPhotoOverlayActive] = useState(false);
   const [photoFootprintActive, setPhotoFootprintActive] = useState(false);
   const [photoOverlayOptions, setPhotoOverlayOptions] = useState<PhotoOverlayRenderOptions>(
@@ -848,6 +856,20 @@ export function App() {
         onJumpToNextPass: (noradId: number) => {
           handleJumpToNextPass(noradId, activeSelection.target.name);
         },
+        onCompareBands: (raDeg: number, decDeg: number, fovDeg: number, name: string) => {
+          setCosmosCompareTarget({
+            id: `target-${activeSelection.target.id}`,
+            name,
+            subtitle: activeSelection.dsoTypeLabel ?? "Deep-sky object",
+            raDeg,
+            decDeg,
+            fovDeg,
+            defaultBandA: "dss2",
+            defaultBandB: "wise"
+          });
+          setCosmosTab("compare");
+          setCosmosOpen(true);
+        },
         onSelectFov: setFovDeg,
         onClose: clearSelection
       }
@@ -1052,6 +1074,10 @@ export function App() {
     onToggleAtlas: () => {
       triggerHaptic("light");
       communityAtlas.toggleAtlas();
+    },
+    onOpenCosmos: () => {
+      triggerHaptic("light");
+      setCosmosOpen(true);
     },
     onToggleImmersiveHud: () => {
       triggerHaptic("light");
@@ -1969,6 +1995,9 @@ export function App() {
         framingApplied={matcherFramingApplied}
         solveHistory={solveHistory}
         openGalleryTrigger={openGalleryTrigger}
+        onOpenCosmos={() => {
+          setCosmosOpen(true);
+        }}
         getRawSourceFile={plateSolver.getRawSourceFile}
         onClose={() => {
           setMatcherOpen(false);
@@ -2018,6 +2047,24 @@ export function App() {
         }}
         unprojectClientPointToEq={unprojectClientPointToEq}
       />
+      {cosmosOpen && (
+        <Suspense fallback={null}>
+          <CosmosModal
+            open={cosmosOpen}
+            initialTab={cosmosTab}
+            initialCompareTarget={cosmosCompareTarget}
+            spaceWeather={spaceWeather}
+            onClose={() => {
+              setCosmosOpen(false);
+            }}
+            onJumpToCoords={(raHours, decDeg, fovDeg) => {
+              setViewModeState("sky");
+              prepareCameraMove();
+              flyToUnitEquatorial(raDecToUnitCartesian(raHours, decDeg), fovDeg);
+            }}
+          />
+        </Suspense>
+      )}
     </main>
   );
 }

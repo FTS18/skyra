@@ -17,7 +17,8 @@ const envSchema = z.object({
   AZURE_SOLVER_BASE_URL: z.url().trim().optional(),
   GALLERY_MODERATOR_KEY: z.string().trim().min(16).optional(),
   FIREBASE_PROJECT_ID: z.string().trim().min(1).optional(),
-  R2_PUBLIC_BASE_URL: z.url().trim().optional()
+  R2_PUBLIC_BASE_URL: z.url().trim().optional(),
+  NASA_API_KEY: z.string().trim().min(1).optional()
 });
 
 export type ApiEnv = z.infer<typeof envSchema>;

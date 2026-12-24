@@ -1,4 +1,4 @@
-import { Compass, Globe, HardDrive, Heart, Lock, LogOut, ScanSearch, Trash2, Upload, User, X } from "lucide-react";
+import { Compass, Globe, HardDrive, Heart, Lock, LogOut, ScanSearch, Sparkles, Trash2, Upload, User, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useDialogFocus } from "../../hooks/useDialogFocus.ts";
 import {
@@ -46,6 +46,7 @@ export interface GalleryModalProps {
   readonly onAnalyzeGalleryPlate?: (plate: GalleryPlateView) => void;
   readonly onBlinkGalleryPair?: (plateA: GalleryPlateView, plateB: GalleryPlateView, pool: readonly GalleryPlateView[]) => void;
   readonly onOpenPublishActive?: () => void;
+  readonly onOpenCosmos?: () => void;
   readonly onClose: () => void;
   readonly onJumpToCoords?: (raHours: number, decDeg: number, fovDeg: number, label: string) => void;
 }
@@ -76,6 +77,7 @@ export function GalleryModal({
   onAnalyzeGalleryPlate,
   onBlinkGalleryPair,
   onOpenPublishActive,
+  onOpenCosmos,
   onClose,
   onJumpToCoords
 }: GalleryModalProps) {
@@ -307,6 +309,20 @@ export function GalleryModal({
             </div>
 
             <div className="flex shrink-0 items-center gap-1">
+              {onOpenCosmos && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenCosmos();
+                  }}
+                  data-tip="Explore NASA Live Sun/Earth, Multi-Band Compare, APOD & Reels"
+                  className="skyra-touch-btn inline-flex items-center gap-1 rounded-lg bg-(--skyra-surface-hover)/45 px-2.5 py-1 text-[11px] font-medium whitespace-nowrap text-(--skyra-text-primary) hover:bg-(--skyra-surface-hover)"
+                >
+                  <Sparkles size={12} className="text-(--skyra-accent)" aria-hidden="true" />
+                  <span className="hidden sm:inline">Cosmos</span>
+                </button>
+              )}
               {isFirebaseAuthConfigured() &&
                 (authUser ? (
                   <button

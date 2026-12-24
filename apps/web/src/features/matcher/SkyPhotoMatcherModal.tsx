@@ -43,6 +43,7 @@ import type { GalleryPlateView } from "../../lib/galleryClient.ts";
 import { fetchGalleryAtlas } from "../../lib/galleryClient.ts";
 import { GalleryModal } from "../gallery/GalleryModal.tsx";
 import { PublishToGalleryModal } from "../gallery/PublishToGalleryModal.tsx";
+import { SurveyComparePanel } from "../cosmos/SurveyComparePanel.tsx";
 import { BatchSolveModal } from "./BatchSolveModal.tsx";
 import { CatalogBlinkModal } from "./CatalogBlinkPanel.tsx";
 import type { AnnotationLayerVisibility } from "./drawPhotoAnnotations.ts";
@@ -98,6 +99,7 @@ export interface SkyPhotoMatcherModalProps {
   readonly framingApplied: boolean;
   readonly solveHistory: readonly SolveHistoryEntry[];
   readonly openGalleryTrigger?: number;
+  readonly onOpenCosmos?: () => void;
   readonly getRawSourceFile: () => File | null;
   readonly onClose: () => void;
   readonly onUploadFile: (file: File) => void;
@@ -191,6 +193,7 @@ export function SkyPhotoMatcherModal(props: SkyPhotoMatcherModalProps) {
     framingApplied,
     solveHistory,
     openGalleryTrigger = 0,
+    onOpenCosmos,
     getRawSourceFile,
     onClose,
     onUploadFile,
@@ -245,6 +248,11 @@ export function SkyPhotoMatcherModal(props: SkyPhotoMatcherModalProps) {
   const [nearbyLoading, setNearbyLoading] = useState(false);
   const [nearbyError, setNearbyError] = useState<string | null>(null);
   const [nearbyNonce, setNearbyNonce] = useState(0);
+  const [surveyCompareActive, setSurveyCompareActive] = useState(false);
+
+  useEffect(() => {
+    setSurveyCompareActive(false);
+  }, [previewUrl, solution]);
 
   useEffect(() => {
     if (open && openGalleryTrigger > 0) {
@@ -640,10 +648,11 @@ export function SkyPhotoMatcherModal(props: SkyPhotoMatcherModalProps) {
                           disabled={disabled}
                           aria-pressed={active}
                           onClick={() => {
+                            setSurveyCompareActive(false);
                             toggleLayer(key);
                           }}
                           className={`skyra-touch-btn flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 py-1 text-[11px] font-medium transition-colors disabled:opacity-40 ${
-                            active
+                            active && !surveyCompareActive
                               ? "bg-(--skyra-accent)/20 text-(--skyra-accent)"
                               : "text-(--skyra-text-muted) hover:bg-(--skyra-surface-hover)/45 hover:text-(--skyra-text-primary)"
                           }`}
@@ -653,9 +662,37 @@ export function SkyPhotoMatcherModal(props: SkyPhotoMatcherModalProps) {
                         </button>
                       );
                     })}
+                    <button
+                      type="button"
+                      disabled={!solution}
+                      aria-pressed={surveyCompareActive}
+                      onClick={() => {
+                        setSurveyCompareActive((v) => !v);
+                      }}
+                      data-tip="Compare your solved photo against Pan-STARRS, DSS2, 2MASS, AllWISE, H-alpha, or X-Ray"
+                      className={`skyra-touch-btn flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border-l border-(--skyra-border) pl-2.5 pr-2 py-1 text-[11px] font-medium transition-colors disabled:opacity-40 ${
+                        surveyCompareActive
+                          ? "bg-(--skyra-accent)/25 text-(--skyra-accent)"
+                          : "text-(--skyra-text-secondary) hover:bg-(--skyra-surface-hover)/45 hover:text-(--skyra-text-primary)"
+                      }`}
+                    >
+                      <Contrast size={12} strokeWidth={1.5} aria-hidden="true" />
+                      Survey
+                    </button>
                   </div>
                 </div>
 
+                {surveyCompareActive && solution ? (
+                  <SurveyComparePanel
+                    imageUrl={previewUrl}
+                    title={photoName ?? "Solved Photo"}
+                    raDeg={(((solution.centerRaHours * 15) % 360) + 360) % 360}
+                    decDeg={solution.centerDecDeg}
+                    fovDeg={Math.max(solution.fovWidthDeg, solution.fovHeightDeg)}
+                    rollDeg={solution.rollDeg}
+                    parity={solution.parity}
+                  />
+                ) : (
                 <PhotoAnnotationCanvas
                   previewUrl={previewUrl}
                   photoName={photoName ?? "Sky Photo"}
@@ -685,6 +722,7 @@ export function SkyPhotoMatcherModal(props: SkyPhotoMatcherModalProps) {
                   }}
                   onSelectTarget={onSelectTarget}
                 />
+                )}
               </div>
 
               <MatcherDiagnosticsSidebar
@@ -834,6 +872,7 @@ export function SkyPhotoMatcherModal(props: SkyPhotoMatcherModalProps) {
         onOpenPublishActive={() => {
           setPublishOpen(true);
         }}
+        {...(onOpenCosmos ? { onOpenCosmos } : {})}
         onClose={() => {
           setGalleryOpen(false);
         }}

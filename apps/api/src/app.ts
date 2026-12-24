@@ -9,6 +9,7 @@ import { createCometsRouter } from "./routes/comets.ts";
 import { createGalleryRouter } from "./routes/gallery.ts";
 import { createMediaRouter } from "./routes/media.ts";
 import { createSolveSourcesRouter } from "./routes/solveSources.ts";
+import { createSpaceMediaRouter } from "./routes/spaceMedia.ts";
 import { createSpaceWeatherRouter } from "./routes/spaceWeather.ts";
 import { createTleRouter } from "./routes/tle.ts";
 import { createViewsRouter } from "./routes/views.ts";
@@ -82,6 +83,13 @@ export function createApiApp(env: ApiEnv, options: ApiAppOptions = {}): Hono {
   app.route("/api/wiki", createWikiRouter());
   app.route("/api/weather", createWeatherRouter());
   app.route("/api/space-weather", createSpaceWeatherRouter());
+  app.route(
+    "/api/space-media",
+    createSpaceMediaRouter({
+      nasaApiKey: env.NASA_API_KEY,
+      cacheBucket: options.publicBucket ?? null
+    })
+  );
   app.route("/api/alerts", createAlertsRouter());
   app.route(
     "/api/solve-sources",

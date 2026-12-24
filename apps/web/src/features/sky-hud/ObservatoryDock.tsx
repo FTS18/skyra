@@ -20,6 +20,7 @@ import {
   Satellite,
   Search,
   SlidersHorizontal,
+  Sparkles,
   Tag
 } from "lucide-react";
 import {
@@ -63,6 +64,7 @@ export interface ObservatoryDockProps {
   readonly onCycleGroundMode: () => void;
   readonly onToggleSatellites: () => void;
   readonly onToggleAtlas?: () => void;
+  readonly onOpenCosmos?: () => void;
   readonly onToggleGyro: () => void;
   readonly onToggleAr: () => void;
   readonly onToggleImmersiveHud: () => void;
@@ -122,6 +124,7 @@ export function ObservatoryDock({
   onCycleGroundMode,
   onToggleSatellites,
   onToggleAtlas,
+  onOpenCosmos,
   onToggleGyro,
   onToggleAr,
   onToggleImmersiveHud,
@@ -275,6 +278,7 @@ export function ObservatoryDock({
         onCycleGroundMode={onCycleGroundMode}
         onToggleSatellites={onToggleSatellites}
         {...(onToggleAtlas ? { onToggleAtlas } : {})}
+        {...(onOpenCosmos ? { onOpenCosmos } : {})}
         onToggleAr={onToggleAr}
         onToggleNightMode={onToggleNightMode}
         onToggleImmersiveHud={onToggleImmersiveHud}
@@ -423,6 +427,19 @@ export function ObservatoryDock({
             >
               <Globe size={15} strokeWidth={1.5} aria-hidden="true" />
               <span className="hidden xl:inline">Atlas</span>
+            </HudButton>
+          )}
+
+          {onOpenCosmos && (
+            <HudButton
+              variant="dock"
+              onClick={onOpenCosmos}
+              aria-label="Open Skyra Cosmos hub"
+              data-tip="Daily APOD, 4K wallpapers, Live Sun/Earth, Multi-Band Compare & Reels"
+              className="hidden md:inline-flex md:px-2.5 xl:px-3"
+            >
+              <Sparkles size={15} strokeWidth={1.5} aria-hidden="true" />
+              <span className="hidden xl:inline">Cosmos</span>
             </HudButton>
           )}
 

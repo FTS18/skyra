@@ -1,4 +1,4 @@
-import { Compass, Copy, Flag, Heart, ScanSearch, Trash2 } from "lucide-react";
+import { Compass, Contrast, Copy, Flag, Heart, ScanSearch, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import type {
   GalleryPlateView,
@@ -8,6 +8,7 @@ import type {
 import { formatDecDms, formatRaHms } from "../matcher/matcherUtils.ts";
 import { AuthorAvatar } from "./GalleryFilterBar.tsx";
 import { GalleryNearbyPlatesStrip } from "./GalleryNearbyPlatesStrip.tsx";
+import { PlateSurveyCompare } from "./PlateSurveyCompare.tsx";
 import { TurnstileChallenge } from "./TurnstileChallenge.tsx";
 import { VaultImage } from "./VaultImage.tsx";
 
@@ -63,10 +64,12 @@ export function GalleryPlateDetail({
   const [submittingReport, setSubmittingReport] = useState(false);
   const [reportTurnstileToken, setReportTurnstileToken] = useState<string | null>(null);
   const [reportTurnstileReset, setReportTurnstileReset] = useState(0);
+  const [compareOpen, setCompareOpen] = useState(false);
 
   useEffect(() => {
     setConfirmingDelete(false);
     setReportOpen(false);
+    setCompareOpen(false);
     setReportReason("other");
     setReportDetails("");
     setReportTurnstileToken(null);
@@ -111,6 +114,21 @@ export function GalleryPlateDetail({
               Analyze Plate
             </button>
           )}
+          <button
+            type="button"
+            aria-pressed={compareOpen}
+            onClick={() => {
+              setCompareOpen((v) => !v);
+            }}
+            className={`skyra-touch-btn inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-[11px] font-medium transition-colors ${
+              compareOpen
+                ? "bg-(--skyra-accent)/28 text-(--skyra-accent)"
+                : "bg-(--skyra-surface-hover)/50 text-(--skyra-text-primary) hover:bg-(--skyra-surface-hover)"
+            }`}
+          >
+            <Contrast size={12} aria-hidden="true" />
+            {compareOpen ? "Hide Survey" : "Compare Survey"}
+          </button>
           {onJumpToCoords && (
             <button
               type="button"
@@ -293,12 +311,16 @@ export function GalleryPlateDetail({
         </div>
       )}
 
-      <VaultImage
-        mediaPath={plate.displayUrl}
-        visibility={plate.visibility}
-        alt={plate.title}
-        className="max-h-[52dvh] w-full rounded-xl bg-(--skyra-media-bg) object-contain"
-      />
+      {compareOpen ? (
+        <PlateSurveyCompare plate={plate} />
+      ) : (
+        <VaultImage
+          mediaPath={plate.displayUrl}
+          visibility={plate.visibility}
+          alt={plate.title}
+          className="max-h-[52dvh] w-full rounded-xl bg-(--skyra-media-bg) object-contain"
+        />
+      )}
 
       <div className="grid grid-cols-1 gap-2 rounded-xl bg-(--skyra-surface-hover)/25 p-3 text-xs sm:grid-cols-2">
         <div>

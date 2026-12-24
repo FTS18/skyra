@@ -17,6 +17,7 @@ import {
   RotateCcw,
   Satellite,
   Share2,
+  Sparkles,
   Tag
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -75,6 +76,7 @@ export interface DesktopSidebarProps extends Omit<PlannerWorkspaceProps, "active
   readonly onCycleGroundMode: () => void;
   readonly onToggleSatellites: () => void;
   readonly onToggleAtlas?: () => void;
+  readonly onOpenCosmos?: () => void;
   readonly onToggleNightMode: () => void;
   readonly onToggleImmersiveHud: () => void;
   readonly onChangeStarMagOffset: (offset: number) => void;
@@ -159,6 +161,7 @@ export function DesktopSidebar(props: DesktopSidebarProps) {
     onCycleGroundMode,
     onToggleSatellites,
     onToggleAtlas,
+    onOpenCosmos,
     onToggleNightMode,
     onToggleImmersiveHud,
     onChangeStarMagOffset,
@@ -247,6 +250,22 @@ export function DesktopSidebar(props: DesktopSidebarProps) {
             />
 
             <div className="flex shrink-0 items-center gap-1">
+              {onOpenCosmos && (
+                <HudButton
+                  variant="surface"
+                  shape="control"
+                  onClick={() => {
+                    triggerHaptic("light");
+                    onOpenCosmos();
+                  }}
+                  aria-label="Open Skyra Cosmos hub"
+                  data-tip="Daily APOD, Live Sun/Earth, Multi-Band Compare & Reels"
+                  className="h-7 min-h-0 w-7 px-0 text-(--skyra-accent)"
+                >
+                  <Sparkles size={12} strokeWidth={1.5} aria-hidden="true" />
+                </HudButton>
+              )}
+
               <HudButton
                 variant="surface"
                 shape="control"

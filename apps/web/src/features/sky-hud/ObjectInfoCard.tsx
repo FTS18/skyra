@@ -23,6 +23,7 @@ import { useIsMobile } from "../../hooks/useIsMobile.ts";
 import type { EnrichedSelection } from "../../hooks/useSkyraEngine.ts";
 import type { SpaceWeatherData } from "../../hooks/useSpaceWeather.ts";
 import { useWikiSummary } from "../../hooks/useWikiSummary.ts";
+import { TargetMediaStrip } from "./TargetMediaStrip.tsx";
 
 export interface ObjectInfoCardProps {
   readonly selection: EnrichedSelection;
@@ -41,6 +42,7 @@ export interface ObjectInfoCardProps {
   readonly onToggleAnalemma?: () => void;
   readonly onSaveToLog: () => void;
   readonly onJumpToNextPass?: (noradId: number) => void;
+  readonly onCompareBands?: (raDeg: number, decDeg: number, fovDeg: number, name: string) => void;
   readonly onSelectFov: (fovDeg: number) => void;
   readonly onClose: () => void;
 }
@@ -85,6 +87,7 @@ export function ObjectInfoCard({
   onToggleAnalemma,
   onSaveToLog,
   onJumpToNextPass,
+  onCompareBands,
   onSelectFov,
   onClose
 }: ObjectInfoCardProps) {
@@ -686,6 +689,13 @@ export function ObjectInfoCard({
               </div>
             )}
           </div>
+          <TargetMediaStrip
+            targetName={target.name}
+            targetKind={target.kind}
+            raHours={target.raHours}
+            decDeg={target.decDeg}
+            {...(onCompareBands ? { onCompareBands } : {})}
+          />
           </div>
         </div>
 

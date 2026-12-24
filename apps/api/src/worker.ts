@@ -18,6 +18,7 @@ interface WorkerBindings {
   readonly GALLERY_MODERATOR_KEY?: string;
   readonly FIREBASE_PROJECT_ID?: string;
   readonly R2_PUBLIC_BASE_URL?: string;
+  readonly NASA_API_KEY?: string;
   readonly GALLERY_DB?: D1DatabaseLike;
   readonly GALLERY_PUBLIC_R2?: R2BucketLike;
   readonly GALLERY_PRIVATE_R2?: R2BucketLike;
@@ -39,6 +40,7 @@ function buildWorkerEnv(bindings: WorkerBindings): ApiEnv {
   const moderatorKey = bindings.GALLERY_MODERATOR_KEY?.trim();
   const firebaseProjectId = bindings.FIREBASE_PROJECT_ID?.trim();
   const r2PublicBaseUrl = bindings.R2_PUBLIC_BASE_URL?.trim();
+  const nasaApiKey = bindings.NASA_API_KEY?.trim();
   return {
     PORT: 8787,
     CELESTRAK_CACHE_TTL_SECONDS: Number.isFinite(ttl) && ttl > 0 ? ttl : 3600,
@@ -51,7 +53,8 @@ function buildWorkerEnv(bindings: WorkerBindings): ApiEnv {
     ...(azureSolverBaseUrl ? { AZURE_SOLVER_BASE_URL: azureSolverBaseUrl } : {}),
     ...(moderatorKey ? { GALLERY_MODERATOR_KEY: moderatorKey } : {}),
     ...(firebaseProjectId ? { FIREBASE_PROJECT_ID: firebaseProjectId } : {}),
-    ...(r2PublicBaseUrl ? { R2_PUBLIC_BASE_URL: r2PublicBaseUrl } : {})
+    ...(r2PublicBaseUrl ? { R2_PUBLIC_BASE_URL: r2PublicBaseUrl } : {}),
+    ...(nasaApiKey ? { NASA_API_KEY: nasaApiKey } : {})
   };
 }
 
