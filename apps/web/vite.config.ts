@@ -1,13 +1,28 @@
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
+import { execFileSync } from "node:child_process";
 import { defineConfig } from "vite";
+
+function resolveAppVersion(): string {
+  const fromEnv = process.env.SKYRA_VERSION_NAME?.trim();
+  if (fromEnv) return fromEnv.replace(/^v/i, "");
+  try {
+    const tag = execFileSync(
+      "git",
+      ["describe", "--tags", "--abbrev=0", "--match", "v[0-9]*.[0-9]*.[0-9]*"],
+      { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }
+    ).trim();
+    if (tag) return tag.replace(/^v/i, "");
+  } catch {
+    // Fall back when building outside a git checkout.
+  }
+  return "0.6.0";
+}
 
 export default defineConfig({
   base: "./",
   define: {
-    __SKYRA_APP_VERSION__: JSON.stringify(
-      (process.env.SKYRA_VERSION_NAME ?? "0.4.4").replace(/^v/i, "")
-    ),
+    __SKYRA_APP_VERSION__: JSON.stringify(resolveAppVersion()),
   },
   plugins: [react(), tailwindcss()],
   optimizeDeps: {

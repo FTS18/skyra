@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 2
+          fetch-depth: 0
       - uses: pnpm/action-setup@v6
         with:
           version: 11.5.2
@@ -50,9 +50,19 @@ jobs:
       - run: pnpm lint
       - name: Run synthetic golden plate-solver benchmark
         run: pnpm --filter @skyra/data-pipeline bench:plate-solver
+      - name: Resolve web version name
+        id: web_ver
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            RAW="${GITHUB_REF_NAME#v}"
+          else
+            LATEST_TAG=$(git describe --tags --abbrev=0 --match "v[0-9]*.[0-9]*.[0-9]*" 2>/dev/null || echo "v0.6.0")
+            RAW="${LATEST_TAG#v}"
+          fi
+          echo "version_name=$RAW" >> "$GITHUB_OUTPUT"
       - run: pnpm build
         env:
-          SKYRA_VERSION_NAME: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '0.4.4' }}
+          SKYRA_VERSION_NAME: ${{ steps.web_ver.outputs.version_name }}
           VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
           VITE_GALLERY_API_BASE_URL: ${{ vars.VITE_GALLERY_API_BASE_URL }}
           VITE_PLATE_PACK_BASE_URL: ${{ vars.VITE_PLATE_PACK_BASE_URL }}
@@ -72,10 +82,26 @@ jobs:
       - name: Report web bundle chunk sizes
         run: |
           ls -lh apps/web/dist/assets/*.js apps/web/dist/assets/*.css
+      - name: Package slim OTA web overlay zip (excluding APK data/ packs)
+        run: |
+          mkdir -p dist-ota
+          (cd apps/web/dist && zip -rq ../../../dist-ota/skyra-web-ota.zip . -x 'data/*' '_headers')
+          SHA=$(sha256sum dist-ota/skyra-web-ota.zip | awk '{print $1}')
+          SIZE=$(wc -c < dist-ota/skyra-web-ota.zip | tr -d ' ')
+          SHORT=$(git rev-parse --short HEAD)
+          DATE=$(date -u +%Y%m%d)
+          cat <<EOF > dist-ota/web_ota_meta.json
+          {"bundleId":"${DATE}-${SHORT}","version":"${{ steps.web_ver.outputs.version_name }}","zipSha256":"${SHA}","sizeBytes":${SIZE}}
+          EOF
+          ls -lh dist-ota/skyra-web-ota.zip
       - uses: actions/upload-artifact@v7
         with:
           name: skyra-web-dist
           path: apps/web/dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: skyra-web-ota
+          path: dist-ota/*
 
   deploy-pages:
     needs: verify
@@ -216,12 +242,83 @@ jobs:
         with:
           name: skyra-android-apk
           path: dist-apk/*.apk
-      - name: Publish Release APK on tag
+      - uses: actions/download-artifact@v8
+        with:
+          name: skyra-web-ota
+          path: dist-ota
+      - name: Publish Release APK & Web OTA on tag
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v3
         with:
-          files: dist-apk/*.apk
+          files: |
+            dist-apk/*.apk
+            dist-ota/skyra-web-ota.zip
           generate_release_notes: true
+
+  publish-web-ota:
+    needs: verify
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: ephemeris-data-branch
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+      - uses: actions/download-artifact@v8
+        with:
+          name: skyra-web-ota
+          path: dist-ota
+      - name: Upload rolling web-ota release asset
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: web-ota
+          name: Skyra Web OTA Bundle
+          prerelease: true
+          make_latest: "false"
+          files: dist-ota/skyra-web-ota.zip
+      - name: Update web OTA track in latest_release.json
+        env:
+          # Lowest native APK versionCode containing SkyraUpdaterPlugin.
+          MIN_NATIVE_VERSION_CODE: "700"
+        run: |
+          TMP_DIR=$(mktemp -d)
+          git fetch origin ephemeris-data >/dev/null 2>&1 || true
+          git show origin/ephemeris-data:tle_live.json > "$TMP_DIR/tle_live.json" 2>/dev/null || cp apps/web/public/data/tle_live.json "$TMP_DIR/tle_live.json"
+          git show origin/ephemeris-data:comets_live.json > "$TMP_DIR/comets_live.json" 2>/dev/null || cp apps/web/public/data/comets_live.json "$TMP_DIR/comets_live.json"
+          git show origin/ephemeris-data:latest_release.json > "$TMP_DIR/prev_manifest.json" 2>/dev/null || echo '{}' > "$TMP_DIR/prev_manifest.json"
+          node -e "
+            const fs = require('fs');
+            const prev = JSON.parse(fs.readFileSync('$TMP_DIR/prev_manifest.json', 'utf8'));
+            const meta = JSON.parse(fs.readFileSync('dist-ota/web_ota_meta.json', 'utf8'));
+            const next = {
+              ...prev,
+              updatedAt: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
+              web: {
+                bundleId: meta.bundleId,
+                version: meta.version,
+                minNativeVersionCode: Number(process.env.MIN_NATIVE_VERSION_CODE),
+                zipUrl: 'https://github.com/FTS18/skyra/releases/download/web-ota/skyra-web-ota.zip',
+                zipSha256: meta.zipSha256,
+                sizeBytes: meta.sizeBytes
+              }
+            };
+            fs.writeFileSync('$TMP_DIR/latest_release.json', JSON.stringify(next, null, 2) + '\n');
+          "
+          git checkout --orphan ephemeris-data
+          git rm -rf -f . >/dev/null 2>&1 || true
+          rm -rf apps packages tools .github dist-ota
+          cp "$TMP_DIR/tle_live.json" ./tle_live.json
+          cp "$TMP_DIR/comets_live.json" ./comets_live.json
+          cp "$TMP_DIR/latest_release.json" ./latest_release.json
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add tle_live.json comets_live.json latest_release.json
+          git commit -m "chore(release): update web-ota manifest"
+          git push origin HEAD:refs/heads/ephemeris-data --force
 
   update-release-manifest:
     needs: android-apk
@@ -240,21 +337,51 @@ jobs:
         with:
           name: skyra-android-apk
           path: dist-apk
-      - name: Update CDN release manifest on ephemeris-data
+      - uses: actions/download-artifact@v8
+        with:
+          name: skyra-web-ota
+          path: dist-ota
+      - name: Update dual-track release manifest on ephemeris-data
         run: |
           TAG_NAME="${GITHUB_REF#refs/tags/}"
-          ASSET_FILE=$(basename "$(ls dist-apk/*.apk | head -n 1)")
+          ASSET_PATH=$(ls dist-apk/*.apk | head -n 1)
+          ASSET_FILE=$(basename "$ASSET_PATH")
+          APK_SHA=$(sha256sum "$ASSET_PATH" | awk '{print $1}')
           DOWNLOAD_URL="https://github.com/FTS18/skyra/releases/download/${TAG_NAME}/${ASSET_FILE}"
+          CORE="${TAG_NAME#v}"; CORE="${CORE%%-*}"
+          IFS='.' read -r MAJOR MINOR PATCH <<< "$CORE"
+          CODE=$((MAJOR * 10000 + MINOR * 100 + PATCH))
           TMP_DIR=$(mktemp -d)
           git fetch origin ephemeris-data >/dev/null 2>&1 || true
           git show origin/ephemeris-data:tle_live.json > "$TMP_DIR/tle_live.json" 2>/dev/null || cp apps/web/public/data/tle_live.json "$TMP_DIR/tle_live.json"
           git show origin/ephemeris-data:comets_live.json > "$TMP_DIR/comets_live.json" 2>/dev/null || cp apps/web/public/data/comets_live.json "$TMP_DIR/comets_live.json"
-          cat <<EOF > "$TMP_DIR/latest_release.json"
-          {"tag":"$TAG_NAME","downloadUrl":"$DOWNLOAD_URL","updatedAt":"$(date -u +%Y-%m-%dT%H:%M:%SZ)"}
-          EOF
+          node -e "
+            const fs = require('fs');
+            const meta = JSON.parse(fs.readFileSync('dist-ota/web_ota_meta.json', 'utf8'));
+            const manifest = {
+              tag: '$TAG_NAME',
+              downloadUrl: '$DOWNLOAD_URL',
+              updatedAt: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
+              native: {
+                tag: '$TAG_NAME',
+                versionCode: $CODE,
+                apkUrl: '$DOWNLOAD_URL',
+                apkSha256: '$APK_SHA'
+              },
+              web: {
+                bundleId: meta.bundleId,
+                version: meta.version,
+                minNativeVersionCode: Math.max(700, $CODE),
+                zipUrl: 'https://github.com/FTS18/skyra/releases/download/$TAG_NAME/skyra-web-ota.zip',
+                zipSha256: meta.zipSha256,
+                sizeBytes: meta.sizeBytes
+              }
+            };
+            fs.writeFileSync('$TMP_DIR/latest_release.json', JSON.stringify(manifest, null, 2) + '\n');
+          "
           git checkout --orphan ephemeris-data
           git rm -rf -f . >/dev/null 2>&1 || true
-          rm -rf apps packages tools .github dist-apk
+          rm -rf apps packages tools .github dist-apk dist-ota
           cp "$TMP_DIR/tle_live.json" ./tle_live.json
           cp "$TMP_DIR/comets_live.json" ./comets_live.json
           cp "$TMP_DIR/latest_release.json" ./latest_release.json

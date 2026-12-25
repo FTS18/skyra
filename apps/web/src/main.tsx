@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { App } from "./app/App.tsx";
 import { SplashScreen } from "./app/SplashScreen.tsx";
 import { registerServiceWorker } from "./lib/pwa.ts";
+import { confirmOtaReadyIfNative } from "./lib/skyraUpdater.ts";
 import "./styles/app.css";
 
 const HomePage = lazy(() =>
@@ -86,3 +87,8 @@ createRoot(rootEl).render(
     <RootRouter />
   </StrictMode>
 );
+
+// Confirm boot so the Android OTA crash-rollback guard keeps this bundle active.
+window.setTimeout(() => {
+  confirmOtaReadyIfNative();
+}, 1500);

@@ -1,8 +1,9 @@
 import type { SkyCultureMode } from "@skyra/astro-core";
 import type { GridMode, GroundMode, HipsSurveyBand, HorizonProfile, SkyViewMode } from "@skyra/sky-engine";
 import { Compass, Orbit, RefreshCw, Sparkles } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { checkForSkyraUpdate, type ReleaseCheckResult } from "../../lib/appUpdates.ts";
+import { getInstalledAppInfo } from "../../lib/skyraUpdater.ts";
 import { StarLimitSliders } from "../sky-hud/StarLimitSliders.tsx";
 
 export interface SkyOptionsSectionProps {
@@ -92,7 +93,21 @@ export function SkyOptionsSection({
 }: SkyOptionsSectionProps) {
   const isOrrery = viewMode === "orrery";
   const artworkSupported = skyCulture === "western" || skyCulture === "both";
-  const currentVersion = __SKYRA_APP_VERSION__;
+  const [installedVersion, setInstalledVersion] = useState(__SKYRA_APP_VERSION__);
+  const [otaBadge, setOtaBadge] = useState<string | null>(null);
+  const currentVersion = installedVersion;
+
+  useEffect(() => {
+    let active = true;
+    void getInstalledAppInfo().then((info) => {
+      if (!active) return;
+      setInstalledVersion(info.versionName);
+      if (info.activeOtaBundleId) setOtaBadge(info.activeOtaVersion ?? "OTA");
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
   const [updateState, setUpdateState] = useState<
     | { readonly kind: "idle" }
     | { readonly kind: "checking" }
@@ -343,7 +358,7 @@ export function SkyOptionsSection({
                 ? "Offline — retry later"
                 : updateState.kind === "available"
                   ? `${updateState.info.tag} available`
-                  : `Skyra v${currentVersion}`}
+                  : `Skyra v${currentVersion}${otaBadge ? ` · web ${otaBadge}` : ""}`}
         </span>
         {updateState.kind === "available" ? (
           <a

@@ -21,6 +21,7 @@ import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.InputStream;
 import org.json.JSONObject;
 
@@ -31,8 +32,17 @@ public class MainActivity extends BridgeActivity {
 
   @Override
   public void onCreate(Bundle savedInstanceState) {
+    File otaDir = OtaBundleManager.prepareOnLaunch(getApplicationContext());
     registerPlugin(SkyraSensorPlugin.class);
+    registerPlugin(SkyraUpdaterPlugin.class);
     super.onCreate(savedInstanceState);
+
+    if (getBridge() != null) {
+      getBridge().setWebViewClient(new OtaOverlayWebViewClient(getBridge()));
+      if (otaDir != null) {
+        getBridge().reload();
+      }
+    }
 
     WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
     getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
